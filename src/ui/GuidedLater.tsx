@@ -1,0 +1,250 @@
+// The guided cards of the later steps (Use, Hooks, Download and after it): in the `steps` chunk (DESIGN §3.4), imported
+// only from ui/steps/steps.tsx. See ui/Guided.tsx for the cards of the first load.
+import type { ComponentChildren } from 'preact';
+import type { Controller } from '../app/controller';
+import type { FlowView } from '../app/flow';
+import { autoPick, setGuidedFlags, type GuidedScreen } from '../app/guided';
+import { autoReason, layoutThumb, type LayoutThumb } from '../app/guidedLater';
+import { editView, lockLineNow } from '../app/hookEdit';
+import { hookAttention } from '../app/hookGround';
+import { layoutName, pickedSuggestion } from '../app/layoutPick';
+import type { AppState, Use } from '../app/store';
+import { BUILD_FAILURE, EXPORT_FAILED_SHORT, EXPORT_FORMAT_LABEL, NO_LAYOUT, WEIGHT_UNTESTED } from '../app/strings';
+import { USE_ANSWER, USE_QUESTION } from '../app/copy/use';
+import * as G from '../app/copy/guidedLater';
+import { DeviceNote } from './DeviceNote';
+import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
+import { GuidedTips } from './GuidedTips';
+import { LockNotes } from './steps/LockNotes';
+import './styles/guidedLater.css';
+
+/** A layout's small picture: the side against the board, with its hooks (and feet, paler). */
+function Thumb({ thumb }: { thumb: LayoutThumb }) {
+  const { rect, marks } = thumb;
+  const pad = 14;
+  const xs = [rect.x0, rect.x1, ...marks.map((m) => m.x)];
+  const zs = [rect.z0, rect.z1, ...marks.map((m) => m.z)];
+  const [x0, x1, z0, z1] = [Math.min(...xs) - pad, Math.max(...xs) + pad, Math.min(...zs) - pad, Math.max(...zs) + pad];
+  return (
+    <svg class="g-thumb" viewBox={`${x0} ${-z1} ${x1 - x0} ${z1 - z0}`} aria-hidden="true" preserveAspectRatio="xMidYMid meet">
+      <rect x={x0} y={-z1} width={x1 - x0} height={z1 - z0} class="g-board-bg" />
+      <rect x={rect.x0} y={-rect.z1} width={rect.x1 - rect.x0} height={rect.z1 - rect.z0} class="g-thumb-part" />
+      {marks.map((m) => (
+        <rect x={m.x - 4} y={-m.z - 9} width="8" height={m.foot ? 11 : 18} rx="2.5" class={m.foot ? 'g-thumb-foot' : 'g-thumb-hook'} />
+      ))}
+    </svg>
+  );
+}
+
+// Light to heavy, from left to right (owner decision 56: "Usually things go from little to more, light to heavy").
+const USES: readonly Exclude<Use, 'unsure'>[] = ['light', 'rarely', 'often'];
+
+export function GuidedLater({
+  state,
+  view,
+  controller,
+  screen,
+  alts,
+  setAlts,
+}: {
+  state: AppState;
+  view: FlowView;
+  controller: Controller;
+  screen: GuidedScreen;
+  alts: boolean;
+  setAlts: (on: boolean) => void;
+}) {
+  const { slots } = view;
+  const { mount, place, busy, use } = state;
+  let body: ComponentChildren = null;
+  if (screen === 'use') {
+    const pick = (answer: Use): void => {
+      // Another answer than the one the hooks were picked for: they are picked again for it.
+      // Whether Hooks was answered or its card still waits: a pick made for the old answer does not stand.
+      // `layoutKind`, not the picked layout: while the layouts are found again there is none, and the kind would come back.
+      const changed = answer !== use && (state.flow.answered.hooks === true || state.layoutKind !== null);
+      const answeredHooks = state.flow.answered.hooks === true;
+      controller.answerUse(answer);
+      if (changed) {
+        controller.forgetPick();
+        // Hooks asks again, so the layout for the new answer is shown for its own press.
+        if (answeredHooks) controller.compareAgain();
+      }
+    };
+    body = (
+      <Card title={USE_QUESTION} help={G.G_USE_HELP} testId="g-use" back={() => controller.openStep('hangs')} legend={<DeviceNote />}>
+        <div class="g-answers">
+          {USES.map((u) => (
+            <button key={u} type="button" class={`g-answer${use === u ? ' g-answer-lit' : ''}`} data-testid={`g-use-${u}`} onClick={() => pick(u)}>
+              {USE_ANSWER[u]}
+            </button>
+          ))}
+        </div>
+        <Link label={G.G_USE_SKIP} testId="g-use-unsure" onClick={() => pick('unsure')} />
+      </Card>
+    );
+  } else if (screen === 'hooks') {
+    const picked = pickedSuggestion(state);
+    const attention = hookAttention(state);
+    if (place !== null && place.result.suggestions.length === 0 && busy === null) {
+      body = (
+        <Card
+          title={NO_LAYOUT}
+          testId="g-hooks-none"
+          primary={
+            <button
+              type="button"
+              class="button button-primary"
+              data-testid="g-other-side"
+              onClick={() => {
+                controller.openStep('hangs');
+                setGuidedFlags({ fixing: true });
+              }}
+            >
+              {G.G_OTHER_SIDE}
+            </button>
+          }
+        />
+      );
+    } else if (!place && busy === null && state.phase !== 'loading') {
+      // The search was stopped or failed: nothing is under way.
+      body = <Stopped onRetry={() => void controller.retry()} />;
+    } else if (!place || !picked || !mount) {
+      body = (
+        <Card title={G.G_HOOKS_FINDING} testId="g-wait">
+          <span class="g-spinner" aria-hidden="true" />
+        </Card>
+      );
+    } else if (alts && place.result.attach !== 'backer') {
+      // skadify's pick is `autoLayout`'s, whether or not its reason applies (GF14).
+      const ours = autoPick(place.result, use);
+      body = (
+        <Card
+          title={G.G_ALTS_TITLE}
+          help={G.G_ALTS_HELP}
+          testId="g-alts"
+          back={() => setAlts(false)}
+          primary={<Go testId="g-hooks-good" disabled={attention !== null} onClick={() => controller.confirmHooks()} />}
+        >
+          <div class="g-thumbs">
+            {place.result.suggestions.map((s, i) => {
+              const thumb = layoutThumb(s, mount);
+              return (
+                <button key={s.id} type="button" class={`g-alt${s === picked ? ' g-alt-lit' : ''}`} aria-pressed={s === picked} data-testid={`g-alt-${i}`} onClick={() => void controller.pickLayout(i)}>
+                  {thumb && <Thumb thumb={thumb} />}
+                  <span class="g-alt-name">{layoutName(place.result, state.choice.system, s)}</span>
+                  {s === ours && use !== null && use !== 'unsure' && <span class="g-alt-note">{G.G_ALTS_OURS}</span>}
+                </button>
+              );
+            })}
+          </div>
+          <Link label={G.manualLink(slots)} testId="g-manual" onClick={() => setGuidedFlags({ manual: true })} />
+        </Card>
+      );
+    } else {
+      // After "I pull things out of it often", the lock-plug notes of the layout as it stands, while it has room (GF14).
+      // The drawer's summary reads the same (ui/steps/steps.tsx), so the two cannot differ.
+      const lockLine = use === 'often' ? lockLineNow(state, state.phase === 'ready' ? editView(state) : null) : null;
+      body = (
+        <Card
+          title={G.hooksTitle(slots)}
+          help={attention ?? G.hooksLine(layoutName(place.result, state.choice.system, picked), autoReason(picked, use))}
+          attention={attention !== null}
+          notes={lockLine !== null && <LockNotes line={lockLine} testId="g-hooks-lock" />}
+          testId="g-hooks"
+          back={() => controller.openStep(slots ? 'hangs' : 'use')}
+          legend={<Key testId="g-key" items={[{ mark: 'hook', name: G.keyHooks(slots) }]} />}
+          primary={<Go testId="g-hooks-good" disabled={attention !== null} onClick={() => controller.confirmHooks()} />}
+        >
+          <Decline
+            label={G.G_NOT_RIGHT}
+            testId="g-hooks-no"
+            onClick={() => (place.result.attach === 'backer' || place.result.suggestions.length < 2 ? setGuidedFlags({ manual: true }) : setAlts(true))}
+          />
+        </Card>
+      );
+    }
+  } else if (screen === 'download') {
+    const build = place?.build ?? null;
+    const format = EXPORT_FORMAT_LABEL[state.exportFormat];
+    const other = state.exportFormat === 'stl' ? '3mf-merged' : 'stl';
+    if (build && !build.ok) {
+      body = (
+        <Card
+          title={BUILD_FAILURE[build.error.code] ?? EXPORT_FAILED_SHORT}
+          testId="g-build-failed"
+          back={() => controller.openStep('hooks')}
+          primary={
+            build.error.code === 'not-solid' ? (
+              // No arrangement helps a part with gaps: another file does.
+              <button type="button" class="button button-primary" data-testid="g-other-file" onClick={() => controller.openStep('model')}>
+                {G.G_OTHER_FILE}
+              </button>
+            ) : (
+              <button
+                type="button"
+                class="button button-primary"
+                data-testid="g-try-another"
+                onClick={() => {
+                  controller.openStep('hooks');
+                  setAlts(true);
+                }}
+              >
+                {G.G_TRY_ANOTHER}
+              </button>
+            )
+          }
+        />
+      );
+    } else if (build === null && busy === null && state.phase !== 'loading') {
+      // The build was stopped: nothing is under way.
+      body = <Stopped onRetry={() => void controller.retry()} />;
+    } else {
+      const summary = build?.ok ? build.summary : null;
+      body = (
+        <Card
+          title={summary ? G.G_READY : G.G_JOINING}
+          help={`${G.G_AS_FILED} ${WEIGHT_UNTESTED}`}
+          testId="g-download"
+          back={() => controller.openStep('hooks')}
+          primary={
+            <Go
+              testId="g-download-go"
+              label={G.downloadLabel(format)}
+              disabled={!summary || busy !== null}
+              onClick={() => void controller.exportFile()}
+              icon={
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v12m-5-5l5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              }
+            />
+          }
+        >
+          <p class="g-links">
+            <span>{G.G_ADJUST}</span>
+            <Link label={G.fitLink(slots)} testId="g-fit" onClick={() => controller.changeFromReview('fit')} />
+            <Link label={G.formatLink(EXPORT_FORMAT_LABEL[other])} testId="g-format" onClick={() => controller.setExportFormat(other)} />
+          </p>
+        </Card>
+      );
+    }
+  } else if (screen === 'after') {
+    body = (
+      <Card
+        title={G.savedTitle(controller.downloadedName() ?? '')}
+        help={G.G_AFTER_HELP}
+        testId="g-after"
+        back={() => controller.backToReview()}
+        backId="g-after-back"
+        above={<GuidedTips state={state} controller={controller} />}
+        primary={
+          <button type="button" class="button button-primary" data-testid="g-another" onClick={() => controller.hangAnother()}>
+            {G.G_ANOTHER}
+          </button>
+        }
+      />
+    );
+  }
+  return <>{body}</>;
+}

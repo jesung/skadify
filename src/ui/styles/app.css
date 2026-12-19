@@ -1,0 +1,528 @@
+/* The app page (DESIGN §9.1, §9.2, §9.9): header, the 3D view and the step panel (frame.css).
+   No web fonts: font-src is 'none'. */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.workspace {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+/* The viewer's notice takes the grid's last row, at the foot of the stage. Everything else in the stage is
+   absolute. */
+.stage {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  flex: 1;
+  min-width: 0;
+  background: var(--stage);
+}
+
+/* The clip keeps the canvas from widening the page between a resize and the ResizeObserver's
+   callback. It is here, not on .stage, so it never cuts a banner or the F3D panel. */
+.viewer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.viewer canvas {
+  display: block;
+  touch-action: none;
+}
+
+.viewer-message {
+  position: relative;
+  grid-row: 2;
+  justify-self: start;
+  max-width: calc(100% - 2 * var(--space));
+  margin: var(--space) var(--space) calc(var(--strip-h) + var(--space));
+  padding: 4px var(--space);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* The veil keeps the label from sitting on the page's own text: the drop card's, the F3D panel. */
+.drag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  outline: 3px dashed var(--accent);
+  outline-offset: -8px;
+}
+
+.drag-overlay p {
+  margin: 0;
+  padding: var(--space) calc(2 * var(--space));
+  font-size: 15px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.stage-banners {
+  position: absolute;
+  top: var(--space);
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 2 * var(--space));
+  max-width: 560px;
+}
+
+.banner {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: calc(2 * var(--space));
+  align-items: start;
+  padding: var(--space) 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: var(--radius);
+}
+
+.banner-danger {
+  border-left-color: var(--danger);
+}
+
+.banner-warn {
+  border-left-color: var(--warn);
+}
+
+.banner-message,
+.banner-action {
+  grid-column: 1;
+  margin: 0;
+}
+
+.banner-message {
+  font-weight: 600;
+}
+
+.banner-dismiss {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.banner-actions {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+  margin-top: var(--space);
+}
+
+/* A banner action is disabled outside ready, not while it runs: base.css's progress cursor would
+   misstate it. */
+.banner-actions .button:disabled {
+  cursor: default;
+}
+
+.panel {
+  position: absolute;
+  top: calc(50% - var(--strip-h) / 2);
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(100% - 2 * var(--space));
+  max-width: 760px;
+  max-height: calc(100% - var(--strip-h) - 2 * var(--space));
+  overflow-y: auto;
+  padding: calc(2 * var(--space));
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.panel-message {
+  font-size: 15px;
+}
+
+.f3d-figure-frame {
+  margin-bottom: calc(2 * var(--space));
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.f3d-figure {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.status {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+  max-width: 100%;
+  height: var(--strip-h);
+  padding: 0 var(--space);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-top-right-radius: var(--radius);
+}
+
+.status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status[data-phase='error'] .status-text {
+  color: var(--danger);
+}
+
+.status-progress {
+  flex: none;
+  width: 96px;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.status .button {
+  flex: none;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.info {
+  width: 100%;
+  margin: var(--space) 0;
+  border-collapse: collapse;
+}
+
+.info th {
+  width: 1%;
+  padding: 3px 12px 3px 0;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.info td {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+/* The Model step's controls (§9.2 C): its banners, the Units control (§9.6) and the body list. */
+.step-panel-model .banner {
+  margin: var(--space) 0 0;
+}
+
+.segmented {
+  display: inline-flex;
+  margin: var(--space) 0 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.segmented legend,
+.bodies legend {
+  padding: 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.segment {
+  position: relative;
+}
+
+/* Hidden but focusable: the radios keep the platform's arrow keys and focus. */
+.segment input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.segment span {
+  display: block;
+  padding: 4px 10px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.segment input:checked + span {
+  color: var(--surface);
+  background: var(--accent);
+}
+
+.segment input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Forced colours replace backgrounds, and the fill is the checked segment's only mark (the input is
+   hidden): system colours keep it. */
+@media (forced-colors: active) {
+  .segment input:checked + span {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
+}
+
+.segmented:disabled,
+.bodies:disabled {
+  opacity: 0.5;
+}
+
+.segmented:disabled .segment span {
+  cursor: default;
+}
+
+.step-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* The Mount step (§9.2 D). An answer dims to --text-muted while the model it belongs to may change: opacity would
+   take its text under 4.5. */
+.step-stale > .step-answers > * {
+  color: var(--text-muted);
+}
+
+.step-panel-side p {
+  margin: 4px 0 0;
+}
+
+.mount-face {
+  font-weight: 600;
+}
+
+.bodies {
+  margin: var(--space) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.body-row {
+  display: flex;
+  gap: var(--space);
+  align-items: baseline;
+}
+
+.body-name {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+/* No colour of its own: --warn text on --surface is under 4.5 in the light theme; as a border it passes. */
+.body-flag {
+  padding: 0 4px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+}
+
+.coupon-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+/* MVP2's confirm view (§9.2 D): one question, one primary answer, the details small. */
+.mount-question {
+  font-weight: 600;
+}
+
+.mount-actions {
+  margin-top: var(--space);
+}
+
+.button-primary {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.mount-details {
+  margin-top: var(--space);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.mount-details p {
+  margin: 2px 0 0;
+}
+
+/* The paragraph about this device (ui/DeviceNote.tsx, owner decision 28): its link to the privacy page's switch and
+   its Forget now are touch targets of at least 44 px, and the paragraph stays one continuous paragraph: the target is
+   padding that reaches over the lines above and below, taken back by the margin, so the lines keep their spacing. A
+   fine pointer on a wide panel needs none in a line of text. */
+.device-note .remember-change,
+.device-note .saved-forget {
+  display: inline-block;
+  min-width: var(--tap);
+  padding-block: 14px;
+  margin-block: -14px;
+  text-align: center;
+}
+@media (pointer: fine) and (min-width: 700px) {
+  .device-note .remember-change,
+  .device-note .saved-forget {
+    display: inline;
+    min-width: 0;
+    padding-block: 0;
+    margin-block: 0;
+  }
+}
+
+.link-button {
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Step 4's view toggle (§9.2 F): two buttons in the view's top-right corner; the pressed one is filled. */
+.view-side {
+  position: absolute;
+  top: var(--space);
+  right: var(--space);
+  display: flex;
+  gap: 4px;
+}
+
+.view-side .button {
+  font-size: 12px;
+  background: var(--surface);
+}
+
+.view-side .button[aria-pressed='true'] {
+  color: var(--surface);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .view-side .button[aria-pressed='true'] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
+}
+
+/* A select-styled box (the fit controls). */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--space);
+}
+
+.field-label {
+  padding: 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.select {
+  padding: 4px 6px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* Warnings as the not-sure line: a --warn bar with --text-muted text (--warn text on --surface is under 4.5). */
+.card-warning {
+  padding-left: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-left: 3px solid var(--warn);
+}
+
+.step-panel-hooks p {
+  margin: 4px 0 0;
+}
+
+.placement-count {
+  font-weight: 600;
+}
+
+/* Step 1's Slot fit: a slider, its number box, the opening and Reset on one line. */
+.slot-fit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.slot-fit-range {
+  flex: 1 1 120px;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.slot-fit-box {
+  width: 4.5em;
+  text-align: right;
+}
+
+.slot-fit-opening {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A control focused behind the sticky primary scrolls clear of it on a wide screen, as frame.css has it on phones: the
+   keyboard's focus is never under the button bar. */
+@media (min-width: 700px) {
+  .step-panels {
+    scroll-padding-bottom: calc(var(--tap) + 4 * var(--space));
+  }
+}
+
+/* Touch screens: a segmented control's options (Model's units) and the view's two buttons sit side by side, so each is
+   a target of at least 44 px. */
+@media (pointer: coarse) {
+  .segment span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+
+  .view-side .button {
+    min-height: var(--tap);
+  }
+}

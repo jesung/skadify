@@ -1,0 +1,155 @@
+import { strToU8 } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import { LIMITS } from '../../src/io/limits';
+import { parseObj } from '../../src/io/obj';
+import { binOnPlate, bufferProblems, objFile, slab } from '../fixtures/gen';
+
+const tick = async (): Promise<void> => {};
+const read = (text: string, maxTriangles = LIMITS.maxTriangles) => parseObj(strToU8(text), maxTriangles, tick);
+const square = 'v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n';
+const withBom = (text: string): Uint8Array => new Uint8Array([0xef, 0xbb, 0xbf, ...strToU8(text)]);
+/** The text with each LF replaced by `ending`. */
+const lineEnds = (text: string, ending: string): string => text.replaceAll('\n', ending);
+// A non-finite coordinate in y or in z: the C literals, and a decimal beyond the float32 range.
+const nonFinite = (['y', 'z'] as const).flatMap((axis) => ['nan', 'inf', '1e39'].map((value) => [axis, value] as const));
+
+describe('io/obj', () => {
+  it.each([
+    ['slab', slab],
+    ['binOnPlate', binOnPlate],
+  ])('reads %s exactly as generated', async (_, make) => {
+    const mesh = await make();
+    const result = await parseObj(objFile(mesh), LIMITS.maxTriangles, tick);
+    expect(result.mesh.positions).toEqual(mesh.positions);
+    expect(result.mesh.indices).toEqual(mesh.indices);
+    expect(result.bodies).toEqual([{ name: 'Body 1', triStart: 0, triCount: mesh.indices.length / 3, solid: false, included: true }]);
+    expect(result).toMatchObject({ declaredUnit: null, scaleToMm: 1, nanDropped: 0 });
+    expect(bufferProblems(result.mesh)).toEqual([]);
+  });
+
+  it.each([
+    ['negative indices', `${square}f -3 -2 -1\n`, [1, 2, 3]],
+    ['texture and normal references', `${square}f 1/1/1 2/2/2 3//3\n`, [0, 1, 2]],
+    ['a quad, fanned', `${square}f 1 2 3 4\n`, [0, 1, 2, 0, 2, 3]],
+    ['a pentagon, fanned', `${square}v 0 2 0\nf 1 2 3 4 5\n`, [0, 1, 2, 0, 2, 3, 0, 3, 4]],
+    ['a face before its vertices', `f 1 2 3\n${square}`, [0, 1, 2]],
+    ['CR LF and comments', `# a comment\r\n${square.replaceAll('\n', '\r\n')}f 1 2 3 # first\r\n#f 2 3 4\r\n`, [0, 1, 2]],
+  ])('reads %s', async (_, text, expected) => {
+    expect([...(await read(text)).mesh.indices]).toEqual(expected);
+  });
+
+  it('starts a body at each o that follows a triangle, else renames the current one; g neither starts nor names a body', async () => {
+    const { mesh, bodies } = await read(`${square}f 1 2 3\no A\nf 1 3 4\ng\nf 2 3 4\no C\n`);
+    expect(bodies.map(({ name, triStart, triCount }) => ({ name, triStart, triCount }))).toEqual([
+      { name: 'Body 1', triStart: 0, triCount: 1 },
+      { name: 'A', triStart: 1, triCount: 2 },
+    ]);
+    expect([...(mesh.bodyOfTri ?? [])]).toEqual([0, 1, 1]);
+
+    const renamed = await read(`o X\ng Y\n${square}f 1 2 3\nf 1 3 4\n`);
+    expect(renamed.bodies.map((b) => b.name)).toEqual(['X']);
+    expect(renamed.mesh.bodyOfTri).toBeUndefined();
+  });
+
+  it.each([
+    ['index 0', `${square}f 0 1 2\n`, 5],
+    ['an index past the last vertex', `${square}f 1 2 5\n`, 5],
+    ['a negative index before the first vertex', `${square}f -5 1 2\n`, 5],
+    ['two vertices only', `${square}f 1 2\n`, 5],
+    ['a non-integer index', `${square}f 1 2 x\n`, 5],
+    ['two coordinates', 'v 1 2\n', 1],
+    ['a malformed coordinate', 'v 1 2 0x3\n', 1],
+  ])('fails on %s with its line', async (_, text, line) => {
+    await expect(read(text)).rejects.toMatchObject({ code: 'parse-failed', detail: { line } });
+  });
+
+  it('drops and counts a face that uses a nan vertex', async () => {
+    const { mesh, nanDropped } = await read(`${square}v nan 0 0\nf 1 2 3\nf 1 2 5\n`);
+    expect([...mesh.indices]).toEqual([0, 1, 2]);
+    expect(nanDropped).toBe(1);
+    expect(mesh.positions.every(Number.isFinite)).toBe(true);
+    expect(bufferProblems(mesh)).toEqual([]);
+  });
+
+  it.each(nonFinite)('drops and counts a face that uses a vertex whose %s is %s', async (axis, value) => {
+    const corner = axis === 'y' ? `7 ${value} 7` : `7 7 ${value}`;
+    const { mesh, nanDropped } = await read(`${square}v ${corner}\nf 1 2 3\nf 1 2 5\n`);
+    expect([...mesh.indices]).toEqual([0, 1, 2]);
+    expect(nanDropped).toBe(1);
+    // Every v is kept, the non-finite coordinate stored as 0.
+    expect([...mesh.positions]).toEqual([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, ...(axis === 'y' ? [7, 0, 7] : [7, 7, 0])]);
+    expect(bufferProblems(mesh)).toEqual([]);
+  });
+
+  it('reads an OBJ after a UTF-8 BOM as without it', async () => {
+    const text = `${square}f 1 2 3\nf 1 3 4\n`;
+    const plain = await read(text);
+    const bom = await parseObj(withBom(text), LIMITS.maxTriangles, tick);
+    expect(bom.mesh.positions).toEqual(plain.mesh.positions);
+    expect(bom.mesh.indices).toEqual(plain.mesh.indices);
+    expect(bom.mesh.positions.length).toBe(12);
+  });
+
+  it.each([
+    ['line 1', `v 1 2\n${square}`, 1],
+    ['line 3', 'v 0 0 0\nv 1 0 0\nv 1 2\n', 3],
+  ])('fails on %s with the same line after a BOM', async (_, text, line) => {
+    await expect(read(text)).rejects.toMatchObject({ code: 'parse-failed', detail: { line } });
+    await expect(parseObj(withBom(text), LIMITS.maxTriangles, tick)).rejects.toMatchObject({ code: 'parse-failed', detail: { line } });
+  });
+
+  it.each([
+    ['CR LF', '\r\n'],
+    ['CR', '\r'],
+  ])('reads %s line ends as LF', async (_, ending) => {
+    const text = `# bodies\n${square}f 1 2 3 # first\no A\nf 1 3 4\ng B \nf 2 3 4\n`;
+    const lf = await read(text);
+    const other = await read(lineEnds(text, ending));
+    expect(other.mesh).toEqual(lf.mesh);
+    expect(other.bodies).toEqual(lf.bodies);
+    expect(lf.bodies.map((b) => b.name)).toEqual(['Body 1', 'A']);
+  });
+
+  it.each([
+    ['CR LF', 'v 0 0 0\r\nv 1 0 0\r\nv 1 2\r\nv 0 1 0\r\n', 3],
+    ['CR', 'v 0 0 0\rv 1 0 0\rv 1 2\rv 0 1 0\r', 3],
+    ['mixed LF, CR and CR LF', 'v 0 0 0\nv 1 0 0\rv 0 1 0\r\nv 1 2\n', 4],
+    ['LF then CR', 'v 0 0 0\n\rv 1 2\n', 3],
+  ])('counts %s line ends in a failure\'s line', async (_, text, line) => {
+    await expect(read(text)).rejects.toMatchObject({ code: 'parse-failed', detail: { line } });
+  });
+
+  it('refuses more than maxTriangles', async () => {
+    await expect(read(`${square}f 1 2 3 4\n`, 1)).rejects.toMatchObject({ code: 'too-large' });
+  });
+
+  it('reads 65 535 bodies and refuses 65 536', async () => {
+    const many = (n: number): string => `v 0 0 0\nv 1 0 0\nv 0 1 0\n${'o\nf 1 2 3\n'.repeat(n)}`;
+    const { mesh, bodies } = await read(many(65_535));
+    expect(bodies).toHaveLength(65_535);
+    expect(mesh.bodyOfTri?.[65_534]).toBe(65_534);
+    expect(bufferProblems(mesh)).toEqual([]);
+    await expect(read(many(65_536))).rejects.toMatchObject({ code: 'too-large', detail: { bodies: 65_536, limit: 65_535 } });
+  });
+
+  it('awaits pace in the line loop', async () => {
+    // 2,049 lines: lines 1, 1025 and 2049 start with a pace.
+    const text = 'v 0 0 0\n'.repeat(2046) + 'f 1 2 3\n'.repeat(3);
+    let paces = 0;
+    await parseObj(strToU8(text), LIMITS.maxTriangles, async () => {
+      paces++;
+    });
+    expect(paces).toBe(3);
+  });
+
+  it('awaits pace in a face line by the indices it reads', async () => {
+    // 5,001 lines and 5,000 indices: a pace at each 1,024th of the 10,001.
+    const text = 'v 0 0 0\n'.repeat(5000) + `f ${Array.from({ length: 5000 }, (_, i) => i + 1).join(' ')}\n`;
+    let paces = 0;
+    const { mesh } = await parseObj(strToU8(text), LIMITS.maxTriangles, async () => {
+      paces++;
+    });
+    expect(mesh.indices.length).toBe(3 * 4998);
+    expect(paces).toBe(10);
+  });
+});

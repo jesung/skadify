@@ -1,0 +1,18 @@
+{
+  "machine": "shared container, 4 cores, 15 GB, Linux; Node 22.23.5; Playwright 1.63.0, headless Chromium 158.0.8127.88, WebGL by SwiftShader",
+  "method": "npm run e2e:perf, three runs; median, min and max. Times in ms from the file chooser's change event; memory in bytes (renderer VmHWM, the WASM heap's largest buffer).",
+  "rows": {
+    "load1M": { "what": "big(1_000_000): drop to the first analysis label (DESIGN §11.4 row 1)", "target": 3000, "gate": 6000, "measured": { "median": 4320, "min": 4219, "max": 4744 } },
+    "analysis1M": { "what": "big(1_000_000): first analysis label to READY (§11.4 row 2)", "target": 2500, "gate": 5000, "measured": { "median": 1791, "min": 1627, "max": 1791 }, "parts": "with the opening analysis under analyze.back (owner decision 38): the BVH build moved there from session.setFrame, 2000 samples, the seat; 2026-12-18. Before it: 1520 (1445–1775), MVP1" },
+    "peak1M": { "what": "big(1_000_000): renderer peak during the load and its analysis (§11.4 row 6)", "target": 1200000000, "gate": 1800000000, "measured": { "median": 801185792, "min": 793174016, "max": 803430400 }, "parts": "re-recorded with analysis1M, 2026-12-18; before the opening analysis: 778371072 (761016320–790179840), MVP1" },
+    "build1M": { "what": "big(1_000_000): Looks right's card 1, the build (first 'joining connectors' label to READY) + its 3MF encode (Download click to the download event) (§11.4 row 'apply 4 hooks + encode 3MF')", "target": 5000, "gate": 10000, "measured": { "median": 2846, "min": 2843, "max": 3072 }, "parts": "build 2463–2568 ms, encode 351–504 ms; the merged result is 29 KB (manifold merges coplanar triangles)" }
+  },
+  "recorded": {
+    "setUnit1M": { "what": "big(1_000_000): inch, then mm, click to READY, the analysis included", "inch": { "median": 3291, "min": 3289, "max": 3358 }, "mm": { "median": 1674, "min": 1470, "max": 1812 } },
+    "wasmHeap1M": { "median": 365101056, "min": 365101056, "max": 365101056 },
+    "load5M": { "what": "big(5_000_000): drop to the first analysis label, drawn by its proxy", "median": 15698, "min": 15094, "max": 16557 },
+    "analysis5M": { "what": "big(5_000_000): first analysis label to READY", "median": 2381, "min": 2366, "max": 2653 },
+    "peak5M": { "median": 3205173248, "min": 3199455232, "max": 3205967872 },
+    "wasmHeap5M": { "median": 1825112064, "min": 1825112064, "max": 1825112064 }
+  }
+}

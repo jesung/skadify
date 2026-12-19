@@ -1,0 +1,221 @@
+/* The guided cards of the later steps (ui/GuidedLater.tsx). */
+.g-answers {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.g-answer {
+  min-height: var(--tap);
+  padding: 8px 16px;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  cursor: pointer;
+}
+.g-answer:hover,
+.g-answer:focus-visible,
+.g-answer-lit {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.g-thumbs {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.g-alt {
+  width: 112px;
+  padding: 6px;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.g-alt:hover,
+.g-alt:focus-visible,
+.g-alt-lit {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.g-thumb {
+  width: 96px;
+  height: 60px;
+  border-radius: 6px;
+}
+.g-thumb-part {
+  fill: var(--part);
+  stroke: #565d66;
+  stroke-width: 1;
+}
+.g-thumb-hook {
+  fill: var(--added);
+  stroke: #b9551a;
+  stroke-width: 0.8;
+}
+.g-thumb-foot {
+  fill: #ffc59a;
+  stroke: #b9551a;
+  stroke-width: 0.8;
+}
+.g-alt-name {
+  font-weight: 700;
+}
+.g-alt-note {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* The hooks card's lock-plug notes, under its help line (GF14). The card lets the pointer through to the view; the
+   notes take it, for their link. */
+.g-head .lock-notes {
+  margin-top: 6px;
+  pointer-events: auto;
+}
+.g-head .lock-notes p:last-child {
+  margin-bottom: 0;
+}
+
+@media (max-width: 699.98px) {
+  .g-alt {
+    width: 46%;
+  }
+  .g-thumb {
+    width: 100%;
+    height: 80px;
+  }
+  /* A link on the card is a target of 44 px (decision 8), as in the comparison's cards. */
+  .g-head .lock-notes a {
+    min-height: var(--tap);
+    padding: 12px 0;
+  }
+}
+.g-links {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.g-links .g-link {
+  font-size: 13px;
+}
+
+/* "Did you know?" (ui/GuidedTips.tsx, owner decisions 29, 58 and 72): a quiet card just above the after card's bar, at
+   the left on a wide view (owner, 2026-12-17: "attached to the bottom of the page"). It is the bar's own child, so it
+   sits on the bar whatever the bar's height and pushes nothing. The line that takes its place when "Don't show tips
+   again" could not be remembered sits in the same place. */
+.g-tips {
+  position: absolute;
+  left: 16px;
+  bottom: calc(100% + 12px);
+  width: min(380px, calc(100% - 32px));
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 13px;
+  text-align: left;
+}
+.g-tips-title {
+  margin: 0 0 4px;
+  padding-right: 32px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.g-tips-close {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.g-tips-close:hover {
+  color: var(--text);
+}
+.g-tip-title {
+  margin: 0 0 2px;
+  font-weight: 700;
+}
+.g-tip-text {
+  margin: 0;
+}
+.g-tip-source {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.g-tips-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+.g-bar .g-tips-next {
+  min-height: 32px;
+  padding-block: 4px;
+  font-size: 13px;
+}
+.g-tips-never {
+  min-height: 32px;
+  font-size: 13px;
+}
+.g-tips-hidden {
+  margin: 0;
+}
+@media (max-width: 699.98px) {
+  .g-tips {
+    left: 8px;
+    bottom: calc(100% + 8px);
+    width: calc(100% - 16px);
+  }
+}
+/* With touch every target of the tips is at least 44 px: the ×, Next tip, Don't show tips again, and each link on its
+   own line. */
+@media (pointer: coarse) {
+  .g-tips-title {
+    padding-right: var(--tap);
+  }
+  .g-tips-close {
+    top: 0;
+    right: 0;
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+  .g-bar .g-tips-next,
+  .g-tips-never {
+    min-height: var(--tap);
+  }
+  .g-tips a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+  /* A link after the tip's words takes its own line, so its height does not spread the lines of the text. */
+  .g-tip-text a {
+    display: flex;
+    width: max-content;
+    max-width: 100%;
+  }
+}

@@ -1,0 +1,10 @@
+// Cloudflare deploy: the site is static files only. `npx wrangler deploy` serves dist/ as
+// static assets, with no Worker script, and applies dist/_headers (the CSP of DESIGN §12.2)
+// to every response, the worker chunks included. Build first: `npm ci && npm run build`.
+{
+  "name": "skadify",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist" },
+  // Wrangler's own usage reporting, off.
+  "send_metrics": false
+}

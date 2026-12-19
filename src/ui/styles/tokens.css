@@ -1,0 +1,53 @@
+/* Design tokens (DESIGN §9.10). The OS preference picks the theme; browsers report light when
+   the system states none, so the dark values below are the fallback only where
+   prefers-color-scheme is not supported. A unit test checks the values and their contrast. */
+:root {
+  color-scheme: dark;
+  --bg: #131517;
+  --stage: #1c1f22;
+  --surface: #202327;
+  --surface-2: #282c31;
+  --border: #363b41;
+  --text: #e6e8ea;
+  --text-muted: #a3a8ad;
+  --accent: #2fb8a6;
+  --accent-hover: #55cdbd;
+  --ok: #4fb26e;
+  --warn: #e2a43b;
+  --danger: #e26b4f;
+
+  --font-ui: system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+
+  --radius: 6px;
+  --space: 8px;
+  --header-h: 48px;
+  --strip-h: 28px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #ecebe6;
+    --stage: #dddbd4;
+    --surface: #fbfbf8;
+    --surface-2: #f0efea;
+    --border: #cfcdc5;
+    --text: #24272a;
+    --text-muted: #5d6166;
+    --accent: #0d7a6e;
+    --accent-hover: #0a655b;
+    --ok: #2e7d46;
+    --warn: #a8660a;
+    --danger: #b3361c;
+  }
+}
+
+/* The revamp's frame (L1): orange is for what skadify adds and nothing else (fable-review change 10). The viewer's
+   CONNECTOR_COLOR is the same orange; the board's used holes are a dark neutral (USED_HOLE_COLOR). */
+:root {
+  --added: #ff8a3d;
+  --part: #b9c0c7;
+  --board: #f1efe8;
+  --tap: 44px;
+}

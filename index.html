@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>skadify — Skadis connectors for your 3D models</title>
+    <meta name="description" content="Add IKEA Skadis hooks, or Multiboard and openGrid slots, to your 3D model so it hangs on a wall board. Runs in your browser: your model is never uploaded.">
+    <link rel="canonical" href="https://skadify.app/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="skadify">
+    <meta property="og:url" content="https://skadify.app/">
+    <meta property="og:title" content="skadify — Skadis connectors for your 3D models">
+    <meta property="og:description" content="Add IKEA Skadis hooks, or Multiboard and openGrid slots, to your 3D model so it hangs on a wall board. Runs in your browser: your model is never uploaded.">
+    <meta property="og:image" content="https://skadify.app/preview.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="A wall planter on a Skadis board, seen from behind: the four orange hooks skadify added sit in the board’s holes.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="./favicon.svg">
+  </head>
+  <body>
+    <div id="app"></div>
+    <!-- Read by search engines and other readers that run no script, and shown with JavaScript off (owner decisions 55
+         and 64; its words are decision 55's). The app renders into #app; this is never shown beside it. -->
+    <noscript>
+      <div class="static-summary">
+        <h1>skadify: hang your 3D prints on a wall board</h1>
+        <p>skadify adds connectors to your 3D model so it hangs on a wall board: hooks for IKEA SKÅDIS, slots for Multiboard and openGrid (Beta).</p>
+        <ol>
+          <li>Pick your board.</li>
+          <li>Drop an STL, 3MF or OBJ file, or try a sample.</li>
+          <li>skadify finds the side that goes against the board and the way up, and places the hooks. Change anything you like.</li>
+          <li>Download a 3MF or STL and print it.</li>
+        </ol>
+        <p>Everything happens in your browser. Your model is never uploaded.</p>
+        <p class="static-summary-js">skadify runs in your browser and needs JavaScript.</p>
+        <p><a href="./help/">Help</a> · <a href="./privacy/">Privacy</a> · <a href="./fit-test/">Fit test</a></p>
+      </div>
+    </noscript>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

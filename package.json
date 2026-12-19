@@ -1,0 +1,34 @@
+{
+  "name": "skadify",
+  "version": "1.0.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build": "vite build && node tools/prerender.ts && node tools/check-dist.mjs",
+    "e2e": "playwright test --grep-invert @perf",
+    "e2e:perf": "playwright test --grep @perf",
+    "check": "npm run typecheck && npm run test && npm run build && npm run e2e",
+    "dev": "vite",
+    "preview": "node tools/serve-dist.mjs --port 4173",
+    "verify-live": "node tools/verify-live.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "manifold-3d": "4.0.0",
+    "preact": "11.3.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.20.8",
+    "@types/three": "0.187.0",
+    "preact-render-to-string": "6.8.4",
+    "typescript": "7.0.2",
+    "vite": "8.4.3",
+    "vitest": "5.1.2",
+    "wrangler": "4.174.0"
+  }
+}

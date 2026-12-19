@@ -1,0 +1,70 @@
+{
+ "binOnPlate": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-40, -22.5), hook (-40, 57.5), hook (40, -22.5), hook (40, 57.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-40, 57.5), hook (40, 57.5), tab (-40, -22.5), tab (40, -22.5)",
+  "all-rows · rows · All rows · 6 hooks: hook (-40, -22.5), hook (-40, 17.5), hook (-40, 57.5), hook (40, -22.5), hook (40, 17.5), hook (40, 57.5)",
+  "top · pair · Top only · 2 hooks: hook (-40, 57.5), hook (40, 57.5)"
+ ],
+ "slab": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-40, -12.5), hook (-40, 27.5), hook (40, -12.5), hook (40, 27.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-40, 27.5), hook (40, 27.5), tab (-40, -12.5), tab (40, -12.5)",
+  "top · pair · Top only · 2 hooks: hook (-40, 27.5), hook (40, 27.5)"
+ ],
+ "box100x200": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-40, -22.5), hook (-40, 97.5), hook (40, -22.5), hook (40, 97.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-40, 97.5), hook (40, 97.5), tab (-40, -62.5), tab (40, -62.5)",
+  "all-rows · rows · All rows · 8 hooks: hook (-40, -22.5), hook (-40, 17.5), hook (-40, 57.5), hook (-40, 97.5), hook (40, -22.5), hook (40, 17.5), hook (40, 57.5), hook (40, 97.5)",
+  "top · pair · Top only · 2 hooks: hook (-40, 97.5), hook (40, 97.5)"
+ ],
+ "invertedT": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-20, 57.5), hook (-80, -42.5), hook (20, 57.5), hook (80, -42.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-20, 57.5), hook (20, 57.5), tab (-80, -42.5), tab (80, -42.5)",
+  "all-rows · rows · All rows · 6 hooks: hook (-20, -22.5), hook (-20, 17.5), hook (-20, 57.5), hook (20, -22.5), hook (20, 17.5), hook (20, 57.5)",
+  "top · pair · Top only · 2 hooks: hook (-20, 57.5), hook (20, 57.5)"
+ ],
+ "wideTopT": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-20, -51.5), hook (-60, 68.5), hook (20, -51.5), hook (60, 68.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-60, 68.5), hook (60, 68.5), tab (-20, -51.5), tab (20, -51.5)",
+  "all-rows · rows · All rows · 8 hooks: hook (-20, -11.5), hook (-20, -51.5), hook (-20, 28.5), hook (-20, 68.5), hook (20, -11.5), hook (20, -51.5), hook (20, 28.5), hook (20, 68.5)",
+  "top · pair · Top only · 2 hooks: hook (-60, 68.5), hook (60, 68.5)"
+ ],
+ "tower": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-20, 57.5), hook (-80, -42.5), hook (20, 57.5), hook (80, -42.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-20, 57.5), hook (20, 57.5), tab (-80, -42.5), tab (80, -42.5)",
+  "all-rows · rows · All rows · 6 hooks: hook (-20, -22.5), hook (-20, 17.5), hook (-20, 57.5), hook (20, -22.5), hook (20, 17.5), hook (20, 57.5)",
+  "top · pair · Top only · 2 hooks: hook (-20, 57.5), hook (20, 57.5)"
+ ],
+ "slopedTop": [
+  "balanced · balanced-tri · Balanced · 3 hooks: hook (-30, -47.5), hook (110, 52.5), hook (130, -47.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-32.5, 33.5), hook (127.5, 33.5), tab (-32.5, -46.5), tab (127.5, -46.5)",
+  "all-rows · rows · All rows · 6 hooks: hook (-32.5, -46.5), hook (-32.5, -6.5), hook (-32.5, 33.5), hook (127.5, -46.5), hook (127.5, -6.5), hook (127.5, 33.5)",
+  "top · trio · Top only · 3 hooks: hook (-32.5, 33.5), hook (127.5, 33.5), hook (47.5, 33.5)"
+ ],
+ "peakedTop": [
+  "balanced · balanced-tri · Balanced · 3 hooks: hook (-80, -23.5), hook (0, 56.5), hook (80, -23.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-20, 49), hook (20, 49), tab (-80, -51), tab (80, -51)",
+  "all-rows · rows · All rows · 6 hooks: hook (-20, -31), hook (-20, 49), hook (-20, 9), hook (20, -31), hook (20, 49), hook (20, 9)",
+  "top · pair · Top only · 2 hooks: hook (-20, 49), hook (20, 49)"
+ ],
+ "rounded": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-40, -14), hook (-40, 26), hook (40, -14), hook (40, 26)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-40, 26), hook (40, 26), tab (-40, -14), tab (40, -14)",
+  "top · pair · Top only · 2 hooks: hook (-40, 26), hook (40, 26)"
+ ],
+ "notchSlab": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-39.695, -12.5), hook (-39.695, 27.5), hook (40.305, -12.5), hook (40.305, 27.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-39.695, 27.5), hook (40.305, 27.5), tab (-39.695, -12.5), tab (40.305, -12.5)",
+  "top · pair · Top only · 2 hooks: hook (-39.695, 27.5), hook (40.305, 27.5)"
+ ],
+ "box300x60": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-80, -12.5), hook (-80, 27.5), hook (80, -12.5), hook (80, 27.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-80, 27.5), hook (80, 27.5), tab (-80, -12.5), tab (80, -12.5)",
+  "top · trio · Top only · 3 hooks: hook (-120, 27.5), hook (0, 27.5), hook (120, 27.5)"
+ ],
+ "back360x560": [
+  "balanced · balanced · Balanced · 4 hooks: hook (-80, 157.5), hook (-80, 277.5), hook (80, 157.5), hook (80, 277.5)",
+  "hook-tab · sturdy · Hook + tab · 2 hooks, 2 tabs: hook (-80, 277.5), hook (80, 277.5), tab (-100, -262.5), tab (100, -262.5)",
+  "all-rows · rows · All rows · 8 hooks: hook (-80, 157.5), hook (-80, 197.5), hook (-80, 237.5), hook (-80, 277.5), hook (80, 157.5), hook (80, 197.5), hook (80, 237.5), hook (80, 277.5)",
+  "top · trio · Top only · 3 hooks: hook (-160, 277.5), hook (0, 277.5), hook (160, 277.5)"
+ ]
+}

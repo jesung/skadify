@@ -1,0 +1,106 @@
+/* The side step's own styles (fable-review §3 L1: one file per step, so wave B edits only its own). */
+
+/* The candidate sides (B2): a list of rows, each a full-width target at least --tap high. The selected row has the
+   accent bar and a filled dot, and says so in words (its mark); the row in focus has the focus ring. */
+.side-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.side-option {
+  display: flex;
+  gap: var(--space);
+  align-items: center;
+  min-height: var(--tap);
+  padding: 6px var(--space);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.side-option[aria-disabled='true'] {
+  cursor: default;
+}
+
+.side-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.side-option[aria-selected='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.side-radio {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--text-muted);
+  border-radius: 50%;
+}
+
+.side-option[aria-selected='true'] .side-radio {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 0 45%, transparent 50%);
+}
+
+.side-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.side-name {
+  font-weight: 600;
+}
+
+.side-text .mark {
+  color: var(--text-muted);
+}
+
+.side-none .button {
+  min-height: var(--tap);
+  margin-top: var(--space);
+}
+
+.step-panel-model .mount-details summary,
+.step-panel-side .mount-details summary {
+  display: inline-block;
+  min-height: var(--tap);
+  padding: 0 4px 0 0;
+  line-height: var(--tap);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* inline-block drops the browser's own marker: the summary draws one, so a closed disclosure reads as one. */
+.step-panel-model .mount-details summary::before,
+.step-panel-side .mount-details summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 1.2em;
+  text-decoration: none;
+}
+
+.step-panel-model .mount-details[open] summary::before,
+.step-panel-side .mount-details[open] summary::before {
+  content: '▾';
+}
+
+@media (forced-colors: active) {
+  .side-option[aria-selected='true'] {
+    border-color: Highlight;
+  }
+
+  .side-option[aria-selected='true'] .side-radio {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+  }
+}

@@ -1,0 +1,637 @@
+/* The guided flow (ui/Guided.tsx): cards over the 3D view; four of the steps' panels show as drawers. */
+
+/* The page in the cards' place when the 3D view cannot start (ui/NoView.tsx; owner decision 59). */
+.no-view {
+  max-width: 38rem;
+  margin: 0 auto;
+  padding: calc(3 * var(--space)) calc(2 * var(--space));
+  line-height: 1.5;
+}
+.no-view-title {
+  margin: 0 0 var(--space);
+  font-size: 22px;
+}
+.no-view-browsers {
+  padding-left: 1.2em;
+}
+.no-view-browsers li {
+  margin-block: 6px;
+}
+.workspace.guided {
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+}
+/* A failure's banner lies over the cards, the full-view board card too: it is never hidden. */
+.workspace.guided .stage-banners {
+  z-index: 5;
+}
+.workspace.guided .step-panels {
+  display: none;
+}
+.workspace.guided[data-drawer] .step-panels {
+  display: flex;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 100%);
+  z-index: 6;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: -10px 0 30px rgb(0 0 0 / 18%);
+}
+.g-drawer-close {
+  align-self: flex-end;
+  margin: var(--space) var(--space) 0;
+}
+
+.g-steps {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 6px 12px;
+}
+.g-steps ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+}
+.g-steps button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 4px 2px;
+  min-height: 28px;
+}
+.g-steps button:not(:disabled) {
+  cursor: pointer;
+  color: var(--text);
+}
+.g-steps button:not(:disabled):hover {
+  text-decoration: underline;
+}
+.g-step-now button {
+  color: var(--text);
+  font-weight: 700;
+}
+.g-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 400;
+}
+.g-step-done .g-step-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+.g-step-now .g-step-num {
+  border-color: var(--accent);
+  border-width: 2px;
+  color: var(--accent);
+}
+
+/* A phone (owner decision 53): one line, the five numbers and the current step's name beside its number. The full
+   strip needs about 485 px. The other names stay each button's accessible name, off screen. */
+@media (max-width: 499.98px) {
+  .g-steps ol {
+    flex-wrap: nowrap;
+    gap: 0 12px;
+  }
+
+  .g-steps button {
+    position: relative;
+    white-space: nowrap;
+  }
+
+  .g-steps li:not(.g-step-now) .g-step-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* With touch, each number is a target of at least 44 px, as the header's are, which spaces them by itself; the strip
+   has no padding of its own above and below. */
+@media (max-width: 499.98px) and (pointer: coarse) {
+  .g-steps {
+    padding-block: 0;
+  }
+
+  .g-steps ol {
+    gap: 0 4px;
+  }
+
+  .g-steps button {
+    min-width: var(--tap);
+    min-height: var(--tap);
+    justify-content: center;
+  }
+}
+
+.guided {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.guided > * {
+  pointer-events: auto;
+}
+.g-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.25;
+}
+.g-title:focus {
+  outline: none;
+}
+.g-title-big {
+  font-size: 26px;
+  margin-bottom: 4px;
+}
+.g-help {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.g-drop .g-help,
+.g-full .g-help {
+  margin: 0;
+  font-size: 14px;
+}
+/* A card: a slim heading at the top of the view and a flat bar along its foot; the part shows between them. */
+.guided > .g-card {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.g-head {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  /* Clear of the view buttons at the top right. */
+  max-width: min(620px, calc(100% - 420px));
+  padding: 8px 18px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  text-align: center;
+}
+/* The minimize button (owner decision 74): at the heading's top right; the title keeps clear of it, on both sides from
+   700 px with a fine pointer (centred), on the right only otherwise (below). Minimized, only the title shows, the heading keeps its width (below), and a press anywhere on it
+   brings the rest back. */
+.g-head-more {
+  display: contents;
+}
+/* Minimized: out of sight and of the tab order, at no height, but still as wide as it was. */
+.g-head-small .g-head-more {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.g-head-min .g-title {
+  padding-inline: 28px;
+}
+/* Narrow: the right side only, so the title keeps its width (a little off centre rather than two lines). */
+@media (max-width: 699.98px) {
+  .g-head-min .g-title {
+    padding-inline: 0 30px;
+  }
+}
+.g-min {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.g-min:hover {
+  color: var(--text);
+}
+.g-min svg {
+  width: 18px;
+  height: 18px;
+}
+.g-head-small {
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* A full tap on a touch screen (DESIGN §9.12). */
+@media (pointer: coarse) {
+  .g-min {
+    top: 0;
+    right: 0;
+    width: var(--tap);
+    height: var(--tap);
+  }
+  /* The right side only: on a phone the title needs the width (a little off centre rather than two lines). */
+  .g-head-min .g-title {
+    padding-inline: 0 38px;
+    min-height: 32px;
+  }
+}
+.g-head .device-note {
+  pointer-events: auto;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.g-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  pointer-events: auto;
+}
+.g-bar-left {
+  justify-self: start;
+}
+.g-bar-mid {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.g-bar-right {
+  justify-self: end;
+}
+.g-bar .button {
+  min-height: var(--tap);
+}
+/* The key to the colours on the part. */
+.g-key {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.g-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.g-key-mark {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.g-key-side {
+  background: color-mix(in srgb, #2fb8a6 45%, transparent);
+  border: 1.5px solid #2fb8a6;
+}
+.g-key-up {
+  color: #2fb8a6;
+  font-size: 15px;
+  font-weight: 700;
+}
+.g-key-hook,
+.g-key-example {
+  background: var(--added);
+}
+.g-go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: var(--tap);
+  padding: 9px 26px;
+  border: 0;
+  border-radius: 30px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: g-pulse 2.2s ease-in-out infinite;
+}
+.g-go svg {
+  width: 22px;
+  height: 22px;
+}
+.g-go:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.g-go:disabled {
+  opacity: 0.45;
+  cursor: default;
+  animation: none;
+  box-shadow: none;
+}
+@keyframes g-pulse {
+  50% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .g-go {
+    animation: none;
+  }
+}
+.g-link {
+  display: inline-block;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-muted);
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 6px 8px;
+  min-height: 32px;
+}
+.g-link:hover {
+  color: var(--text);
+}
+.g-row {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.g-spinner {
+  display: inline-block;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  animation: g-spin 0.9s linear infinite;
+}
+@keyframes g-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The board screen: a column whose last item, the version line, sits at the foot of the view at the right (owner,
+   2026-12-18: "aligned to the bottom of the visible page, not sit just below the main three choices"), or after the
+   cards when they are taller than the view. A flex column keeps every margin: the two that collapsed in block layout
+   are set below so the spacing is as it was. */
+.g-full {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  background: var(--stage);
+  text-align: center;
+  padding: 26px 12px 0;
+  display: flex;
+  flex-direction: column;
+}
+.g-full > * {
+  flex-shrink: 0;
+}
+.g-boards {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin-top: 18px;
+}
+.g-board {
+  width: min(300px, 100%);
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.g-board:hover,
+.g-board:focus-visible,
+.g-board-lit {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent),
+    0 10px 24px rgb(0 0 0 / 15%);
+}
+.g-board-pic {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  display: block;
+}
+.g-board-bg {
+  fill: var(--board);
+}
+.g-board-holes {
+  fill: #3a3f45;
+}
+.g-board-name {
+  margin-top: 12px;
+  font-size: 18px;
+  font-weight: 700;
+}
+.g-board-line {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.g-beta {
+  font-size: 11px;
+  font-weight: 400;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1px 7px;
+  margin-left: 6px;
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+
+.g-drop {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, calc(100% - 24px));
+  padding: 44px 20px;
+  border: 3px dashed var(--accent);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  text-align: center;
+}
+.g-drop > .g-link {
+  display: block;
+  margin: 14px auto 0;
+}
+.g-drop .button {
+  min-height: var(--tap);
+}
+/* The sample models, named, under Choose a file (owner, 2026-12-18): one row, a long name wrapping in its button
+   on a narrow phone rather than a button on a row of its own. */
+.g-samples-label {
+  margin: 18px 0 8px;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.g-samples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(min-content, max-content));
+  justify-content: center;
+}
+/* Each sample's picture over its name; a thin stroke in each face's own fill closes the seams between faces. */
+.g-sample {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.g-sample-pic {
+  width: 64px;
+  height: 64px;
+  stroke-width: 0.4;
+}
+
+.g-rotate {
+  display: flex;
+  gap: 6px;
+}
+
+@media (max-width: 699.98px) {
+  /* The guided page keeps the screen's height on a phone, as on a desktop (frame.css lets the page grow):
+     the header and the step strip take what they need, two or three lines each at 360 px, and the 3D view the rest,
+     so the bar at its foot is always on the screen (owner, 2026-12-18, on a Samsung S22: "the 'Looks good!' and
+     'back' buttons are pushed below the fold"). The board screen's scroll box ends at the screen's foot with it. */
+  #app:has(> .workspace.guided) {
+    height: 100dvh;
+    min-height: 0;
+  }
+  /* No room kept at the foot for a panel's fixed primary (frame.css): the bar is the view's own. */
+  .workspace.guided {
+    display: block;
+    padding-bottom: 0;
+  }
+  /* The drawer's primary is fixed at the screen's foot (frame.css): the drawer keeps that room, so its last line
+     scrolls clear of it. */
+  .workspace.guided[data-drawer] .step-panels {
+    padding-bottom: calc(var(--tap) + 3 * var(--space) + env(safe-area-inset-bottom));
+  }
+  /* Placing hooks by hand (owner decision 60): a sheet over the lower part of the screen, its list scrolling inside,
+     so the board above it can be tapped; the view fits the holes above it (App's coveredBottom). */
+  .workspace.guided[data-drawer='hooks'] .step-panels {
+    top: auto;
+    width: 100%;
+    height: 45%;
+    overflow-y: auto;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -10px 30px rgb(0 0 0 / 18%);
+  }
+  /* The comparison in the sheet ("Compare the options again"): scrolled to, a card shows its five rows and its Pick
+     button whole (290 px; its lock notes follow under it), and the view above draws the card in view, the part kept
+     clear of the sheet (Viewer's sheetBottom; GF18). */
+  .workspace.guided[data-drawer='hooks'] .step-panels:has(.compare-card) {
+    height: min(100%, max(45%, 312px));
+  }
+  /* Before a model too: frame.css's rule for the stage before a model (.workspace[data-model='0'] .stage, as
+     specific as the rule above and later) would make the view 40dvh (owner, 2026-12-18). */
+  .workspace.guided .stage,
+  .workspace.guided[data-model='0'] .stage {
+    height: 100%;
+    min-height: 0;
+  }
+  /* The bar on a phone: what adjusts on its own line, Back and the button that goes on under it. */
+  .g-bar {
+    grid-template-columns: auto 1fr;
+    padding: 8px 10px;
+  }
+  .g-bar-mid {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .g-bar-mid:empty {
+    display: none;
+  }
+  .g-bar-right {
+    grid-column: 2;
+  }
+  .g-head {
+    top: 52px;
+    max-width: calc(100% - 16px);
+    padding: 6px 10px;
+  }
+  .g-title {
+    font-size: 16px;
+  }
+  /* The drop card fits the view before a model, Choose a file and the three samples with it. */
+  .g-drop {
+    padding: 16px 14px;
+  }
+  .g-drop .g-help {
+    margin-bottom: 8px;
+  }
+  .g-samples-label {
+    margin: 8px 0 4px;
+  }
+  .g-samples {
+    gap: 8px;
+  }
+  .g-sample {
+    padding-inline: 6px;
+  }
+}
+
+.g-device {
+  margin-top: 14px;
+  font-size: 12px;
+}
+/* Its own top margin merged into the 14 px above in block layout; in the board screen's column it would add. */
+.g-full .g-device .device-note {
+  margin-top: 0;
+}
+.g-full > .footer {
+  margin-top: auto;
+  justify-content: flex-end;
+  border: 0;
+  background: none;
+}
+.g-full > .footer .footer-line {
+  display: none;
+}

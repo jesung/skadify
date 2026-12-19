@@ -1,0 +1,115 @@
+/* The fit step's own styles (fable-review §3 L1: one file per step, so wave B edits only its own). The fit test's
+   and Adjust's are in styles/fitTest.css, which the dialog and the /fit-test/ page share. */
+.step-panel-fit .fit-words {
+  display: flex;
+}
+
+.step-panel-fit .fit-words .segment {
+  flex: 1 1 0;
+}
+
+.step-panel-fit .fit-words .segment span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap);
+  padding: 0 12px;
+}
+
+.fit-value {
+  margin: var(--space) 0 0;
+  font-weight: 600;
+}
+
+.fit-value .mark {
+  font-size: inherit;
+  font-weight: 400;
+}
+
+/* Untested: the warning colour, with its words (never colour alone), until the step is answered. */
+.fit-untested {
+  margin: 4px 0 0;
+  padding-left: var(--space);
+  color: var(--warn);
+  border-left: 3px solid var(--warn);
+}
+
+.fit-untested-kept {
+  color: var(--text-muted);
+  border-left-color: var(--border);
+}
+
+.fit-small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space);
+}
+
+.fit-ways {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.fit-ways .fit-button {
+  width: 100%;
+}
+
+/* The fit test is the step's one filled button; what it is stands right over the ways on without it. */
+.fit-test-what {
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.fit-skip {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0 12px;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+/* Spacing's fold: its summary reads as a quiet question with a full-size target. */
+.spacing-fit {
+  margin-top: var(--space);
+}
+
+.spacing-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+  list-style: none;
+}
+
+.spacing-summary::-webkit-details-marker {
+  display: none;
+}
+
+.spacing-summary::before {
+  content: '▸';
+  font-size: 10px;
+  text-decoration: none;
+}
+
+.spacing-fit[open] > .spacing-summary::before {
+  content: '▾';
+}
+
+/* Today's Slot fit slider inside Adjust: full-size targets. */
+.step-panel-fit .slot-fit-range,
+.step-panel-fit .slot-fit-box,
+.step-panel-fit [data-testid='slot-fit-reset'] {
+  min-height: var(--tap);
+}
+
+.step-panel-fit [data-testid='slot-fit-reset'] {
+  min-width: var(--tap);
+}

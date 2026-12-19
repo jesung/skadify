@@ -1,0 +1,514 @@
+/* The hooks step's own styles (fable-review §3 L1: one file per step, so wave B edits only its own). */
+
+/* ── B3a: the comparison and the picked summary. B3b adds below the `end B3a` line. ── */
+
+/* The comparison wants the wider side (combined spec §7a: view about 40 %, table about 60 %). Wide screens only; the
+   phone order is the frame's. */
+@media (min-width: 700px) {
+  .workspace:has(.step-panel-hooks:not([hidden]) .compare-table) {
+    grid-template-columns: minmax(0, 2fr) minmax(320px, 3fr);
+  }
+}
+
+/* A narrow window: the table scrolls sideways inside its own box, with the row labels fixed. The page never does. */
+.compare-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+}
+
+.compare-table[data-columns='1'] {
+  max-width: 420px;
+}
+
+.compare-table[data-columns='4'],
+.compare-table[data-columns='5'] {
+  min-width: 660px;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 6px var(--space);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: break-word;
+}
+
+.compare-table .compare-corner,
+.compare-table tbody th,
+.compare-table tfoot th,
+.compare-table tfoot td:first-child {
+  position: sticky;
+  left: 0;
+  width: 112px;
+  padding-left: 0;
+  background: var(--surface);
+}
+
+.compare-table tbody th {
+  color: var(--text-muted);
+}
+
+.compare-table thead th {
+  vertical-align: top;
+}
+
+/* A click on a column previews it. */
+.compare-table thead th[data-fits='1'],
+.compare-table tbody td:not(.compare-col-unfit) {
+  cursor: pointer;
+}
+
+.compare-name {
+  display: block;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.compare .mark {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+}
+
+.compare-note {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* "Lifts off if pulled up?" comes first and is set heavier (attention moment 4). */
+.compare-table .compare-row-lifts th,
+.compare-table .compare-row-lifts td,
+.fact-lifts dt,
+.fact-lifts dd {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.fact-value {
+  display: block;
+}
+
+.fact-small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* Not built: greyed by its words' colour and a dashed edge, never by colour alone: it says "Not built" and why. */
+.compare-col-unfit,
+.compare-col-unfit .compare-name {
+  color: var(--text-muted);
+}
+
+.compare-table .compare-col-unfit {
+  border-left: 1px dashed var(--border);
+  border-right: 1px dashed var(--border);
+}
+
+.compare-unfit {
+  display: block;
+  font-size: 12px;
+}
+
+.compare-table tfoot th,
+.compare-table tfoot td {
+  border-bottom: 0;
+}
+
+/* The button sits straight under the rows, in the table and in a card; the lock notes and warnings follow it. */
+.compare .compare-pick {
+  width: 100%;
+  min-height: var(--tap);
+  margin-bottom: var(--space);
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+
+.lock-notes {
+  font-size: 12px;
+}
+
+.lock-notes p {
+  margin: 0 0 4px;
+}
+
+.lock-notes a {
+  display: inline-block;
+  color: var(--accent);
+}
+
+/* The engine's warnings for a layout, under its column, card or summary. */
+.layout-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 var(--space);
+  padding: 0;
+  list-style: none;
+}
+
+.compare-others-title {
+  margin: 0;
+  font-size: 13px;
+}
+
+.compare-others ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+}
+
+.compare-others .compare-name {
+  display: inline;
+}
+
+/* The five rows as a list: a phone card, and the summary after a pick. */
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: var(--space) 0;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--space);
+}
+
+.fact dt {
+  color: var(--text-muted);
+}
+
+.fact dd {
+  margin: 0;
+}
+
+/* Phones: swipeable cards, one layout a card; the next card shows at the edge. The list scrolls; the page does not. */
+.compare-cards {
+  display: flex;
+  gap: var(--space);
+  margin: 0;
+  padding: 0 0 var(--space);
+  overflow-x: auto;
+  list-style: none;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+}
+
+.compare-card {
+  flex: 0 0 86%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  scroll-snap-align: center;
+}
+
+.compare-cards[data-columns='1'] .compare-card {
+  flex-basis: 100%;
+}
+
+.compare-card.compare-col-unfit {
+  border-style: dashed;
+}
+
+.compare-card .compare-name {
+  font-size: 15px;
+}
+
+/* A link in a card is a target of 44 px (decision 8). */
+.compare-card .lock-notes a {
+  min-height: var(--tap);
+  padding: 12px 0;
+}
+
+/* So is the picked summary's on a phone: since GF14 it shows under every layout with room for a lock plug. */
+@media (max-width: 699.98px) {
+  .hooks-picked .lock-notes a {
+    min-height: var(--tap);
+    padding: 12px 0;
+  }
+}
+
+.hooks-picked-name {
+  margin: 0;
+  font-size: 15px;
+}
+
+.hooks-picked-name .mark {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.hooks-picked .facts {
+  max-width: 460px;
+}
+
+.hooks-again {
+  margin: var(--space) 0 0;
+}
+
+.hooks-again .button {
+  min-height: var(--tap);
+}
+/* ── end B3a ── */
+
+/* ── B3b: hand editing (combined spec §7b): the hook list under the summary, and the view's hole marks. ── */
+.hooks-edit {
+  display: grid;
+  gap: var(--space);
+  margin-top: var(--space);
+  max-width: 460px;
+}
+
+.hooks-edit > p {
+  margin: 0;
+}
+
+.hooks-edit .button,
+.hooks-edit select {
+  min-height: var(--tap);
+}
+
+.hook-history,
+.hook-actions,
+.hook-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+  align-items: end;
+}
+
+.hooks-edit .button[aria-disabled='true'] {
+  color: var(--text-muted);
+  cursor: default;
+  opacity: 0.6;
+}
+
+.hook-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hook-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hook-row {
+  padding: 4px var(--space);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* The hook under the mouse in the view (TODO GF2): its row is shaded, apart from the selected one's edge. */
+.hook-row[data-lit='1'] {
+  background: var(--surface-2);
+  border-color: var(--text-muted);
+}
+
+/* The selected hook: a heavier neutral edge and a word change on its Remove button, never orange. */
+.hook-row[data-selected='1'] {
+  border-color: var(--text);
+  box-shadow: inset 3px 0 0 var(--text);
+}
+
+.hook-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hook-name {
+  font-weight: 600;
+}
+
+/* A row reads the same at every width: a long name wraps, and its two buttons stay on the right. */
+.hook-line {
+  flex-wrap: nowrap;
+}
+
+.hook-line > .hook-name {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.hook-line > .hook-actions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+.hook-move,
+.hook-problem {
+  display: grid;
+  gap: var(--space);
+  margin: var(--space) 0 4px;
+}
+
+.hook-move p,
+.hook-problem p {
+  margin: 0;
+}
+
+.hook-holes {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hook-holes select {
+  max-width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* A red hook: its row and its sentence, hatched as its mark in the view is; the word is in the sentence. */
+.hook-row[data-status]:not([data-status='ok']):not([data-status='no-lock-room']) {
+  border-color: var(--danger);
+  background: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--danger) 12%, transparent) 8px 12px);
+}
+
+.hook-problem-error p,
+.hook-issue {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* The view's hole marks (viewer/holeLayer.ts): a 44 px box per hole, centred on it; the pointer goes through to the
+   canvas, which picks the nearest mark. */
+.hole-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hole-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+}
+
+.hole-mark::before {
+  content: '';
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px dashed #15181b;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 70%);
+}
+
+/* A hook or slot: a thin solid ring round it, so it reads as something to tap (a slot hides behind its plate). */
+.hole-mark[hidden] {
+  display: none;
+}
+
+.hole-mark[data-kind='hook']::before {
+  width: 30px;
+  height: 30px;
+  border: 1.5px solid #15181b;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 70%);
+}
+
+.hole-mark[data-hover='1']::before {
+  border-style: solid;
+  background: rgb(255 255 255 / 45%);
+}
+
+.hole-mark[data-kind='hook'][data-hover='1']::before {
+  border-width: 3px;
+  background: none;
+}
+
+/* The hook the list points at: a larger, thick ring; the orange stays as it is. */
+.hole-mark[data-pointed='1']::before {
+  width: 38px;
+  height: 38px;
+  border: 3px solid #15181b;
+  box-shadow: 0 0 0 2px #fff;
+}
+
+.hole-mark[data-selected='1']::before {
+  border: 3px solid #15181b;
+  box-shadow: 0 0 0 2px #fff;
+}
+
+/* The red hook: hatched red over the orange, with a red edge. */
+.hole-mark[data-state='red']::before {
+  width: 36px;
+  height: 36px;
+  border: 3px solid #b3361c;
+  border-radius: 4px;
+  background: repeating-linear-gradient(135deg, rgb(179 54 28 / 85%) 0 4px, rgb(255 255 255 / 55%) 4px 8px);
+  box-shadow: 0 0 0 2px #fff;
+}
+
+/* A red hook pointed at from the list keeps its red and gains a dark outer ring. */
+.hole-mark[data-state='red'][data-pointed='1']::before {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 5px #15181b;
+}
+
+.hole-mark[data-state='warn']::before {
+  border: 2px dashed #15181b;
+}
+
+/* The nearest good hole of a red hook: a larger dashed ring, a dark neutral (orange is for added parts only). */
+.hole-mark[data-nearest='1']::before {
+  width: 34px;
+  height: 34px;
+  border: 3px dashed #15181b;
+  background: rgb(255 255 255 / 45%);
+}
+
+.hole-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 14px 0 0 14px;
+  padding: 2px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.hole-tip[hidden] {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .hole-mark::before {
+    forced-color-adjust: none;
+  }
+}
+/* ── end B3b ── */

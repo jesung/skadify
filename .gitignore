@@ -1,0 +1,11 @@
+node_modules
+dist/
+dist-e2e/
+test-results/
+playwright-report/
+coverage/
+*.log
+.DS_Store
+# mergereceipt plan file: scratch, one item at a time; the check record keeps it verbatim
+PLAN.md
+.wrangler/

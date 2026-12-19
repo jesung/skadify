@@ -1,0 +1,46 @@
+# Every http(s) string tools/check-dist.mjs accepts in dist/, matched exactly. The page requests none of
+# them: they are XML namespace identifiers, licence texts and the links a user follows in a new tab.
+http://www.w3.org/2000/svg
+http://www.w3.org/1999/xhtml
+http://www.w3.org/1998/Math/MathML
+http://www.apache.org/licenses/
+http://www.apache.org/licenses/LICENSE-2.0
+# The 3MF writer (src/io/threemf/write.ts) writes these into the files it makes: the 3MF core namespace and
+# relationship type, and the OPC content-types and relationships namespaces. Identifiers, never requested.
+http://schemas.microsoft.com/3dmanufacturing/core/2015/02
+http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel
+http://schemas.openxmlformats.org/package/2006/content-types
+http://schemas.openxmlformats.org/package/2006/relationships
+# Search and link previews (index.html, help/, privacy/, fit-test/, public/robots.txt, public/sitemap.xml): the site's
+# own addresses, which crawlers and link previews read from the page heads, robots.txt and the sitemap; the page
+# requests none of them. The sitemap namespace is an identifier, never requested.
+https://skadify.app/
+https://skadify.app/help/
+https://skadify.app/privacy/
+https://skadify.app/fit-test/
+https://skadify.app/preview.png
+https://skadify.app/sitemap.xml
+http://www.sitemaps.org/schemas/sitemap/0.9
+# Feedback (src/app/site.ts, DESIGN 9.11): the anchor the user follows to open a new issue; the page never requests it.
+https://github.com/jesung/skadify/issues/new
+# The source (src/app/site.ts SOURCE_URL, owner decision 42): the header's GitHub mark, an anchor the user follows in a
+# new tab; the page never requests it.
+https://github.com/jesung/skadify
+# The licence and the other terms (src/app/site.ts LICENSE_URL, COMMERCIAL_URL; owner decision 69): anchors in the
+# Privacy page's licence section the user follows in a new tab; the page never requests them.
+https://github.com/jesung/skadify/blob/main/LICENSE
+https://github.com/jesung/skadify/blob/main/COMMERCIAL.md
+# The GitHub mark's origin, named in THIRD_PARTY_LICENSES.txt beside its MIT notice (tools/vite-plugin-site.ts); a
+# text, never requested.
+https://github.com/primer/octicons
+# Lock plugs (src/app/copy/hooks.ts; owner decision 3, fable-review change 2): the anchor the user follows to a plug
+# model from a layout with room for a lock plug; the page never requests it.
+https://makerworld.com/en/models/92747
+# Did you know? (src/app/copy/tips.ts, owner decisions 29, 58 and 72): the sources a tip cites, anchors the user follows
+# in a new tab; the page never requests them. The two Skadis hook tips cite the hook's code (src/systems/skadis.ts).
+https://utw10945.utweb.utexas.edu/sites/default/files/2017/Manuscripts/GeometricalAccuracyofHolesandCylindersManufa.pdf
+https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage
+https://wiki.bambulab.com/en/filament/pla
+https://pmc.ncbi.nlm.nih.gov/articles/PMC7764475/
+https://help.prusa3d.com/article/elephant-foot-compensation_114487
+https://github.com/jesung/skadify/blob/main/src/systems/skadis.ts

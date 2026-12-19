@@ -1,0 +1,8 @@
+/* B6: the line of a step that asks again because an earlier answer changed (ui/Panel.tsx). Neutral: no orange. */
+.step-asked {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  font-size: 13px;
+  background: var(--surface-2);
+  border-left: 3px solid var(--border);
+}

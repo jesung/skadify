@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>skadify storyboard: minimal flow</title>
+<style>
+:root{--bg:#ecebe6;--stage:#dddbd4;--surface:#fbfbf8;--border:#cfcdc5;--text:#24272a;--muted:#5d6166;--accent:#0d7a6e;--accent2:#12a391;--added:#ff8a3d;--part:#8f98a3;--board:#f1efe8;--slot:#3a3f45}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Segoe UI",Roboto,sans-serif;color:var(--text);background:#fff}
+.frame{width:1280px;height:850px;position:relative;overflow:hidden;background:#fff}
+.screen{width:1280px;height:720px;background:var(--stage);position:relative;overflow:hidden}
+.hdr{height:48px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 16px;gap:16px}
+.logo{font-weight:700;font-size:18px}.pill{border:1px solid var(--accent);border-radius:20px;padding:3px 10px;font-size:13px}
+.pill:before{content:"";display:inline-block;width:6px;height:6px;border-radius:3px;background:var(--accent);margin-right:6px;vertical-align:middle}
+.hdr .r{margin-left:auto;font-size:13px;color:var(--muted);display:flex;gap:16px}
+.steps{height:36px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:center;gap:10px;font-size:13px;color:var(--muted)}
+.steps span.s{display:flex;align-items:center;gap:6px}.steps i{width:18px;height:18px;border-radius:9px;border:1.5px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px}
+.steps .done i{background:var(--accent);border-color:var(--accent);color:#fff}.steps .done{color:var(--text)}
+.steps .now{color:var(--text);font-weight:700}.steps .now i{border-color:var(--accent);color:var(--accent);border-width:2px}
+.steps b.l{width:38px;height:1.5px;background:var(--border);display:inline-block}
+.stage{position:absolute;left:0;right:0;top:85px;bottom:0}
+.stage svg{position:absolute;inset:0;width:100%;height:100%}
+.card{position:absolute;left:50%;transform:translateX(-50%);bottom:26px;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:18px 22px;text-align:center;min-width:470px}
+.card h2{margin:0 0 4px;font-size:21px}.card p{margin:0 0 14px;color:var(--muted);font-size:14px}
+.go{display:inline-flex;align-items:center;gap:10px;background:linear-gradient(180deg,#14a896,#0d7a6e);color:#fff;font-weight:700;font-size:19px;border:0;border-radius:30px;padding:13px 34px;box-shadow:0 0 0 6px rgba(18,163,145,.18),0 0 0 13px rgba(18,163,145,.08),0 6px 14px rgba(13,122,110,.4)}
+.go svg{position:static;width:22px;height:22px}
+.no{display:block;margin-top:14px;font-size:14px;color:var(--muted);text-decoration:underline}
+.chip{position:absolute;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 12px;font-size:13px;box-shadow:0 3px 8px rgba(0,0,0,.12)}
+.say{position:absolute;background:#24272a;color:#fff;border-radius:8px;padding:8px 12px;font-size:14px;font-weight:600}
+.say.t{background:var(--accent)}
+.title{position:absolute;top:22px;left:0;right:0;text-align:center;font-size:26px;font-weight:700}
+.sub{position:absolute;top:60px;left:0;right:0;text-align:center;font-size:15px;color:var(--muted)}
+.boards{position:absolute;top:120px;left:0;right:0;display:flex;justify-content:center;gap:34px}
+.bcard{width:330px;background:var(--surface);border:2px solid var(--border);border-radius:14px;padding:14px;text-align:center}
+.bcard.h{border-color:var(--accent);box-shadow:0 0 0 6px rgba(18,163,145,.18),0 10px 24px rgba(0,0,0,.15);transform:translateY(-6px)}
+.bcard svg{position:static;width:298px;height:298px;border-radius:8px;display:block}
+.bcard h3{margin:12px 0 2px;font-size:18px}.bcard small{color:var(--muted)}
+.beta{font-size:11px;border:1px solid var(--border);border-radius:10px;padding:1px 7px;margin-left:6px;color:var(--muted);font-weight:400;vertical-align:middle}
+.drop{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:560px;height:300px;border:3px dashed var(--accent);border-radius:20px;background:rgba(251,251,248,.93);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+.drop h2{margin:0;font-size:24px}.btn{border:1px solid var(--border);background:#f1efe8;border-radius:8px;padding:9px 16px;font-size:14px;display:inline-block}
+.btn.p{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700}
+.ans{display:flex;gap:10px;justify-content:center}.ans .a{border:2px solid var(--border);border-radius:12px;padding:12px 14px;width:190px;font-size:14px;background:#fff}
+.ans .a b{display:block;font-size:15px;margin-top:6px}.ans .a.h{border-color:var(--accent);box-shadow:0 0 0 5px rgba(18,163,145,.16)}
+.ans svg{position:static;width:44px;height:44px}
+.thumbs{display:flex;gap:12px;justify-content:center;margin-bottom:12px}.th{border:2px solid var(--border);border-radius:12px;padding:8px;width:168px;background:#fff;font-size:13px}
+.th svg{position:static;width:148px;height:110px;border-radius:6px;display:block;margin-bottom:6px}.th.sel{border-color:var(--accent);box-shadow:0 0 0 5px rgba(18,163,145,.16)}.th b{display:block}
+.th small{color:var(--muted)}
+.links{margin-top:14px;font-size:13px;color:var(--muted)}.links u{margin:0 8px}
+.tip{position:absolute;right:22px;top:22px;width:300px;background:#fffbe9;border:1px solid #e6d9a2;border-radius:12px;padding:12px 14px;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,.1)}
+.tip b{display:block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#8a6d00;margin-bottom:4px}.tip strong{display:block;margin-bottom:3px;font-size:14px}
+.note{height:130px;background:#fff8d6;border-top:2px solid #e3d48a;padding:12px 20px;font-size:14.5px;display:flex;gap:26px;align-items:flex-start}
+.note .n{font-size:15px;font-weight:800;min-width:230px}.note .n small{display:block;font-weight:400;color:#6b6230;margin-top:4px;font-size:13px}
+.note ul{margin:0;padding-left:18px;line-height:1.5}.note li b{color:#5c4a00}
+.sheet{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px;background:#555;width:2602px}
+.sheet h1{grid-column:1/3;color:#fff;margin:4px 6px;font-size:34px}
+.stage svg.cursor{position:absolute;inset:auto;width:26px;height:26px;z-index:5}
+</style></head><body><div id="root"></div>
+<script>
+const R=Math.PI/180;
+function proj(a,p,s,cx,cy){const ca=Math.cos(a*R),sa=Math.sin(a*R),cp=Math.cos(p*R),sp=Math.sin(p*R);
+  return (x,y,z)=>{const xr=x*ca-y*sa, yr=x*sa+y*ca; return [cx+s*xr, cy-s*(z*cp+yr*sp)];};}
+const pts=(P,arr)=>arr.map(v=>P(...v).map(n=>n.toFixed(1)).join(',')).join(' ');
+function slots(P,x0,x1,z0,z1,w){let o='';for(let k=Math.ceil(z0/20);k*20<=z1;k++){const z=k*20,off=(k&1)?20:0;
+  for(let j=Math.ceil((x0-off)/40);j*40+off<=x1;j++){const x=j*40+off;const a=P(x,0,z-5),b=P(x,0,z+5);
+  o+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#3a3f45" stroke-width="${w}" stroke-linecap="round"/>`;}}return o;}
+// 3D scene: board behind an open bin. opts: teal (bool), hooks ('dashed'|'solid'|null), hover ('right'|null), arrow, rot (0|1 => turned), alpha
+function scene(o={}){const P=proj(o.yaw??-32,o.pitch??18,2.9,o.cx??640,o.cy??215);let s='';
+  s+=`<polygon points="${pts(P,[[-260,0,-150],[260,0,-150],[260,0,170],[-260,0,170]])}" fill="#f1efe8"/>`;
+  s+=slots(P,-250,250,-140,160,15);
+  const W=o.rot?40:50,H=o.rot?50:40,D=50;
+  if(o.teal){s+=`<polygon points="${pts(P,[[-W-4,0,-H-4],[W+4,0,-H-4],[W+4,0,H+4],[-W-4,0,H+4]])}" fill="rgba(18,163,145,.35)" stroke="#0d7a6e" stroke-width="4"/>`;}
+  if(o.hooks){const hz=H-0;[[-W+10,hz],[W-10,hz]].concat(o.hooks==='solid'?[[-W+10,-H+20],[W-10,-H+20]]:[]).forEach(([x,z])=>{
+    s+=`<polygon points="${pts(P,[[x-7,0,z-6],[x+7,0,z-6],[x+7,0,z+22],[x-7,0,z+22]])}" fill="${o.hooks==='solid'?'#ff8a3d':'rgba(255,138,61,.35)'}" stroke="#ff8a3d" stroke-width="3" ${o.hooks==='dashed'?'stroke-dasharray="7 5"':''}/>`;});}
+  const al=o.alpha??.78;const f=(v,c,ex='')=>s+=`<polygon points="${pts(P,v)}" fill="${c}" stroke="#565d66" stroke-width="1.5" stroke-linejoin="round" ${ex}/>`;
+  f([[-W,0,-H],[W,0,-H],[W,0,H],[-W,0,H]],o.teal?'rgba(18,163,145,.85)':`rgba(120,128,138,${al})`);
+  f([[-W,0,-H],[W,0,-H],[W,-D,-H],[-W,-D,-H]],`rgba(110,118,128,${al})`);
+  f([[W,0,-H],[W,-D,-H],[W,-D,H],[W,0,H]],`rgba(128,136,146,${al})`);
+  f([[-W,0,-H],[-W,-D,-H],[-W,-D,H],[-W,0,H]],o.hover?'rgba(143,152,163,.9)':`rgba(143,152,163,${al})`,o.hover?'stroke="#0d7a6e" stroke-width="5" stroke-dasharray="10 6" style="stroke:#0d7a6e;stroke-width:5"':'');
+  f([[-W,-D,-H],[W,-D,-H],[W,-D,H*.55],[-W,-D,H*.55]],`rgba(150,158,168,${Math.min(1,al+.12)})`);
+  if(o.arrow!==false){const a=P(W+28,-D/2,-H+5),b=P(W+28,-D/2,H+18);
+   s+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]+14}" stroke="#12a391" stroke-width="12" stroke-linecap="round"/><polygon points="${b[0]-20},${b[1]+18} ${b[0]+20},${b[1]+18} ${b[0]},${b[1]-22}" fill="#12a391"/><text x="${b[0]+26}" y="${b[1]+6}" font-size="15" font-weight="700" fill="#0d7a6e">Top</text>`;}
+  return `<svg viewBox="0 0 1280 635">${s}${o.extra||''}</svg>`;}
+// flat back view
+function flat(w,h,hooks,sc,o={}){const cx=w/2,cy=o.cy??h/2;const P=(x,y,z)=>[cx+sc*x,cy-sc*z];let s=`<rect width="${w}" height="${h}" fill="#f1efe8"/>`;
+  s+=`<rect x="${cx-50*sc}" y="${cy-40*sc}" width="${100*sc}" height="${80*sc}" fill="rgba(120,128,138,.75)" stroke="#565d66" stroke-width="1.5"/>`;
+  s+=slots(P,-w/sc/2-20,w/sc/2+20,-h/sc-20,h/sc+20,4.6*sc);
+  hooks.forEach(([x,z,t])=>{const c=t==='foot'?'#ffc59a':'#ff8a3d';s+=`<rect x="${cx+sc*(x-4.2)}" y="${cy-sc*(z+9)}" width="${8.4*sc}" height="${(t==='foot'?12:18)*sc}" rx="${2*sc}" fill="${c}" stroke="#b9551a" stroke-width="${o.sw||1.5}"/>`;
+    if(o.glow)s+=`<circle cx="${cx+sc*x}" cy="${cy-sc*z}" r="${13*sc}" fill="none" stroke="#ff8a3d" stroke-width="2" opacity=".5"/>`;});
+  return `<svg viewBox="0 0 ${w} ${h}">${s}${o.extra||''}</svg>`;}
+const TB=[[-40,40],[40,40],[-40,-40],[40,-40]],TOP=[[-40,40],[40,40]],FOOT=[[-40,40],[40,40],[-40,-40,'foot'],[40,-40,'foot']],ALL=[[-40,40],[0,40],[40,40],[-40,0],[40,0],[-40,-40],[0,-40],[40,-40]];
+function boardPic(kind){let s='<rect width="298" height="298" fill="#f1efe8"/>';
+  if(kind==='skadis'){const P=(x,y,z)=>[149+3.6*x,149-3.6*z];s+=slots(P,-60,60,-60,60,17);}
+  if(kind==='multi'){for(let i=0;i<5;i++)for(let j=0;j<5;j++){const x=29+i*60,y=29+j*60;const r=20,c=r*.414;
+    s+=`<polygon points="${[[-c,-r],[c,-r],[r,-c],[r,c],[c,r],[-c,r],[-r,c],[-r,-c]].map(([a,b])=>(x+a)+','+(y+b)).join(' ')}" fill="#3a3f45"/>`;
+    if(i<4&&j<4)s+=`<circle cx="${x+30}" cy="${y+30}" r="6" fill="#3a3f45"/>`;}}
+  if(kind==='open'){for(let i=0;i<4;i++)for(let j=0;j<4;j++)s+=`<rect x="${14+i*70}" y="${14+j*70}" width="60" height="60" rx="9" fill="#3a3f45"/><rect x="${22+i*70}" y="${22+j*70}" width="44" height="44" rx="5" fill="#f1efe8" opacity=".12"/>`;}
+  return `<svg viewBox="0 0 298 298">${s}</svg>`;}
+const check='<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const cursor=(x,y)=>`<svg class="cursor" style="left:${x}px;top:${y}px" viewBox="0 0 24 24"><path d="M4 2l15 11-7 1 4 8-3 1.5-4-8-5 5z" fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+const NAMES=['Board','Your part','Use','Hooks','Download'];
+function steps(now){return '<div class="steps">'+NAMES.map((n,i)=>`<span class="s ${i<now?'done':i===now?'now':''}"><i>${i<now?'✓':i+1}</i>${n}</span>`).join('<b class="l"></b>')+'</div>';}
+const hdr='<div class="hdr"><span class="logo">skadify</span><span class="pill">Your model is never uploaded</span><span class="r"><span>Help</span><span>Privacy</span><span>Feedback</span></span></div>';
+function frame(n,name,sub,step,stage,notes){return `<div class="frame"><div class="screen">${hdr}${steps(step)}<div class="stage">${stage}</div></div>
+ <div class="note"><div class="n">${n} · ${name}<small>${sub}</small></div><ul>${notes.map(x=>`<li>${x}</li>`).join('')}</ul></div></div>`;}
+const lookGood=(h,p,no="No, this isn't right")=>`<div class="card"><h2>${h}</h2><p>${p}</p><span class="go">${check}Looks good!</span><span class="no">${no}</span></div>`;
+const F=[
+()=>frame('1','Board','Click the picture of the board you own',0,
+ `<div class="title">Which board do you have?</div><div class="sub">Click the one that looks like yours.</div>
+ <div class="boards"><div class="bcard h">${boardPic('skadis')}<h3>IKEA SKADIS</h3><small>Long upright slots</small></div>
+ <div class="bcard">${boardPic('multi')}<h3>Multiboard<span class="beta">Beta</span></h3><small>Eight-sided holes</small></div>
+ <div class="bcard">${boardPic('open')}<h3>openGrid<span class="beta">Beta</span></h3><small>Square openings</small></div></div>${cursor(300,330)}`,
+ ['<b>One click:</b> the picture picks the board and moves on. No panel, no Continue button.','<b>App decided:</b> nothing.','Next visit the remembered board is already lit; one click confirms it or picks another.']),
+()=>frame('2','Your part','The board they picked is waiting for their model',1,
+ scene({arrow:false,alpha:0,hooks:null}).replace(/<polygon points="[^"]*" fill="rgba\(1[0-5]\d[^>]*>/g,'')+
+ `<div class="drop"><h2>Drop your model here</h2><div style="color:var(--muted);font-size:14px">STL, 3MF or STEP. It stays on this device.</div><div><span class="btn p">Choose a file</span> &nbsp; <span class="btn">Try the sample</span></div></div>`,
+ ['<b>One click:</b> choose or drop a file. The app reads it and goes straight to frame 3; no "Continue".','The board stays on screen from here on, so every later frame is the same picture growing.']),
+()=>frame('3','Your part: side and way up, in one','The app has chosen; the user sees it and says yes or no',1,
+ scene({teal:true,hooks:'dashed'})+`<div class="say t" style="left:215px;top:60px">This side goes on the board</div>
+ <svg viewBox="0 0 1280 635"><path d="M400 96 Q470 120 560 170" fill="none" stroke="#0d7a6e" stroke-width="3"/><circle cx="560" cy="170" r="5" fill="#0d7a6e"/></svg>
+ <div class="chip" style="left:36px;top:24px;color:var(--muted)">Drag to look around</div>`+
+ lookGood('Here’s how it will hang','We put the largest flat side on the board, the way up it is in your file.'),
+ ['<b>App decided, out loud:</b> the side (filled teal, as before the revamp) and which way is up (arrow). The board and dashed example hooks are back.','<b>One click:</b> "Looks good!" confirms side and way up together. This replaces the Side step, the Hangs step, and the "Side B, C, D" list.','<b>"No, this isn’t right"</b> opens frame 3b. Nothing else is on screen.']),
+()=>frame('3b','Your part: fixing it by hand','Only after "No, this isn’t right"',1,
+ scene({teal:true,hooks:'dashed',hover:'left'})+`<div class="say" style="left:235px;top:265px">Put this side on the board</div>${cursor(478,232)}
+ <div class="chip" style="right:300px;top:120px;display:flex;flex-direction:column;gap:8px;padding:10px"><span class="btn">⟲ Turn left</span><span class="btn">⟳ Turn right</span><span class="btn">⇅ Flip</span></div>`+
+ `<div class="card"><h2>Click the side that goes on the board</h2><p>Or turn it with the buttons beside the part. It re-seats as you go.</p><span class="go">${check}Looks good!</span></div>`,
+ ['<b>On the model itself:</b> the side under the pointer is outlined and named; a click seats that side on the board at once. Turn and flip buttons sit beside the part, not in a panel.','<b>One click to finish:</b> the same "Looks good!" button, so the way out is always the same.']),
+()=>frame('4','Use','The one thing the app cannot see for itself',2,
+ scene({teal:false,hooks:null,alpha:.9})+`<div class="card" style="min-width:680px"><h2>How will you use it?</h2><p>This decides how firmly it needs to hold on.</p>
+ <div class="ans"><div class="a h"><svg viewBox="0 0 44 44"><path d="M10 34V16h24v18z" fill="none" stroke="#0d7a6e" stroke-width="3"/><path d="M22 22V4m-6 6l6-6 6 6" fill="none" stroke="#0d7a6e" stroke-width="3"/></svg><b>I pull things out of it often</b></div>
+ <div class="a"><svg viewBox="0 0 44 44"><path d="M10 34V16h24v18z" fill="none" stroke="#5d6166" stroke-width="3"/><rect x="16" y="22" width="12" height="9" fill="#5d6166"/></svg><b>Things sit in it and stay</b></div>
+ <div class="a"><svg viewBox="0 0 44 44"><path d="M12 32V20h16v12z" fill="none" stroke="#5d6166" stroke-width="3"/><path d="M32 14h8m-4-4l4 4-4 4M32 30h8" fill="none" stroke="#5d6166" stroke-width="3"/></svg><b>It’s light and I move it around</b></div></div>
+ <span class="no">Not sure, just pick for me</span></div>${cursor(425,540)}`,
+ ['<b>One click:</b> an answer moves on. The question sits over the model, so the eye never leaves it.','<b>App decided:</b> nothing yet. The answer picks the arrangement shown in frame 5.','Skipped on boards where the answer changes nothing.']),
+()=>frame('5','Hooks','The app places the hooks and shows them; yes or no',3,
+ `<div style="position:absolute;inset:0">${flat(1280,635,TB,3.3,{glow:true,sw:2.5,cy:205})}</div><div class="chip" style="left:36px;top:24px;color:var(--muted)">Seen from behind the board · <u>Front view</u></div>
+ <div class="say" style="left:820px;top:60px;background:#b9551a">4 hooks: two on top, two below</div>`+
+ lookGood('Here’s where the hooks go','Top and bottom, because you pull things out of it often. It won’t lift off or swing.'),
+ ['<b>App decided, out loud:</b> the arrangement, in one sentence with the reason. No comparison table, no hook list.','<b>One click:</b> "Looks good!" accepts it. This replaces "Pick this one" plus "These hooks are right".','<b>"No, this isn’t right"</b> opens frame 5b.']),
+()=>frame('5b','Hooks: other arrangements','Only after "No, this isn’t right"',3,
+ `<div style="position:absolute;inset:0">${flat(1280,635,TOP,2.6,{glow:true,sw:2.5,cy:150})}</div><div class="chip" style="left:36px;top:24px;color:var(--muted)">Seen from behind the board · <u>Front view</u></div>
+ <div class="card" style="min-width:780px"><h2>Pick another way to hold it</h2><p>Point at one to see it on your part.</p><div class="thumbs">
+ <div class="th">${flat(148,110,TB,1)}<b>Top and bottom</b><small>Our pick. Stays put.</small></div>
+ <div class="th sel">${flat(148,110,TOP,1)}<b>Top hooks only</b><small>Lifts off easily.</small></div>
+ <div class="th">${flat(148,110,FOOT,1)}<b>Hooks and feet</b><small>Lifts off, won’t swing.</small></div>
+ <div class="th">${flat(148,110,ALL,1)}<b>Hooks in every row</b><small>Most hold, most to print.</small></div></div>
+ <span class="go">${check}Looks good!</span><span class="no">None of these: let me place the hooks myself</span></div>${cursor(585,455)}`,
+ ['<b>Presets from our algorithm as pictures,</b> each with one plain trade-off. Pointing at a card shows it on the part behind.','<b>Placing hooks by hand</b> is the last resort, behind one more link. There, pointing at a hook in the list lights it on the part, and the reverse.']),
+()=>frame('6','Download','Done. Nothing left to decide',4,
+ scene({teal:false,hooks:'solid',alpha:.92})+`<div class="tip"><b>Did you know?</b><strong>Our hooks are built to print solid</strong>Each hook’s lip has thin hollow pins inside. Slicers put walls around holes, so the lip prints as walls, not sparse infill.</div>
+ <div class="card"><h2>Ready to print</h2><p>Supports are switched on in this file. Check your slicer’s preview before printing.</p>
+ <span class="go" style="padding:13px 40px"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5l5 5 5-5M4 20h16" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Download 3MF</span>
+ <div class="links">Something to adjust? <u>Hooks too tight or loose</u><u>Print position</u><u>STL instead</u></div></div>`,
+ ['<b>One click:</b> Download. Fit, the test pieces and print position are not asked; they wait behind quiet links for the few who need them.','<b>Depends on a trial:</b> "Supports are switched on in this file" only if Bambu Studio honours it; otherwise "Turn supports on in your slicer."','<b>Tip wording</b> is a proposal, held until a Bambu Studio slice confirms it.'])
+];
+const h=location.hash.slice(1);
+document.getElementById('root').innerHTML = h==='all' ? `<div class="sheet"><h1>skadify · minimal flow storyboard · normal path: frames 1, 2, 3, 4, 5, 6 = six clicks</h1>${F.map(f=>f()).join('')}</div>` : F[+h||0]();
+</script></body></html>

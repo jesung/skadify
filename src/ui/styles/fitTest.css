@@ -1,0 +1,193 @@
+/* The fit test (B4): in the Fit step, the "I printed a fit test" dialog and on /fit-test/, so it stands on tokens.css
+   and base.css alone. Adjust's slider is in fitAdjust.css, which the page does not load. */
+.fit-test-steps {
+  margin: 0;
+  padding-left: 1.4em;
+}
+
+.fit-test-steps > li + li {
+  margin-top: 12px;
+}
+
+.fit-test-steps p {
+  margin: 0 0 4px;
+}
+
+.fit-button {
+  min-height: var(--tap);
+  padding-inline: 16px;
+}
+
+.fit-letters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+  margin: 4px 0;
+}
+
+/* Three across at every width. */
+.fit-letter {
+  flex: 1 1 0;
+  padding-inline: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fit-letter[aria-pressed='true'] {
+  color: var(--surface);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .fit-letter[aria-pressed='true'] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
+}
+
+.fit-note,
+.fit-test-steps p.fit-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.fit-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+/* A text button with a full-size target. */
+.fit-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  text-align: left;
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.fit-test > .fit-link {
+  margin-top: var(--space);
+}
+
+.fit-result {
+  margin: var(--space) 0 0;
+  padding: var(--space);
+  border: 1px solid var(--ok);
+  border-radius: var(--radius);
+}
+
+/* The /fit-test/ page's board choice. */
+.fit-boards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+  margin: 16px 0;
+  padding: 0;
+  border: 0;
+}
+
+.fit-boards legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.fit-board {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.fit-board input {
+  accent-color: var(--accent);
+}
+
+.fit-board:has(input:checked) {
+  border-color: var(--accent);
+}
+
+.fit-remembered {
+  margin: 0 0 16px;
+}
+
+/* The dialog: the fit test's details and download (ui/FitTestDetails.tsx), which the /fit-test/ page shows too. */
+.fit-dialog {
+  width: min(480px, calc(100vw - 2 * var(--space)));
+  max-height: calc(100dvh - 2 * var(--space));
+  padding: calc(2 * var(--space));
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-y: auto;
+}
+
+.fit-dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.fit-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space);
+  margin-bottom: var(--space);
+}
+
+.fit-dialog-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+/* The fit test's details: its lines, the download, and how to read each test piece. */
+.fit-details p {
+  margin: 0 0 var(--space);
+}
+
+.fit-details .fit-button {
+  margin-bottom: var(--space);
+}
+
+/* The download is the pop-up's one filled button, on /fit-test/ as in the app (whose app.css the page does not load). */
+.fit-details .button-primary {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.fit-details .button-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.fit-details-heading {
+  margin: var(--space) 0 4px;
+  font-size: 14px;
+}
+
+.fit-details-pieces {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.fit-details-pieces > li + li {
+  margin-top: 6px;
+}

@@ -1,0 +1,5256 @@
+{
+ "binOnPlate/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p3,0@12.5,4",
+    "label": "Two slots · 75 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6865974999015517,
+    "terms": {
+     "span": 0.3232758620689655,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p2,0@0,4",
+    "label": "Two slots · 50 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6596578447291379,
+    "terms": {
+     "span": 0.21551724137931033,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p2,0;p3,0@8.5,4",
+    "label": "Three slots · 75 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p2,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      8.5,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6360419443459963,
+    "terms": {
+     "span": 0.3232758620689655,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 0.9944444444444445,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,4",
+    "label": "Three slots · 50 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.609657844729138,
+    "terms": {
+     "span": 0.21551724137931033,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,4",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5557785343843104,
+    "terms": {
+     "span": 0,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "binOnPlate/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p3,0@14,4",
+    "label": "Two slots · 84 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      14,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6962957757636207,
+    "terms": {
+     "span": 0.3620689655172414,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p2,0@0,4",
+    "label": "Two slots · 56 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6661233619705172,
+    "terms": {
+     "span": 0.2413793103448276,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p2,0;p3,0@10.5,4",
+    "label": "Three slots · 84 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p2,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      10.5,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6424068868747319,
+    "terms": {
+     "span": 0.3620689655172414,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 0.9611111111111111,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,4",
+    "label": "Three slots · 56 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6161233619705173,
+    "terms": {
+     "span": 0.2413793103448276,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,4",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      4
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5557785343843104,
+    "terms": {
+     "span": 0,
+     "lever": 0.27889267192155165,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "slab/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p2,0@0,7.5",
+    "label": "Two slots · 50 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6905758647798742,
+    "terms": {
+     "span": 0.2604166666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p3,0@12.5,7.5",
+    "label": "Two slots · 75 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6621904481132076,
+    "terms": {
+     "span": 0.390625,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.59375,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,7.5",
+    "label": "Three slots · 50 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6405758647798743,
+    "terms": {
+     "span": 0.2604166666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p3,0@12.5,7.5",
+    "label": "Three slots · 75 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.595523781446541,
+    "terms": {
+     "span": 0.390625,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.59375,
+     "sym": 0.8333333333333333,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,7.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "slab/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p2,0@0,7.5",
+    "label": "Two slots · 56 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6983883647798742,
+    "terms": {
+     "span": 0.2916666666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p1,0@14,7.5",
+    "label": "Two slots · 28 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      14,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6619300314465408,
+    "terms": {
+     "span": 0.14583333333333334,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,7.5",
+    "label": "Three slots · 56 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6483883647798743,
+    "terms": {
+     "span": 0.2916666666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,7.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "box100x200/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p2,0@0,0",
+    "label": "Two slots · 50 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      0
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6905758647798742,
+    "terms": {
+     "span": 0.2604166666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p3,0@12.5,0",
+    "label": "Two slots · 75 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      0
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6621904481132076,
+    "terms": {
+     "span": 0.390625,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.59375,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,0",
+    "label": "Three slots · 50 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      0
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6405758647798743,
+    "terms": {
+     "span": 0.2604166666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p3,0@12.5,0",
+    "label": "Three slots · 75 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      0
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        -1,
+        1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.595523781446541,
+    "terms": {
+     "span": 0.390625,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.59375,
+     "sym": 0.8333333333333333,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,0",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      0
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "box100x200/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p2,0@0,25",
+    "label": "Two slots · 56 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      25
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6983883647798742,
+    "terms": {
+     "span": 0.2916666666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p1,0@14,25",
+    "label": "Two slots · 28 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      14,
+      25
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6619300314465408,
+    "terms": {
+     "span": 0.14583333333333334,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,25",
+    "label": "Three slots · 56 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      25
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6483883647798743,
+    "terms": {
+     "span": 0.2916666666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,25",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      25
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "invertedT/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,10.5",
+    "label": "Two slots · 100 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      10.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        -1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6719300314465408,
+    "terms": {
+     "span": 0.3125,
+     "lever": 0.37735849056603776,
+     "com": 0.8416666666666667,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,10.5",
+    "label": "Three slots · 200 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      10.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        -1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6688050314465409,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 0.8416666666666667,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p1,0@12.5,0",
+    "label": "Two slots · 25 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      0
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6450029481132076,
+    "terms": {
+     "span": 0.078125,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p2,0@0,13.5",
+    "label": "Two slots · 50 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      13.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        -1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5444300314465409,
+    "terms": {
+     "span": 0.15625,
+     "lever": 0.37735849056603776,
+     "com": 0.8916666666666666,
+     "margin": 0.34375,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,13.5",
+    "label": "Three slots · 50 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      13.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        -1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.4944300314465409,
+    "terms": {
+     "span": 0.15625,
+     "lever": 0.37735849056603776,
+     "com": 0.8916666666666666,
+     "margin": 0.34375,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "invertedT/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,13.5",
+    "label": "Two slots · 112 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      13.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        -1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6813050314465409,
+    "terms": {
+     "span": 0.35,
+     "lever": 0.37735849056603776,
+     "com": 0.8416666666666667,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,13.5",
+    "label": "Three slots · 224 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      13.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        -1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6688050314465409,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 0.8416666666666667,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p1,0@14,0",
+    "label": "Two slots · 28 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      14,
+      0
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6473466981132076,
+    "terms": {
+     "span": 0.0875,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p2,0@0,16.5",
+    "label": "Two slots · 56 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      16.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        -1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5491175314465409,
+    "terms": {
+     "span": 0.175,
+     "lever": 0.37735849056603776,
+     "com": 0.8916666666666666,
+     "margin": 0.34375,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,16.5",
+    "label": "Three slots · 56 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      16.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        -1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        -1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.49911753144654086,
+    "terms": {
+     "span": 0.175,
+     "lever": 0.37735849056603776,
+     "com": 0.8916666666666666,
+     "margin": 0.34375,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "wideTopT/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p1,0@12.5,9",
+    "label": "Two slots · 25 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      9
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5845662493952588,
+    "terms": {
+     "span": 0.08012820512820513,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.59375,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,9",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      9
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "wideTopT/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p1,0@14,22",
+    "label": "Two slots · 28 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      14,
+      22
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        1
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.530720095549105,
+    "terms": {
+     "span": 0.08974358974358974,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.21875,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,6",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      6
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        1
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "tower/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,1.5",
+    "label": "Two slots · 100 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      1.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7035966981132076,
+    "terms": {
+     "span": 0.3125,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,1.5",
+    "label": "Three slots · 200 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      1.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p1,0@12.5,9",
+    "label": "Two slots · 25 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      9
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6450029481132076,
+    "terms": {
+     "span": 0.078125,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p3,0@12.5,8.5",
+    "label": "Two slots · 75 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      8.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5856279481132076,
+    "terms": {
+     "span": 0.234375,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.34375,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p2,0@0,8.5",
+    "label": "Two slots · 50 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      8.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5660966981132076,
+    "terms": {
+     "span": 0.15625,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.34375,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "tower/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,1.5",
+    "label": "Two slots · 112 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      1.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7129716981132075,
+    "terms": {
+     "span": 0.35,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,1.5",
+    "label": "Three slots · 224 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      1.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p1,0@14,8.5",
+    "label": "Two slots · 28 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      14,
+      8.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6473466981132076,
+    "terms": {
+     "span": 0.0875,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p2,0@0,8.5",
+    "label": "Two slots · 56 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      8.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5707841981132076,
+    "terms": {
+     "span": 0.175,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.34375,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,8.5",
+    "label": "Three slots · 56 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      8.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5207841981132076,
+    "terms": {
+     "span": 0.175,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.34375,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "slopedTop/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,6",
+    "label": "Two slots · 100 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      6
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7035966981132076,
+    "terms": {
+     "span": 0.3125,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,6",
+    "label": "Three slots · 200 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      6
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p3,0;p7,0@13.5,16.5",
+    "label": "Three slots · 175 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p3,0;p7,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      13.5,
+      16.5
+     ],
+     "items": [
+      {
+       "site": [
+        -3,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6666730870020965,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.96875,
+     "sym": 0.7088888888888889,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p3,0;p6,0@15,20",
+    "label": "Three slots · 150 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p3,0;p6,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      15,
+      20
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6346383647798742,
+    "terms": {
+     "span": 0.46875,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.96875,
+     "sym": 0.4666666666666667,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p2,0;p5,0@16,23.5",
+    "label": "Three slots · 125 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p2,0;p5,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      16,
+      23.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6026626703354299,
+    "terms": {
+     "span": 0.390625,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 0.96875,
+     "sym": 0.3422222222222222,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "slopedTop/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,6",
+    "label": "Two slots · 112 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      6
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7129716981132075,
+    "terms": {
+     "span": 0.35,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,6",
+    "label": "Three slots · 224 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      6
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p3,0;p7,0@26.5,13",
+    "label": "Three slots · 196 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p3,0;p7,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      26.5,
+      13
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        3,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6900272536687633,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 0.8955555555555555,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p3,0;p6,0@0,17",
+    "label": "Three slots · 168 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p3,0;p6,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      17
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6631383647798743,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 0.6266666666666667,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p2,0;p5,0@26.5,20.5",
+    "label": "Three slots · 140 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p2,0;p5,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      26.5,
+      20.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        3,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6370689203354298,
+    "terms": {
+     "span": 0.4375,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 0.5222222222222221,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "peakedTop/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,2",
+    "label": "Two slots · 100 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      2
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7035966981132076,
+    "terms": {
+     "span": 0.3125,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p7,0@8.5,3",
+    "label": "Three slots · 175 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p7,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      8.5,
+      3
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        3,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7002494758909854,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 0.9977777777777778,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,1.5",
+    "label": "Three slots · 200 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      1.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.699916142557652,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 0.9972222222222222,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p3,0;p6,0@0,6",
+    "label": "Three slots · 150 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p3,0;p6,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      6
+     ],
+     "items": [
+      {
+       "site": [
+        -3,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        3,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6926591981132076,
+    "terms": {
+     "span": 0.46875,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p3,0@12.5,21",
+    "label": "Two slots · 75 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      21
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6840654481132076,
+    "terms": {
+     "span": 0.234375,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "peakedTop/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,2",
+    "label": "Two slots · 112 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      2
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7129716981132075,
+    "terms": {
+     "span": 0.35,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p3,0;p6,0@0,2",
+    "label": "Three slots · 168 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p3,0;p6,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      2
+     ],
+     "items": [
+      {
+       "site": [
+        -3,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        3,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p7,0@11.5,1.5",
+    "label": "Three slots · 196 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p7,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      11.5,
+      1.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        3,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6970272536687632,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 0.9972222222222222,
+     "margin": 1,
+     "sym": 0.9711111111111111,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p3,0@14,18",
+    "label": "Two slots · 84 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      14,
+      18
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6910966981132075,
+    "terms": {
+     "span": 0.2625,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p3,0;p5,0@9.5,9",
+    "label": "Three slots · 140 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p3,0;p5,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      9.5,
+      9
+     ],
+     "items": [
+      {
+       "site": [
+        -3,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6846244758909854,
+    "terms": {
+     "span": 0.4375,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 0.9977777777777778,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "rounded/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p2,0@0,7.5",
+    "label": "Two slots · 50 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6905758647798742,
+    "terms": {
+     "span": 0.2604166666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p1,0@12.5,13.5",
+    "label": "Two slots · 25 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      13.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6580237814465408,
+    "terms": {
+     "span": 0.13020833333333334,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p3,0@12.5,6.5",
+    "label": "Two slots · 75 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      6.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.656825573537359,
+    "terms": {
+     "span": 0.390625,
+     "lever": 0.37735849056603776,
+     "com": 0.981218141444946,
+     "margin": 0.583026647567749,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,7.5",
+    "label": "Three slots · 50 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6405758647798743,
+    "terms": {
+     "span": 0.2604166666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p3,0@12.5,6.5",
+    "label": "Three slots · 75 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p3,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      12.5,
+      6.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5901589068706925,
+    "terms": {
+     "span": 0.390625,
+     "lever": 0.37735849056603776,
+     "com": 0.981218141444946,
+     "margin": 0.583026647567749,
+     "sym": 0.8333333333333333,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   }
+  ],
+  "failure": null
+ },
+ "rounded/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p2,0@0,7.5",
+    "label": "Two slots · 56 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6983883647798742,
+    "terms": {
+     "span": 0.2916666666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "two:p0,0;p1,0@14,7.5",
+    "label": "Two slots · 28 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      14,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6619300314465408,
+    "terms": {
+     "span": 0.14583333333333334,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p1,0;p2,0@0,7.5",
+    "label": "Three slots · 56 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p1,0;p2,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -1,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.6483883647798743,
+    "terms": {
+     "span": 0.2916666666666667,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,7.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132075,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 0.9999999999999998,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "notchSlab/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p1,0@9.5,7.5",
+    "label": "Two slots · 25 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      9.5,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5327675129779623,
+    "terms": {
+     "span": 0.13020833333333334,
+     "lever": 0.37536321631019864,
+     "com": 0.8157139319129463,
+     "margin": 1,
+     "sym": 0.12,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@9.5,7.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      9.5,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.500215429644629,
+    "terms": {
+     "span": 0,
+     "lever": 0.37536321631019864,
+     "com": 0.8157139319129463,
+     "margin": 1,
+     "sym": 0.62,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "notchSlab/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p1,0@8.5,7.5",
+    "label": "Two slots · 28 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p1,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      8.5,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        1,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5144736628640347,
+    "terms": {
+     "span": 0.14583333333333334,
+     "lever": 0.37536321631019864,
+     "com": 0.8319009313433086,
+     "margin": 0.84375,
+     "sym": 0.09999999999999998,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@9.5,7.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      9.5,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.500215429644629,
+    "terms": {
+     "span": 0,
+     "lever": 0.37536321631019864,
+     "com": 0.8157139319129463,
+     "margin": 1,
+     "sym": 0.62,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "box300x60/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,7.5",
+    "label": "Two slots · 100 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7035966981132076,
+    "terms": {
+     "span": 0.3125,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,7.5",
+    "label": "Three slots · 200 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,7.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "box300x60/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,7.5",
+    "label": "Two slots · 112 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7129716981132075,
+    "terms": {
+     "span": 0.35,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,7.5",
+    "label": "Three slots · 224 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,7.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      7.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        0
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "back360x560/multiboard": {
+  "connectorId": "multiboard.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,18.5",
+    "label": "Two slots · 100 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      18.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        7
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        7
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7035966981132076,
+    "terms": {
+     "span": 0.3125,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,18.5",
+    "label": "Three slots · 200 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      18.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        7
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        7
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        7
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,18.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "multiboard",
+     "connectorId": "multiboard.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      18.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        7
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ },
+ "back360x560/opengrid": {
+  "connectorId": "opengrid.slot",
+  "attach": "backer",
+  "suggestions": [
+   {
+    "id": "two:p0,0;p4,0@0,16.5",
+    "label": "Two slots · 112 mm",
+    "patternId": "two",
+    "key": "two:p0,0;p4,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      16.5
+     ],
+     "items": [
+      {
+       "site": [
+        -2,
+        6
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        2,
+        6
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7129716981132075,
+    "terms": {
+     "span": 0.35,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 1
+    },
+    "stability": 2,
+    "warnings": []
+   },
+   {
+    "id": "three:p0,0;p4,0;p8,0@0,16.5",
+    "label": "Three slots · 224 mm",
+    "patternId": "three",
+    "key": "three:p0,0;p4,0;p8,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      16.5
+     ],
+     "items": [
+      {
+       "site": [
+        -4,
+        6
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        0,
+        6
+       ],
+       "role": "primary"
+      },
+      {
+       "site": [
+        4,
+        6
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.7004716981132076,
+    "terms": {
+     "span": 0.5,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 3,
+    "warnings": []
+   },
+   {
+    "id": "one:p0,0@0,16.5",
+    "label": "One slot",
+    "patternId": "one",
+    "key": "one:p0,0",
+    "placement": {
+     "kind": "points",
+     "systemId": "opengrid",
+     "connectorId": "opengrid.slot",
+     "attach": "backer",
+     "params": {
+      "edgeMargin": 2,
+      "minWall": 1.2,
+      "fitXy": 0,
+      "slotTolerance": 1
+     },
+     "standoff": 6.5,
+     "t": [
+      0,
+      16.5
+     ],
+     "items": [
+      {
+       "site": [
+        0,
+        6
+       ],
+       "role": "primary"
+      }
+     ]
+    },
+    "score": 0.5754716981132076,
+    "terms": {
+     "span": 0,
+     "lever": 0.37735849056603776,
+     "com": 1,
+     "margin": 1,
+     "sym": 1,
+     "count": 0.5
+    },
+    "stability": 1,
+    "warnings": [
+     {
+      "code": "single-pivot",
+      "severity": "warn"
+     }
+    ]
+   }
+  ],
+  "failure": null
+ }
+}

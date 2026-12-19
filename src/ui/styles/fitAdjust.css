@@ -1,0 +1,38 @@
+/* Adjust (B4), the one number behind the three words: in the Fit step, the "I printed a fit test" dialog and on
+   /fit-test/ (its own copy, `?page`), so it stands on tokens.css and base.css alone. */
+.fit-adjust {
+  margin-top: var(--space);
+  padding: var(--space);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.fit-adjust-label {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.fit-adjust-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.fit-adjust-range {
+  flex: 1 1 100px;
+  min-width: 0;
+  height: var(--tap);
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.fit-adjust-value {
+  min-width: 4.5em;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

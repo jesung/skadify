@@ -1,0 +1,103 @@
+// A file that cannot be loaded shows why and what to do; the last good model stays (DESIGN
+// §9.3, §11.3). The texts are spelled out, so a change to app/errors.ts shows up here. At `/` (GF1) the drop card is where
+// the next file goes, as the nine-step panels' drop target was.
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { binaryStl, garbage, slab } from '../test/fixtures/gen.ts';
+import { cancelLargeLoad, dropFile, openGuided, pickBoardCard } from './helpers.ts';
+
+const FAKE_F3D = readFileSync(new URL('../test/fixtures/static/fake.f3d', import.meta.url));
+const TINY_3MF = readFileSync(new URL('../test/fixtures/static/tiny.3mf', import.meta.url));
+const FUSION_MESSAGE = 'This is a Fusion archive. skadify cannot read Fusion’s internal format.';
+const FUSION_ACTION = 'In Fusion: File > Export, choose 3MF, then drop that file here.';
+const F3D_FIGURE_ALT =
+  'Three steps: in Fusion, open the File menu and choose Export; in the Export dialog, set the type to 3MF ' +
+  'and click Export; then drop the saved .3mf file here.';
+const SLAB_SIZE = '100 × 20 × 60 mm';
+
+async function expectError(page: Page, message: string, action: string): Promise<void> {
+  await expect(page.getByTestId('load-error-message')).toHaveText(message);
+  await expect(page.getByTestId('load-error-action')).toHaveText(action);
+}
+
+test.beforeEach(async ({ page }) => {
+  await openGuided(page);
+  // Board is answered first (B1): the drop card these tests watch comes after it.
+  await pickBoardCard(page);
+});
+
+test('a Fusion archive shows the Fusion message', async ({ page }) => {
+  await dropFile(page, 'fake.f3d', FAKE_F3D);
+  await expectError(page, FUSION_MESSAGE, FUSION_ACTION);
+  await expect(page.getByTestId('model-size')).toHaveCount(0);
+
+  await expect(page.getByTestId('f3d-panel')).toBeVisible();
+  // The message and the action are announced, as the banner's are; the figure and Dismiss are not.
+  const alert = page.getByTestId('f3d-panel').getByRole('alert');
+  await expect(alert).toContainText(FUSION_MESSAGE);
+  await expect(alert).toContainText(FUSION_ACTION);
+  await expect(alert.getByRole('img')).toHaveCount(0);
+  await expect(alert.getByRole('button')).toHaveCount(0);
+  const figure = page.getByTestId('f3d-figure');
+  await expect(figure).toHaveAttribute('alt', F3D_FIGURE_ALT);
+  await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByTestId('load-error')).toHaveCount(0);
+  // The Fusion panel takes the cards' place.
+  await expect(page.getByTestId('g-drop')).toHaveCount(0);
+  await expect(page.getByTestId('status')).toHaveAttribute('data-phase', 'error');
+  await expect(page.getByTestId('status-text')).toHaveText(`ERROR: ${FUSION_MESSAGE}`);
+
+  await page.getByTestId('f3d-dismiss').click();
+  await expect(page.getByTestId('f3d-panel')).toHaveCount(0);
+  await expect(page.getByTestId('status-text')).toHaveText('READY');
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+});
+
+test('a file of no known format cannot be read, and the drop card stays', async ({ page }) => {
+  await dropFile(page, 'garbage.bin', garbage());
+  await expectError(page, 'skadify can’t read this file.', 'It reads STL, 3MF and OBJ.');
+  await expect(page.getByTestId('load-error')).toBeVisible();
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+
+  await page.getByTestId('load-error-dismiss').click();
+  await expect(page.getByTestId('load-error')).toHaveCount(0);
+  await expect(page.getByTestId('status')).toHaveAttribute('data-phase', 'empty');
+});
+
+test('a failed load keeps the model loaded before on screen', async ({ page }) => {
+  await dropFile(page, 'slab.stl', binaryStl(await slab()));
+  await expect(page.getByTestId('model-size')).toHaveText(SLAB_SIZE);
+  await dropFile(page, 'fake.f3d', FAKE_F3D);
+  await expectError(page, FUSION_MESSAGE, FUSION_ACTION);
+  await expect(page.getByTestId('f3d-panel')).toBeVisible();
+  await expect(page.getByTestId('model-size')).toHaveText(SLAB_SIZE);
+});
+
+// The zero-area triangles draw nothing, so a lost race would not stall on overdraw: it would
+// fail plainly, with the `empty-model` error (every triangle is degenerate).
+test('cancel during a large load returns to the empty state', async ({ page }) => {
+  test.setTimeout(60_000);
+  await cancelLargeLoad(page);
+  await expect(page.getByTestId('status')).toHaveAttribute('data-phase', 'empty', { timeout: 10_000 });
+  await expect(page.getByTestId('load-error')).toHaveCount(0);
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+
+  // The next load works after the cancel, soft or hard.
+  await dropFile(page, 'slab.stl', binaryStl(await slab()));
+  await expect(page.getByTestId('model-size')).toHaveText(SLAB_SIZE);
+});
+
+test('cancel during a large load returns to the model loaded before', async ({ page }) => {
+  test.setTimeout(60_000);
+  await dropFile(page, 'slab.stl', binaryStl(await slab()));
+  await expect(page.getByTestId('model-size')).toHaveText(SLAB_SIZE);
+
+  await cancelLargeLoad(page);
+  await expect(page.getByTestId('status')).toHaveAttribute('data-phase', 'ready', { timeout: 10_000 });
+  await expect(page.getByTestId('model-size')).toHaveText(SLAB_SIZE);
+  await expect(page.getByTestId('model-triangles')).toHaveText('12');
+  await expect(page.getByTestId('load-error')).toHaveCount(0);
+
+  await dropFile(page, 'tiny.3mf', TINY_3MF);
+  await expect(page.getByTestId('model-size')).toHaveText('30 × 60 × 5 mm');
+});

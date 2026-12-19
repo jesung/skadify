@@ -1,0 +1,36 @@
+/* The paragraph about this device (ui/DeviceNote.tsx, owner decision 28), from the Board panel's stylesheet, where it
+   was first drawn: at the drawer's foot (`foot`), one continuous paragraph above the page's footer, and Forget's
+   confirmation in its place. App imports this file where that stylesheet stood in the cascade. */
+.saved-line {
+  margin: 0;
+  padding: 4px calc(2 * var(--space));
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface);
+}
+
+/* Forget's confirmation, in the paragraph's place. */
+.saved-confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space);
+  padding-block: var(--space);
+  color: var(--text);
+}
+
+.saved-confirm p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.saved-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+}
+
+.saved-actions .button {
+  min-width: var(--tap);
+  min-height: var(--tap);
+}

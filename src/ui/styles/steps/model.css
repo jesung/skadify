@@ -1,0 +1,63 @@
+/* The model step's own styles (fable-review §3 L1: one file per step, so wave B edits only its own). B1: the reading
+   stages, the size line and the size question's two answers. */
+.stages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stages li {
+  padding: 2px 0;
+}
+
+.stage-done {
+  color: var(--text-muted);
+}
+
+.stage-done::before {
+  content: '✓ ';
+}
+
+.stage-now {
+  font-weight: 600;
+}
+
+.model-size-line {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.size-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+.size-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  width: 100%;
+  min-height: var(--tap);
+  padding: var(--space) 12px;
+  text-align: left;
+}
+
+.size-answer-label {
+  font-weight: 600;
+}
+
+.size-answer .mark {
+  color: var(--text-muted);
+}
+
+/* An answer is disabled outside ready, not while it runs: base.css's progress cursor would be wrong. */
+.size-answer:disabled {
+  cursor: default;
+}
+
+.step-panel-model [data-testid='replace-model'] {
+  min-height: var(--tap);
+}

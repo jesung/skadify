@@ -1,0 +1,821 @@
+import { readFileSync } from 'node:fs';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import { meshState } from '../../src/app/strings';
+import { renderProxy } from '../../src/geom/proxy';
+import { maxExtent } from '../../src/geom/tolerances';
+import type { ModelData, Vec3 } from '../../src/geom/types';
+import { loadModel } from '../../src/io/load';
+import { UNIT_SCALE } from '../../src/io/units';
+import { AppError, type StageName } from '../../src/rpc/protocol';
+import type { OpContext } from '../../src/rpc/server';
+import { createSession } from '../../src/workers/session';
+import { natural, posed, POSES } from '../fixtures/zoo';
+import { placed, tidy, turned } from './openingFixtures';
+import { rot } from './rigid';
+import { intersect } from '../../src/geom/bvh';
+import { triNormal } from '../../src/geom/contact';
+import {
+  asSoup,
+  binaryStl,
+  binOnPlate,
+  bufferProblems,
+  cup,
+  garbage,
+  gridCube,
+  gussetShelf,
+  inches,
+  join,
+  meshOf,
+  objFile,
+  open,
+  slab,
+  soup,
+  translated,
+  tray,
+  TWO_BODIES,
+  twoBodies,
+} from '../fixtures/gen';
+
+/** An op context whose check() throws `cancelled` from its `cancelFrom`-th call on (1-based). */
+function context(cancelFrom = Infinity): OpContext & { stages: StageName[]; checks: () => number; checksIn: (stage: StageName) => number } {
+  let checks = 0;
+  const stages: StageName[] = [];
+  const during = new Map<StageName | undefined, number>(); // checks by the stage last reported
+  return {
+    stages,
+    checks: () => checks,
+    checksIn: (stage) => during.get(stage) ?? 0,
+    progress: (stage) => stages.push(stage),
+    yield: async () => {},
+    check: () => {
+      during.set(stages.at(-1), (during.get(stages.at(-1)) ?? 0) + 1);
+      if (++checks >= cancelFrom) throw new AppError('cancelled', 'Cancelled.');
+    },
+  };
+}
+
+const bambu = new Uint8Array(readFileSync(new URL('../fixtures/static/tiny-bambu.3mf', import.meta.url)));
+
+/** A copy that owns its buffer, as a transferred file would. */
+const fileOf = (bytes: Uint8Array): ArrayBuffer => bytes.slice().buffer;
+const load = (bytes: Uint8Array, name: string, ctx = context()) => createSession().load({ file: fileOf(bytes), name }, ctx);
+const twoBodiesObj = async (): Promise<ArrayBuffer> => fileOf(objFile(await twoBodies(), TWO_BODIES));
+
+const extents = ({ min, max }: ModelData['bbox']): Vec3 => [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+/** How many coordinates differ. */
+const differing = (a: Float32Array, b: Float32Array): number => a.reduce((n, x, k) => n + (Object.is(x, b[k]) ? 0 : 1), 0);
+/** A synchronous throw as a rejection. */
+const settled = <T>(op: () => T | Promise<T>): Promise<T> => Promise.resolve().then(op);
+
+function expectClose(actual: Vec3, expected: Vec3, digits: number): void {
+  actual.forEach((x, k) => expect(x, `component ${k}`).toBeCloseTo(expected[k] ?? Number.NaN, digits));
+}
+
+describe('workers/session', () => {
+  it('holds the last model loaded, from a file or from main', async () => {
+    const session = createSession();
+    expect(session.current()).toBeNull();
+
+    const ctx = context();
+    const fromFile = await session.load({ file: fileOf(binaryStl(await slab())), name: 'slab.stl' }, ctx);
+    expect(fromFile.mesh.indices.length / 3).toBe(12);
+    expect(session.current()).toBe(fromFile);
+    expect(ctx.stages).toEqual(['parse', 'weld', 'repair', 'solid']);
+
+    const tiny = readFileSync(new URL('../fixtures/static/tiny.3mf', import.meta.url));
+    const m = await loadModel(new Uint8Array(tiny), 'tiny.3mf', async () => {});
+    expect(await session.load({ model: m }, context())).toBe(m);
+    expect(session.current()).toBe(m);
+
+    await expect(session.load({ file: fileOf(garbage()), name: 'garbage.bin' }, context())).rejects.toMatchObject({
+      code: 'unsupported-format',
+    });
+    expect(session.current()).toBe(m);
+
+    // The first check runs before the parse, the second after it.
+    const cancelled = session.load({ file: fileOf(binaryStl(await binOnPlate())), name: 'binOnPlate.stl' }, context(2));
+    await expect(cancelled).rejects.toMatchObject({ code: 'cancelled' });
+    expect(session.current()).toBe(m);
+  });
+
+  it('repairs soup into a solid with its mass properties', async () => {
+    const model = await load(binaryStl(await soup()), 'soup.stl');
+    expect([model.mesh.indices.length / 3, model.mesh.positions.length / 3]).toEqual([48, 26]);
+    expect(model.bodies.map((b) => b.solid)).toEqual([true]);
+    expect(model.volume).toBeCloseTo(125_868, 6);
+    expectClose(model.comM, [0, 15.3561, -11.3263], 4);
+    expect(model.report).toEqual({ welded: 127, degenerate: 10, duplicate: 0, flipped: 2, openEdges: 0, nonManifoldEdges: 0, holesFilled: 2, nanDropped: 0 });
+    expect(bufferProblems(model.mesh)).toEqual([]);
+  });
+
+  it('loads an open model as not solid, not as an error', async () => {
+    const model = await load(binaryStl(await open()), 'open.stl');
+    expect(model.bodies.map((b) => b.solid)).toEqual([false]);
+    expect(model.volume).toBeNull();
+    expectClose(model.comM, [0, 0, -3.6585], 4);
+  });
+
+  it('checks each body of a two-body OBJ', async () => {
+    const model = await load(objFile(await twoBodies(), TWO_BODIES), 'twoBodies.obj');
+    expect(model.bodies.map(({ name, triStart, triCount, solid }) => ({ name, triStart, triCount, solid }))).toEqual([
+      { name: 'Slab', triStart: 0, triCount: 12, solid: true },
+      { name: 'Box', triStart: 12, triCount: 12, solid: true },
+    ]);
+    expect(model.volume).toBeCloseTo(128_000, 6);
+    expectClose(model.comM, [5.625, 0, 0], 9);
+    expect(bufferProblems(model.mesh)).toEqual([]);
+  });
+
+  // At the bed centre, where a slicer places a part, hMin (8.5e-5) is above the pin cap's slivers (7.6e-5 high): the
+  // ones that split nothing stay, where dropping them left 'Open edges: 258'.
+  it('loads a 1 mm pin at 360 segments on a plate at (128, 128, 5) as watertight', async () => {
+    const mesh = await meshOf(({ Manifold }, keep) => keep(keep(Manifold.cube([100, 100, 10], true)).add(keep(Manifold.cylinder(20, 0.5, 0.5, 360)))));
+    const model = await load(binaryStl(translated(mesh, [128, 128, 5])), 'pin.stl');
+    expect(meshState(model)).toBe('Watertight ✓');
+    expect(model.volume).toBeCloseTo(100_011.78, 1);
+  });
+
+  it('gives the bbox of the repaired mesh, not of the parse', async () => {
+    const { positions, indices } = await slab();
+    const v = indices[0] ?? 0;
+    const far = positions.length / 3;
+    const mesh = { positions: Float32Array.from([...positions, 200, 0, 0]), indices: Uint32Array.from([...indices, v, v, far]) };
+    const model = await load(binaryStl(mesh), 'slab.stl');
+    expect(model.bbox).toEqual({ min: [-50, -10, -30], max: [50, 10, 30] });
+    expect(model.report.degenerate).toBe(1);
+  });
+
+  it('rejects a file whose every triangle is degenerate with empty-model', async () => {
+    const mesh = { positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 0, 1, 1, 2, 2, 2, 0, 2) };
+    await expect(load(binaryStl(mesh), 'flat.stl')).rejects.toMatchObject({ code: 'empty-model', detail: { degenerate: 3 } });
+  });
+
+  it('reads an OBJ cube with a group and a material per face as one solid body', async () => {
+    // Vertex 1 + 4x + 2y + z is at 10·(x, y, z); each quad CCW seen from outside.
+    const quads = { px: [5, 7, 8, 6], nx: [1, 2, 4, 3], py: [3, 4, 8, 7], ny: [1, 5, 6, 2], pz: [2, 6, 8, 4], nz: [1, 3, 7, 5] };
+    const vertices = [0, 1].flatMap((x) => [0, 1].flatMap((y) => [0, 1].map((z) => `v ${10 * x} ${10 * y} ${10 * z}`)));
+    const faces = Object.entries(quads).flatMap(([face, quad]) => [`g ${face}`, `usemtl m_${face}`, `f ${quad.join(' ')}`]);
+    const model = await load(new TextEncoder().encode([...vertices, ...faces, ''].join('\n')), 'cube.obj');
+    expect(model.bodies.map((b) => b.solid)).toEqual([true]);
+    expect(meshState(model)).toBe('Watertight ✓');
+    expect(model.report).toMatchObject({ openEdges: 0, flipped: 0 });
+    expect(model.volume).toBeCloseTo(1000, 9);
+  });
+
+  it('loads tiny-bambu.3mf as one solid body', async () => {
+    const model = await load(bambu, 'tiny-bambu.3mf');
+    expect(model.bodies.map(({ name, solid }) => ({ name, solid }))).toEqual([{ name: 'Object 2', solid: true }]);
+    expect(model.volume).toBeCloseTo(1000, 6);
+    expectClose(model.comM, [128, 128, 2.5], 9);
+  });
+
+  it("reads a part enclosed in its object as a void, until L6 reads the slicer's part roles", async () => {
+    // Object 3, the box halved (a modifier's shape), as a second component of the root's object 2.
+    const entries = unzipSync(bambu);
+    const part = strFromU8(entries['3D/Objects/object_1.model'] ?? new Uint8Array());
+    const box = /<object id="1"[\s\S]*?<\/object>/.exec(part)?.[0] ?? '';
+    const half = box.replace('id="1"', 'id="3"').replace(/ ([xyz])="([^"]*)"/g, (_, axis: string, value: string) => ` ${axis}="${Number(value) / 2}"`);
+    const root = strFromU8(entries['3D/3dmodel.model'] ?? new Uint8Array());
+    const second = '<component p:path="/3D/Objects/object_1.model" objectid="3"/></components>';
+    const model = await load(
+      zipSync({
+        ...entries,
+        '3D/3dmodel.model': strToU8(root.replace('</components>', second)),
+        '3D/Objects/object_1.model': strToU8(part.replace('</resources>', `${half}</resources>`)),
+      }),
+      'modifier.3mf',
+    );
+    expect(model.bodies.map(({ name, solid }) => ({ name, solid }))).toEqual([{ name: 'Object 2', solid: true }]);
+    expect(model.volume).toBeCloseTo(875, 6);
+  });
+
+  it('leaves the session as it was when a load is cancelled at any of its checks', async () => {
+    // Every pace point is a check, so the count does not depend on the clock.
+    const session = createSession({ pacer: (tick) => tick });
+    const file = binaryStl(await soup());
+    const counting = context();
+    await session.load({ file: fileOf(file), name: 'soup.stl' }, counting);
+    const before = session.current();
+    expect(counting.checks()).toBeGreaterThan(10);
+    // The parse's: loadModel's tick before and after it, and the parser's paces, in the triangle loop and extentOf.
+    expect(counting.checksIn('parse')).toBe(4);
+    for (let k = 1; k <= counting.checks(); k++) {
+      await expect(session.load({ file: fileOf(file), name: 'soup.stl' }, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(session.current()).toBe(before);
+    }
+  });
+
+  it('leaves the session as it was when setUnit or setBodies is cancelled at any of its checks', async () => {
+    const session = createSession({ pacer: (tick) => tick });
+    await session.load({ file: await twoBodiesObj(), name: 'twoBodies.obj' }, context());
+    const before = session.state();
+    // Count setUnit's checks on a second session holding the same model.
+    const counting = context();
+    const probe = createSession({ pacer: (tick) => tick });
+    await probe.load({ model: structuredClone(before?.model as ModelData) }, context());
+    await probe.setUnit({ unit: 'inch' }, counting);
+    expect(counting.checks()).toBeGreaterThan(1);
+    for (let k = 1; k <= counting.checks(); k++) {
+      await expect(session.setUnit({ unit: 'inch' }, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(session.state()).toBe(before);
+    }
+    await expect(settled(() => session.setBodies({ included: [true, false] }, context(1)))).rejects.toMatchObject({ code: 'cancelled' });
+    expect(session.state()).toBe(before);
+  });
+
+  it('leaves a body out with its volume and centre of mass, and refuses to leave none', async () => {
+    const session = createSession();
+    const loaded = await session.load({ file: await twoBodiesObj(), name: 'twoBodies.obj' }, context());
+    const slabOnly = await session.setBodies({ included: [true, false] }, context());
+    expect(slabOnly.bodies.map((b) => b.included)).toEqual([true, false]);
+    expect(slabOnly.volume).toBeCloseTo(120000, 6);
+    expectClose(slabOnly.comM, [0, 0, 0], 9);
+    expect(session.current()?.bodies[1]?.included).toBe(false);
+    expect(session.current()?.mesh).toBe(loaded.mesh);
+    const boxOnly = await session.setBodies({ included: [false, true] }, context());
+    expect(boxOnly.volume).toBeCloseTo(8000, 9);
+    expectClose(boxOnly.comM, [90, 0, 0], 9);
+    const both = await session.setBodies({ included: [true, true] }, context());
+    expect([both.volume, both.comM]).toEqual([loaded.volume, loaded.comM]);
+    const state = session.state();
+    for (const included of [[false, false], [true]]) {
+      await expect(settled(() => session.setBodies({ included }, context())), JSON.stringify(included)).rejects.toMatchObject({
+        code: 'internal',
+      });
+      expect(session.state()).toBe(state);
+    }
+  });
+
+  it('suggests inches for a model 3.94 mm across', async () => {
+    const model = await load(binaryStl(await inches()), 'inches.stl');
+    expectClose(extents(model.bbox), [3.937008, 0.787402, 2.362205], 5);
+    // The tolerances scale with the model: the 3.9 mm slab is a closed solid.
+    expect(meshState(model)).toBe('Watertight ✓');
+    expect(model.volume).toBeCloseTo(120000 / 25.4 ** 3, 3);
+    expect(model.unit).toMatchObject({ declared: null, applied: 'mm', scaleToMm: 1 });
+    expect(model.unit.suggestion).toMatchObject({ unit: 'inch', scaleToMm: 25.4, alternatives: ['cm', 'm'] });
+    expect(model.unit.suggestion?.resultingMaxExtent).toBeCloseTo(100, 4);
+  });
+
+  it('suggests the unit from the repaired bbox, not the parsed one', async () => {
+    // inches plus (v, v, F): degenerate, so repair drops it and compaction drops F.
+    const mesh = await inches();
+    const v = mesh.indices[0] ?? 0;
+    const F = mesh.positions.length / 3;
+    const far = { positions: Float32Array.from([...mesh.positions, 100, 0, 0]), indices: Uint32Array.from([...mesh.indices, v, v, F]) };
+    const file = binaryStl(asSoup(far));
+    const parsed = await loadModel(file, 'far.stl', async () => {});
+    expect(maxExtent(parsed.bbox)).toBeGreaterThan(12); // the parse suggests nothing
+    const model = await load(file, 'far.stl');
+    expect(model.report.degenerate).toBe(1);
+    expectClose(extents(model.bbox), [3.937008, 0.787402, 2.362205], 5);
+    expect(model.unit.suggestion).toMatchObject({ unit: 'inch', alternatives: ['cm', 'm'] });
+  });
+
+  it('applies a unit to the positions, the bbox and the mass properties, and keeps the suggestion', async () => {
+    const session = createSession();
+    const loaded = await session.load({ file: fileOf(binaryStl(await inches())), name: 'inches.stl' }, context());
+    const inch = await session.setUnit({ unit: 'inch' }, context());
+    expectClose(extents(inch.bbox), [100, 20, 60], 4);
+    expect(Math.abs((inch.volume ?? 0) / 120000 - 1)).toBeLessThan(1e-3);
+    expect(inch.unit).toEqual({ declared: null, applied: 'inch', scaleToMm: 25.4, suggestion: loaded.unit.suggestion });
+    expect(session.current()).toBe(inch);
+    expect(await session.setUnit({ unit: 'inch' }, context())).toBe(inch);
+    // A body toggle after it reads the rescaled body properties.
+    expect((await session.setBodies({ included: [true] }, context())).volume).toBe(inch.volume);
+  });
+
+  it('rescales from the positions it was loaded with, so changing back restores them bit for bit', async () => {
+    // soup, not inches: rescaling inches' positions back from its inch result moves none of them.
+    const session = createSession();
+    const loaded = await session.load({ file: fileOf(binaryStl(await soup())), name: 'soup.stl' }, context());
+    const base = loaded.mesh.positions;
+    const inch = await session.setUnit({ unit: 'inch' }, context());
+    expect((await session.setUnit({ unit: 'mm' }, context())).mesh.positions).toBe(base);
+    // The control: rescaled back from the inch result, 12 of the 78 coordinates move.
+    expect(base).toHaveLength(78);
+    expect(differing(inch.mesh.positions.map((x) => x * (UNIT_SCALE.mm / UNIT_SCALE.inch)), base)).toBe(12);
+  });
+
+  it('keeps the solid flags and the report through a unit change', async () => {
+    const session = createSession();
+    const loaded = await session.load({ file: fileOf(binaryStl(await open())), name: 'open.stl' }, context());
+    const cm = await session.setUnit({ unit: 'cm' }, context());
+    expect(cm.bodies).toEqual(loaded.bodies);
+    expect(cm.report).toBe(loaded.report);
+  });
+
+  it('rebuilds the body properties from a model main holds, over the model a resync replaces', async () => {
+    const first = createSession();
+    const model = await first.load({ file: await twoBodiesObj(), name: 'twoBodies.obj' }, context());
+    // The worker a resync corrects: another file, in inches.
+    const second = createSession();
+    await second.load({ file: fileOf(binaryStl(await soup())), name: 'soup.stl' }, context());
+    await second.setUnit({ unit: 'inch' }, context());
+    const copy = structuredClone(model);
+    expect(await second.load({ model: copy }, context())).toBe(copy);
+    expect(second.state()).toEqual(first.state());
+    expect(second.state()?.basePositions).toBe(copy.mesh.positions);
+    expect(second.state()?.baseScale).toBe(1);
+    const cm = await second.setUnit({ unit: 'cm' }, context());
+    expectClose(extents(cm.bbox), [1500, 200, 600], 9);
+    expect(cm.volume).toBeCloseTo(1.28e8, 0);
+  });
+
+  it('takes a replayed model’s positions and unit as its base: back to mm is exact only to float32 (§6.1)', async () => {
+    const first = createSession();
+    const loaded = await first.load({ file: fileOf(binaryStl(await soup())), name: 'soup.stl' }, context());
+    const inch = await first.setUnit({ unit: 'inch' }, context());
+    const second = createSession();
+    await second.load({ model: structuredClone(inch) }, context());
+    expect(second.state()?.baseScale).toBe(25.4);
+    const mm = await second.setUnit({ unit: 'mm' }, context());
+    expect(mm.unit.applied).toBe('mm');
+    expectClose(extents(mm.bbox), extents(loaded.bbox), 4);
+    expect(differing(mm.mesh.positions, loaded.mesh.positions)).toBe(12);
+  });
+
+  it('builds a proxy above proxyAbove triangles after the solid check, and scales it with the unit', async () => {
+    const cube = (): ArrayBuffer => fileOf(binaryStl(gridCube(1, 10)));
+    expect((await createSession({ proxyAbove: 12 }).load({ file: cube(), name: 'cube.stl' }, context())).proxy).toBeNull();
+
+    // Every pace point a check: renderProxy's three on 8 vertices and 12 triangles, then load's own.
+    const session = createSession({ proxyAbove: 11, pacer: (tick) => tick });
+    const ctx = context();
+    const loaded = await session.load({ file: cube(), name: 'cube.stl' }, ctx);
+    expect(ctx.stages).toEqual(['parse', 'weld', 'repair', 'solid', 'proxy']);
+    expect(ctx.checksIn('proxy')).toBe(4);
+    const proxy = loaded.proxy;
+    expect(proxy?.ranges).toEqual([{ triStart: 0, triCount: 12 }]);
+    expect(proxy?.positions).toHaveLength(24);
+
+    const inch = await session.setUnit({ unit: 'inch' }, context());
+    expect(inch.proxy?.indices).toBe(proxy?.indices);
+    expect(inch.proxy?.positions).toEqual(proxy?.positions.map((x) => x * 25.4));
+    expect((await session.setUnit({ unit: 'mm' }, context())).proxy?.positions).toBe(proxy?.positions);
+
+    // A replayed model's proxy is the base its unit changes scale.
+    const replayed = createSession({ proxyAbove: 11 });
+    await replayed.load({ model: inch }, context());
+    const mm = await replayed.setUnit({ unit: 'mm' }, context());
+    expect(mm.proxy?.indices).toBe(proxy?.indices);
+    expect(mm.proxy?.positions).toEqual(inch.proxy?.positions.map((x) => x / 25.4));
+
+    // Each repaired body reaches the proxy: one run each.
+    const two = await createSession({ proxyAbove: 23 }).load({ file: await twoBodiesObj(), name: 'twoBodies.obj' }, context());
+    expect(two.proxy?.ranges).toEqual([
+      { triStart: 0, triCount: 12 },
+      { triStart: 12, triCount: 12 },
+    ]);
+
+    // The proxy is the repaired model's: soup and a degenerate triangle out at x = 3000, then a cube, so repair
+    // drops 11 degenerate triangles, flips 2 and fills 2 holes. The parsed bbox, 3 m wide, would merge cells, and
+    // the parsed bodies would start the cube's run at 53, not 48.
+    const broken = await soup();
+    const F = broken.positions.length / 3;
+    const farSoup = { positions: Float32Array.from([...broken.positions, 3000, 0, 0]), indices: Uint32Array.from([...broken.indices, 0, 0, F]) };
+    const parts = [
+      { name: 'Soup', triStart: 0 },
+      { name: 'Cube', triStart: farSoup.indices.length / 3 },
+    ];
+    const mendedFile = fileOf(objFile(join(farSoup, translated(gridCube(1, 10), [200, 0, 0])), parts));
+    const mended = await createSession({ proxyAbove: 1 }).load({ file: mendedFile, name: 'far.obj' }, context());
+    expect(mended.report).toMatchObject({ degenerate: 11, flipped: 2, holesFilled: 2 });
+    expect([parts[1]?.triStart, mended.bodies[1]?.triStart]).toEqual([53, 48]);
+    expect(mended.proxy?.ranges).toEqual([
+      { triStart: 0, triCount: 48 },
+      { triStart: 48, triCount: 12 },
+    ]);
+    expect(mended.proxy).toEqual(await renderProxy(mended.mesh, mended.bodies, mended.bbox, async () => {}));
+
+    // A proxy that keeps no triangle is dropped: two 0.3 mm cubes 1 m apart each fall within one cell (proxy.test).
+    const tiny = gridCube(1, 0.3);
+    const far = objFile(join(tiny, translated(tiny, [1000, 0, 0])), [
+      { name: 'A', triStart: 0 },
+      { name: 'B', triStart: 12 },
+    ]);
+    const farCtx = context();
+    expect((await createSession({ proxyAbove: 23 }).load({ file: fileOf(far), name: 'far.obj' }, farCtx)).proxy).toBeNull();
+    expect(farCtx.stages.at(-1)).toBe('proxy');
+  });
+
+  it('refuses setUnit and setBodies without a model', async () => {
+    const session = createSession();
+    const refused = { code: 'internal', message: 'No model is loaded.' };
+    await expect(settled(() => session.setUnit({ unit: 'inch' }, context()))).rejects.toMatchObject(refused);
+    await expect(settled(() => session.setBodies({ included: [true] }, context()))).rejects.toMatchObject(refused);
+  });
+
+  it('analyses the included bodies only (TODO L3 sub-note 10)', async () => {
+    const session = createSession();
+    await session.load({ file: await twoBodiesObj(), name: 'twoBodies.obj' }, context());
+    // Both: the slab's back and the box's, coplanar at y = −10.
+    const both = await session.back({}, context());
+    expect(both.candidates[0]).toMatchObject({ plane: { n: [0, -1, 0], d: 10 }, contactArea: 6400 });
+    await session.setBodies({ included: [false, true] }, context());
+    // The box alone: six 400 mm² faces; its bottom wins by bed.
+    const boxOnly = await session.back({}, context());
+    expect(boxOnly.candidates[0]).toMatchObject({ plane: { n: [0, 0, -1], d: 10 }, contactArea: 400, fit: 1 });
+    expect(boxOnly.candidates.every((c) => c.contactArea === 400)).toBe(true);
+  });
+
+  it('analyses the positions at the applied unit: inches, then inch', async () => {
+    const session = createSession();
+    await session.load({ file: fileOf(binaryStl(await inches())), name: 'inches.stl' }, context());
+    const asMm = await session.back({}, context());
+    expect(asMm.candidates[0]?.contactArea).toBeCloseTo(6000 / 25.4 ** 2, 2);
+    expect(asMm.candidates[0]?.fit).toBe(0);
+    await session.setUnit({ unit: 'inch' }, context());
+    const ctx = context();
+    const asInch = await session.back({}, ctx);
+    expect(Math.abs((asInch.candidates[0]?.contactArea ?? 0) - 6000) / 6000).toBeLessThan(1e-3);
+    expect(asInch.candidates[0]).toMatchObject({ plane: { n: [0, -1, 0] }, fit: 3 });
+    // The hull planes and their measures, then the BVH and the opening analysis (§6.6).
+    expect(ctx.stages).toEqual(['candidates', 'cavity']);
+  });
+
+  it('changes nothing in the session, and stops at any of its checks', async () => {
+    const session = createSession({ pacer: (tick) => tick });
+    await session.load({ file: fileOf(binaryStl(await binOnPlate())), name: 'binOnPlate.stl' }, context());
+    const before = session.state();
+    // Counted on a session of its own: an analysis that ends keeps its BVH (§6.6), so the next one has fewer checks; a
+    // cancelled one keeps nothing, so every check of the first analysis is swept here.
+    const probe = createSession({ pacer: (tick) => tick });
+    await probe.load({ file: fileOf(binaryStl(await binOnPlate())), name: 'binOnPlate.stl' }, context());
+    const counting = context();
+    const answer = await probe.back({}, counting);
+    expect(counting.checks()).toBeGreaterThan(5);
+    expect(counting.checksIn('cavity')).toBeGreaterThan(5);
+    for (let k = 1; k <= counting.checks(); k++) {
+      await expect(session.back({}, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+    }
+    const first = context();
+    expect(await session.back({}, first)).toEqual(answer);
+    expect(first.checks()).toBe(counting.checks());
+    expect(session.state()).toBe(before);
+    // With the BVH kept, the second analysis is shorter and stops at any of its checks too.
+    const again = context();
+    expect(await session.back({}, again)).toEqual(answer);
+    expect(again.checks()).toBeLessThan(counting.checks());
+    for (let k = 1; k <= again.checks(); k++) {
+      await expect(session.back({}, context(k)), `check ${k} with the BVH kept`).rejects.toMatchObject({ code: 'cancelled' });
+    }
+    expect(await session.back({}, context())).toEqual(answer);
+  });
+
+  it('refuses analyze.back without a model', async () => {
+    await expect(settled(() => createSession().back({}, context()))).rejects.toMatchObject({ code: 'internal' });
+  });
+
+  it('analyze.up and session.setFrame on slab: the frame is kept until the model changes (MVP1)', async () => {
+    const session = createSession({ pacer: (tick) => tick });
+    await session.load({ file: fileOf(binaryStl(await slab())), name: 'slab.stl' }, context());
+    const plane = { n: [0, -1, 0] as Vec3, d: 10 };
+    const before = session.state();
+    const upCtx = context();
+    const up = await session.up({ plane }, upCtx);
+    expect(session.state()).toBe(before);
+    // No analyze.back ran in this session (a respawn replays load and setFrame only): analyze.up runs the opening
+    // analysis itself, under its own stage, once; the next call reads what it kept.
+    expect(upCtx.stages).toEqual(['up', 'cavity']);
+    const second = context();
+    expect(await session.up({ plane }, second)).toEqual(up);
+    expect(second.stages).toEqual(['up']);
+    expect(up.candidates[0]?.u.map((x) => x + 0)).toEqual([0, 0, 1]);
+    // Cancelled at any check, setFrame keeps no frame: in a session that has analysed nothing (a respawn's replay),
+    // where it builds the BVH, and in this one, which kept analyze.up's.
+    const counting = context();
+    const mount = await createSessionWithSlab().then((s) => s.setFrame({ plane, upM: [0, 0, 1], pad: null }, counting));
+    const replayed = await createSessionWithSlab();
+    for (let k = 1; k <= counting.checks(); k++) {
+      await expect(replayed.setFrame({ plane, upM: [0, 0, 1], pad: null }, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(replayed.state()?.mount).toBeNull();
+    }
+    const kept = context();
+    const analysed = await createSessionWithSlab();
+    await analysed.up({ plane }, context());
+    expect(await analysed.setFrame({ plane, upM: [0, 0, 1], pad: null }, kept)).toEqual(mount);
+    expect(kept.checks()).toBeLessThan(counting.checks());
+    for (let k = 1; k <= kept.checks(); k++) {
+      await expect(session.setFrame({ plane, upM: [0, 0, 1], pad: null }, context(k)), `check ${k} with the BVH kept`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(session.state()?.mount).toBeNull();
+    }
+    const frameCtx = context();
+    expect(await session.setFrame({ plane, upM: [0, 0, 1], pad: null }, frameCtx)).toEqual(mount);
+    expect(frameCtx.stages).toEqual(['frame']);
+    expect(session.state()?.mount).toEqual(mount);
+    expect(mount).toMatchObject({ size: { w: 100, h: 60, depth: 20 }, contactRect: { x0: -50, z0: -30, x1: 50, z1: 30 } });
+    // The applied unit changes nothing; another unit, a body change and a load each drop the frame.
+    await session.setUnit({ unit: 'mm' }, context());
+    expect(session.state()?.mount).toEqual(mount);
+    await session.setUnit({ unit: 'cm' }, context());
+    expect(session.state()?.mount).toBeNull();
+    await session.setFrame({ plane: { n: [0, -1, 0], d: 100 }, upM: [0, 0, 1], pad: null }, context());
+    await session.setBodies({ included: [true] }, context());
+    expect(session.state()?.mount).toBeNull();
+    await session.setFrame({ plane, upM: [0, 0, 1], pad: null }, context());
+    await session.load({ model: session.current() as ModelData }, context());
+    expect(session.state()?.mount).toBeNull();
+  });
+
+  it('place.suggest and build.preview answer on the frame the session holds, and refuse any other (L4a1)', async () => {
+    const plane = { n: [0, -1, 0] as Vec3, d: 10 };
+    const frame = { plane, upM: [0, 0, 1] as Vec3 };
+    const req = { systemId: 'skadis', connectorId: 'auto', attach: 'auto' as const, params: {}, frame };
+    await expect(settled(() => createSession().suggest(req, context()))).rejects.toMatchObject({ code: 'internal' });
+    const session = await createSessionWithSlab();
+    await expect(settled(() => session.suggest(req, context()))).rejects.toMatchObject({ code: 'internal', message: 'No mount frame is set.' });
+    const mount = await session.setFrame({ ...frame, pad: null }, context());
+    const before = session.state();
+    const ctx = context();
+    const result = await session.suggest(req, ctx);
+    expect(ctx.stages).toEqual(['place']);
+    expect(session.state()).toBe(before);
+    const top = result.suggestions[0];
+    // Card 1 is the first style that fits (§6.8 step 5): Balanced, in the highest row (§11.2's slab golden).
+    expect(top?.patternId).toBe('balanced');
+    expect(top?.placement.t).toEqual([20, 7.5]);
+    // A structured clone of the frame names the same mount; a frame that differs in a bit does not.
+    expect(await session.suggest(structuredClone(req), context())).toEqual(result);
+    const stale = { ...req, frame: { ...frame, upM: [0, 0, 1 - 2 ** -52] as Vec3 } };
+    await expect(settled(() => session.suggest(stale, context()))).rejects.toMatchObject({ code: 'internal', message: 'The mount frame has changed.' });
+    const previewCtx = context();
+    const preview = await session.preview({ frame, placement: top?.placement as NonNullable<typeof top>['placement'] }, previewCtx);
+    expect(previewCtx.stages).toEqual(['connectors']);
+    expect(preview.removed).toBeNull();
+    expect(preview.connectors.indices.length).toBeGreaterThan(0);
+    expect(mount.frame.planeM).toEqual(plane);
+    // A unit change drops the mount: both refuse until a new frame is set.
+    await session.setUnit({ unit: 'cm' }, context());
+    await expect(settled(() => session.suggest(req, context()))).rejects.toMatchObject({ code: 'internal' });
+    await expect(settled(() => session.preview({ frame, placement: top?.placement as NonNullable<typeof top>['placement'] }, context()))).rejects.toMatchObject({ code: 'internal' });
+  });
+
+  it('pick.ray: the first included triangle along a ray, as brute force finds it, rebuilt per model state (MVP2)', async () => {
+    const session = await createSessionWithSlab();
+    const hit = await session.ray({ originM: [10, -100, 5], dirM: [0, 1, 0] }, context());
+    const model = session.current() as ModelData;
+    expect(hit).toMatchObject({ pointM: [10, -10, 5], groupId: null });
+    expect(model.mesh.indices.slice(3 * (hit?.tri ?? 0), 3 * (hit?.tri ?? 0) + 3).every((q) => model.mesh.positions[3 * q + 1] === -10)).toBe(true);
+    expect(await session.ray({ originM: [10, -100, 500], dirM: [0, 1, 0] }, context())).toBeNull();
+    // Seeded rays toward the slab against every triangle.
+    const { positions: P, indices: I } = model.mesh;
+    let seed = 7;
+    const rand = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    for (let k = 0; k < 200; k++) {
+      const o: Vec3 = [200 * rand(), 200 * rand(), 200 * rand()];
+      const target: Vec3 = [60 * rand(), 15 * rand(), 40 * rand()];
+      const d: Vec3 = [target[0] - o[0], target[1] - o[1], target[2] - o[2]];
+      let [best, tri] = [Infinity, -1];
+      for (let t = 0; t < I.length / 3; t++) {
+        const at = intersect(P, I, t, o, d)?.t ?? Infinity;
+        if (at < best) [best, tri] = [at, t];
+      }
+      const got = await session.ray({ originM: o, dirM: d }, context());
+      if (best === Infinity) {
+        expect(got).toBeNull();
+        continue;
+      }
+      // Two triangles of a face meet on its diagonal: a hit there may name either, at the same point.
+      expect(got && triNormal(model.mesh, got.tri)).toEqual(triNormal(model.mesh, tri));
+      for (let k = 0; k < 3; k++) expect(got?.pointM[k]).toBeCloseTo((o[k] ?? 0) + best * (d[k] ?? 0), 6);
+    }
+    // A unit change moves every position: the next ray reads the new ones.
+    await session.setUnit({ unit: 'cm' }, context());
+    expect((await session.ray({ originM: [10, -1000, 5], dirM: [0, 1, 0] }, context()))?.pointM).toEqual([10, -100, 5]);
+    // An excluded body is not hit.
+    await session.load({ file: await twoBodiesObj(), name: 'twoBodies.obj' }, context());
+    const both = session.current() as ModelData;
+    const [slabBody, box] = [both.bodies[0], both.bodies[1]];
+    if (!slabBody || !box) throw new Error('two bodies expected');
+    const centreOf = (b: typeof box): Vec3 => {
+      const { positions: Q, indices: J } = both.mesh;
+      const c: Vec3 = [0, 0, 0];
+      for (let t = b.triStart; t < b.triStart + b.triCount; t++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) c[k] = (c[k] ?? 0) + (Q[3 * (J[3 * t + j] ?? 0) + k] ?? 0) / (3 * b.triCount);
+      return c;
+    };
+    // A ray from in front through the box's centre: with both included it may hit either; with the slab excluded, the box.
+    const c = centreOf(box);
+    await session.setBodies({ included: [false, true] }, context());
+    const onBox = await session.ray({ originM: [c[0], -1000, c[2]], dirM: [0, 1, 0] }, context());
+    expect(onBox?.tri).toBeGreaterThanOrEqual(box.triStart);
+    expect(onBox?.tri).toBeLessThan(box.triStart + box.triCount);
+    // Through the slab's centre with the slab excluded: the slab is not hit.
+    const s0 = centreOf(slabBody);
+    const throughSlab = await session.ray({ originM: [s0[0], -1000, s0[2]], dirM: [0, 1, 0] }, context());
+    if (throughSlab) expect(throughSlab.tri).toBeGreaterThanOrEqual(box.triStart);
+  });
+
+  it("analyze.planeAt: a hull face's candidate, and the support plane for a recessed face (MVP2)", async () => {
+    const session = await createSessionWithSlab();
+    const { candidates } = await session.back({}, context());
+    const model = session.current() as ModelData;
+    const { positions: P, indices: I } = model.mesh;
+    const onFace = (y: number): number => {
+      for (let t = 0; t < I.length / 3; t++) if ([0, 1, 2].every((j) => P[3 * (I[3 * t + j] ?? 0) + 1] === y)) return t;
+      throw new Error(`no triangle at y = ${y}`);
+    };
+    const picked = await session.planeAt({ tri: onFace(-10), pointM: [0, -10, 0] }, context());
+    const hull = candidates.find((c) => c.plane.n[1] === -1);
+    expect(picked).toMatchObject({ source: 'picked', plane: { n: [0, -1, 0], d: 10 }, contactArea: hull?.contactArea, fit: hull?.fit, twinOf: null });
+    expect(picked.score).toBeCloseTo(hull?.score ?? NaN, 12);
+    // A fresh worker (a replay) has no basis from analyze.back, and computes the same.
+    const replayed = createSession();
+    await replayed.load({ model }, context());
+    expect((await replayed.planeAt({ tri: onFace(-10), pointM: [0, -10, 0] }, context())).score).toBeCloseTo(picked.score, 12);
+    await expect(settled(() => createSession().planeAt({ tri: 0, pointM: [0, 0, 0] }, context()))).rejects.toMatchObject({ code: 'internal' });
+
+    // A pocket 5 mm deep in the −Y face: a click on its floor gives the face's support plane, not the floor's.
+    const dented = createSession();
+    const mesh = await meshOf(({ Manifold }, keep) => keep(keep(Manifold.cube([100, 20, 60], true)).subtract(keep(Manifold.cube([40, 10, 20], true).translate([0, -10, 0])))));
+    await dented.load({ file: fileOf(binaryStl(mesh)), name: 'dented.stl' }, context());
+    const m = dented.current() as ModelData;
+    let floor = -1;
+    for (let t = 0; t < m.mesh.indices.length / 3 && floor < 0; t++) {
+      if ([0, 1, 2].every((j) => m.mesh.positions[3 * (m.mesh.indices[3 * t + j] ?? 0) + 1] === -5)) floor = t;
+    }
+    expect(floor).toBeGreaterThanOrEqual(0);
+    const fromFloor = await dented.planeAt({ tri: floor, pointM: [0, -5, 0] }, context());
+    expect(fromFloor.plane).toEqual({ n: [0, -1, 0], d: 10 });
+    expect(fromFloor.contactArea).toBeCloseTo(6000 - 800, 6);
+  });
+
+  it('refuses analyze.up and session.setFrame without a model', async () => {
+    const plane = { n: [0, -1, 0] as Vec3, d: 10 };
+    await expect(settled(() => createSession().up({ plane }, context()))).rejects.toMatchObject({ code: 'internal' });
+    await expect(settled(() => createSession().setFrame({ plane, upM: [0, 0, 1], pad: null }, context()))).rejects.toMatchObject({ code: 'internal' });
+  });
+});
+
+// The opening analysis as it ships (§6.6, §6.7): analyze.back with the cavity provider, analyze.up with the row's own
+// opening. test/unit/backFace.test.ts calls `backFaces` without the provider, so it pins the no-opening path only.
+describe('workers/session: the way up first, then the side (§6.6)', () => {
+  const Z: Vec3 = [0, 0, 1];
+  const [, , , UPSIDE_DOWN, ON_SIDE] = POSES as [never, never, never, (typeof POSES)[number], (typeof POSES)[number]];
+  const loaded = async (mesh: Pick<ModelData['mesh'], 'positions' | 'indices'>, options?: Parameters<typeof createSession>[0]) => {
+    const session = createSession(options);
+    await session.load({ file: fileOf(binaryStl(mesh as ModelData['mesh'])), name: 'part.stl' }, context());
+    return session;
+  };
+
+  it('binOnPlate: the plate’s back first, its twin, a bin wall, the bottom; sure, and the stages are candidates, cavity', async () => {
+    const session = await loaded(await binOnPlate());
+    const ctx = context();
+    const { candidates, confidence } = await session.back({}, ctx);
+    expect(ctx.stages).toEqual(['candidates', 'cavity']);
+    expect(candidates.map((c) => [tidy(c.plane.n), c.plane.d, c.fit, Math.round(c.contactArea)])).toEqual([
+      [[0, -1, 0], 4, 3, 14400],
+      [[0, 1, 0], 60, 3, 5600],
+      [[0, 0, -1], 60, 0, 480],
+    ]);
+    expect(candidates.map((c) => c.seat)).toEqual([true, true, false].map((wall) => ({ opening: [0, 0, 1], sure: true, wall })));
+    expect(candidates.map((c) => c.twinOf)).toEqual([null, null, null]);
+    expect(candidates.map((c) => c.terms.openMul)).toEqual([1, 1, 0.05]);
+    // The walls at (fit + A / maxA) / 4; the bottom at S_back · openMul.
+    expect(candidates[0]?.score).toBe(1);
+    expect(candidates[1]?.score).toBeCloseTo((3 + 5600 / 14400) / 4, 12);
+    expect(candidates[2]?.score).toBeLessThan(0.01);
+    expect(confidence).toBe(1);
+    const up = await session.up({ plane: candidates[0]?.plane ?? { n: Z, d: 0 } }, context());
+    expect(up.candidates.map((c) => tidy(c.u))).toEqual([[0, 0, 1], [1, 0, 0], [-1, 0, 0], [0, 0, -1]]);
+    expect(up).toMatchObject({ confidence: 1, opening: true });
+    expect(up.candidates[0]?.terms.gOpen).toBeCloseTo(0.904, 3);
+    // On the bottom the opening has no projection: the file's up, gOpen 0, and no `opening`.
+    const under = await session.up({ plane: candidates[2]?.plane ?? { n: Z, d: 0 } }, context());
+    expect(under.opening).toBeUndefined();
+    expect(under.candidates.every((c) => c.terms.gOpen === 0)).toBe(true);
+    expect(tidy(under.candidates[0]?.u)).toEqual([0, 1, 0]);
+  });
+
+  it('binOnPlate and a tall cup, upside-down and on their side in the file: up is the opening', async () => {
+    for (const [name, mesh] of [['binOnPlate', await binOnPlate()], ['cup', await cup()]] as const) {
+      for (const pose of [UPSIDE_DOWN, ON_SIDE]) {
+        const what = `${name} ${pose.name}`;
+        const session = await loaded(posed(mesh as ModelData['mesh'], pose.R, pose.t));
+        const { candidates } = await session.back({}, context());
+        const first = candidates[0];
+        expect(first?.seat?.wall, what).toBe(true);
+        expect(tidy(natural(pose.R, first?.seat?.opening ?? [0, 0, 0])), what).toEqual([0, 0, 1]);
+        // The bin hangs by its plate in any pose. The cup on its side is a deep box lying down: it asks, a wall first.
+        if (name === 'binOnPlate') expect([tidy(natural(pose.R, first?.plane.n ?? [0, 0, 0])), first?.seat?.sure], what).toEqual([[0, -1, 0], true]);
+        else expect([Math.abs(natural(pose.R, first?.plane.n ?? [0, 0, 1])[2]) < 1e-6, first?.seat?.sure], what).toEqual([true, pose === UPSIDE_DOWN]);
+        const up = await session.up({ plane: first?.plane ?? { n: Z, d: 0 } }, context());
+        expect(tidy(natural(pose.R, up.candidates[0]?.u ?? [0, 0, 0])), what).toEqual([0, 0, 1]);
+        expect(up, what).toMatchObject({ confidence: 1, opening: true });
+        // Against the file: its +Z is the opening's opposite, or square to it.
+        expect(up.candidates[0]?.terms.gPrior, what).toBeCloseTo(pose === UPSIDE_DOWN ? -1 : 0, 6);
+      }
+    }
+  });
+
+  it('a tray and a round cup turned 17° about X and 23° about Z, the file’s axes where they were: sure, up the opening', async () => {
+    const R = turned(17, 23);
+    // The cup's hull keeps 12 planes of its 66, so the directions the cavity is read along change with the pose.
+    for (const [name, mesh] of [['tray', await tray()], ['cup', await cup()]] as const) {
+      const session = await loaded(placed(mesh, R));
+      const { candidates, confidence } = await session.back({}, context());
+      const first = candidates[0];
+      expect(first?.seat, name).toMatchObject({ sure: true, wall: true });
+      expect(confidence, name).toBe(1);
+      const opening = rot(R, Z);
+      first?.seat?.opening.forEach((x, k) => expect(x, `${name} opening ${k}`).toBeCloseTo(opening[k] ?? NaN, 5));
+      const wall = natural(R, first?.plane.n ?? [0, 0, 1]);
+      if (name === 'tray') expect(Math.abs(wall[1]), name).toBeCloseTo(1, 5);
+      else expect(Math.abs(wall[2]), name).toBeLessThan(1e-5);
+      const up = await session.up({ plane: first?.plane ?? { n: Z, d: 0 } }, context());
+      up.candidates[0]?.u.forEach((x, k) => expect(x, `${name} up ${k}`).toBeCloseTo(opening[k] ?? NaN, 5));
+      expect(up.opening, name).toBe(true);
+    }
+  });
+
+  it('gussetShelf: each of the first two rows gets its own opening as up', async () => {
+    const session = await loaded(await gussetShelf());
+    const { candidates } = await session.back({}, context());
+    const [first, second] = candidates;
+    expect([first, second].map((c) => [tidy(c?.plane.n), tidy(c?.seat?.opening), c?.seat?.sure])).toEqual([[[0, -1, 0], [0, 0, 1], true], [[0, 0, -1], [0, 1, 0], true]]);
+    for (const row of [first, second]) {
+      const up = await session.up({ plane: row?.plane ?? { n: Z, d: 0 } }, context());
+      expect(tidy(up.candidates[0]?.u)).toEqual(tidy(row?.seat?.opening));
+      expect(up.opening).toBe(true);
+    }
+    // Upside-down in the file the openings are +Y and the slope over the cheeks, and the second row is a cheek with
+    // the slope up. The first opening has a projection on a cheek too: only the row's own opening gives the slope.
+    const SLOPE = [0, 0.471652, 0.881785];
+    const turned = await loaded(posed((await gussetShelf()) as ModelData['mesh'], UPSIDE_DOWN.R, UPSIDE_DOWN.t));
+    const cheek = (await turned.back({}, context())).candidates[1];
+    expect([Math.abs(natural(UPSIDE_DOWN.R, cheek?.plane.n ?? Z)[0]), tidy(natural(UPSIDE_DOWN.R, cheek?.seat?.opening ?? Z)), cheek?.seat?.sure]).toEqual([1, SLOPE, false]);
+    const slope = await turned.up({ plane: cheek?.plane ?? { n: Z, d: 0 } }, context());
+    expect(tidy(natural(UPSIDE_DOWN.R, slope.candidates[0]?.u ?? Z))).toEqual(SLOPE);
+    expect(slope.opening).toBe(true);
+  });
+
+  it('a side that is not a row takes the first opening with a projection on it; one along the opening takes the file’s up', async () => {
+    const session = await loaded(await tray());
+    const { candidates } = await session.back({}, context());
+    expect(candidates.map((c) => tidy(c.plane.n))).toEqual([[0, -1, 0], [0, 1, 0], [-1, 0, 0], [0, 0, -1]]);
+    // The +X wall is the fourth wall, not listed.
+    const side = await session.up({ plane: { n: [1, 0, 0], d: 200 } }, context());
+    expect(tidy(side.candidates[0]?.u)).toEqual([0, 0, 1]);
+    expect(side.opening).toBe(true);
+    // The rim's plane: the opening is its normal.
+    const rim = await session.up({ plane: { n: [0, 0, 1], d: 30 } }, context());
+    expect(rim.opening).toBeUndefined();
+    expect(tidy(rim.candidates[0]?.u)).toEqual([0, 1, 0]);
+    expect(rim.candidates.every((c) => c.terms.gOpen === 0)).toBe(true);
+  });
+
+  it('analyze.up in a session that kept nothing (a respawn replays load and setFrame) gives the same up', async () => {
+    for (const [name, mesh, row] of [
+      ['binOnPlate upside-down', posed((await binOnPlate()) as ModelData['mesh'], UPSIDE_DOWN.R, UPSIDE_DOWN.t), 0],
+      ['gussetShelf, the second row', await gussetShelf(), 1],
+      // Its second row is a cheek with the slope up; the first opening (+Y) has a projection on it too.
+      ['gussetShelf upside-down, the second row', posed((await gussetShelf()) as ModelData['mesh'], UPSIDE_DOWN.R, UPSIDE_DOWN.t), 1],
+      ['tray, the bottom', await tray(), 3],
+      ['slab', await slab(), 0],
+    ] as const) {
+      const session = await loaded(mesh);
+      const plane = (await session.back({}, context())).candidates[row]?.plane ?? { n: Z, d: 0 };
+      const ctx = context();
+      const up = await session.up({ plane }, ctx);
+      expect(ctx.stages, name).toEqual(['up']);
+      const respawned = await loaded(mesh);
+      const again = context();
+      expect(await respawned.up({ plane }, again), name).toEqual(up);
+      expect(again.stages, name).toEqual(['up', 'cavity']);
+      // A new model object drops what was kept: the applied unit again changes nothing, another unit does.
+      await session.setUnit({ unit: 'mm' }, context());
+      const same = context();
+      await session.up({ plane }, same);
+      expect(same.stages, name).toEqual(['up']);
+      await session.setUnit({ unit: 'cm' }, context());
+      const other = context();
+      await session.up({ plane: { n: plane.n, d: plane.d * 10 } }, other);
+      expect(other.stages, name).toEqual(['up', 'cavity']);
+    }
+  });
+
+  it('analyze.up stops at any of its checks, with the opening analysis to run and with it kept', async () => {
+    const mesh = posed((await binOnPlate()) as ModelData['mesh'], ON_SIDE.R, ON_SIDE.t);
+    const pacer = { pacer: (tick: () => Promise<void>) => tick };
+    const probe = await loaded(mesh, pacer);
+    const plane = (await probe.back({}, context())).candidates[0]?.plane ?? { n: Z, d: 0 };
+    const kept = context();
+    const up = await probe.up({ plane }, kept);
+    const session = await loaded(mesh, pacer);
+    const cold = context();
+    expect(await (await loaded(mesh, pacer)).up({ plane }, cold)).toEqual(up);
+    expect(cold.checks()).toBeGreaterThan(kept.checks());
+    expect(cold.checksIn('cavity')).toBeGreaterThan(5);
+    for (let k = 1; k <= cold.checks(); k++) await expect(session.up({ plane }, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+    expect(await session.up({ plane }, context())).toEqual(up);
+    for (let k = 1; k <= kept.checks(); k++) await expect(session.up({ plane }, context(k)), `check ${k}, kept`).rejects.toMatchObject({ code: 'cancelled' });
+    expect(await session.up({ plane }, context())).toEqual(up);
+  });
+});
+
+async function createSessionWithSlab() {
+  const session = createSession({ pacer: (tick) => tick });
+  await session.load({ file: fileOf(binaryStl(await slab())), name: 'slab.stl' }, context());
+  return session;
+}

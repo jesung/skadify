@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>skadify prototype (user testing)</title>
+<style>
+:root{
+  --ink:#1f2430; --ink2:#374151; --mute:#6b7280; --line:#d5d8de; --bg:#f7f8fa; --panel:#fff;
+  --board:#e7e1d3; --hole:#a9a08c; --part:#c9ccd3; --orange:#e8730c; --orangeDark:#7a3c05;
+  --red:#c62828; --redBg:#fde8e8; --focus:#1d4ed8; --sel:#1d4ed8; --warn:#9a3412;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+svg :focus-visible{outline:none}
+svg [tabindex]:focus-visible > .focusring{stroke:var(--focus);stroke-width:1.6;opacity:1}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#app{display:flex;flex-direction:column;min-height:100vh}
+@media (min-width:761px){#app{height:100vh;overflow:hidden}}
+/* test bar */
+#testbar{background:#2b2f6b;color:#fff;padding:6px 10px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+#testbar[hidden]{display:none}
+#testbar .grp{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+#testbar button{background:#4b50b5;border:1px solid #8b8fe0;color:#fff;border-radius:6px;padding:2px 8px;cursor:pointer}
+#testbar button[aria-pressed=true]{background:#fff;color:#2b2f6b;font-weight:600}
+#testbar .lbl{opacity:.8}
+/* top bar */
+header.top{display:flex;align-items:center;gap:12px;padding:8px 14px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font-weight:800;font-size:18px;letter-spacing:.2px}
+.chip{display:flex;align-items:center;gap:2px;border:1.5px solid var(--ink);border-radius:999px;padding:2px 4px 2px 12px;position:relative}
+.chip .b{font-weight:600}
+.linkbtn{background:none;border:none;padding:2px 6px;text-decoration:underline;cursor:pointer;color:var(--ink);border-radius:4px}
+.linkbtn:disabled{color:#9ca3af;cursor:default;text-decoration:none}
+.privacy{color:var(--mute);font-size:13px}
+.top .sp{flex:1}
+.menu{position:absolute;top:110%;left:0;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);padding:6px;z-index:30;min-width:200px}
+.menu button{display:block;width:100%;text-align:left;background:none;border:none;padding:6px 8px;border-radius:6px;cursor:pointer}
+.menu button:hover{background:var(--bg)}
+.undo{border:1.5px solid var(--ink);background:#fff;border-radius:8px;padding:4px 10px;cursor:pointer;font-weight:600}
+.undo:disabled{opacity:.4;cursor:default}
+/* steps */
+nav.steps{background:#fff;border-bottom:1px solid var(--line);overflow-x:auto}
+nav.steps ol{list-style:none;margin:0;padding:6px 10px;display:flex;gap:6px;min-width:max-content}
+nav.steps button{display:block;text-align:left;min-width:92px;max-width:170px;border:1.5px solid var(--line);background:#fff;border-radius:8px;padding:4px 8px;cursor:pointer;position:relative}
+nav.steps button .n{font-size:12px;color:var(--mute)}
+nav.steps button .v{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+nav.steps button .m{font-size:11px;color:var(--mute);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+nav.steps button[aria-current=step]{border-color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink);background:#eef0f4}
+nav.steps button:disabled{color:#9ca3af;border-style:dashed;cursor:default;background:#fafafa}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:4px;vertical-align:middle}
+nav.steps .why{font-size:11px;color:var(--red);display:block;white-space:normal;max-width:160px}
+/* main */
+main{flex:1;display:grid;grid-template-columns:60% 40%;grid-template-rows:minmax(0,1fr);min-height:0;height:calc(100vh - var(--chrome,120px))}
+main>section{min-height:0;min-width:0;overflow:hidden}
+main.wide-panel{grid-template-columns:40% 60%}
+.viewcol{display:flex;flex-direction:column;border-right:1px solid var(--line);min-height:0;background:#fbfbfa}
+.viewtop{display:flex;align-items:center;gap:8px;padding:6px 10px;flex-wrap:wrap;font-size:13px;color:var(--ink2)}
+.viewtop .lab{font-weight:700;color:var(--ink)}
+.toggle{border:1.5px solid var(--ink);border-radius:999px;display:inline-flex;overflow:hidden}
+.toggle button{border:none;background:#fff;padding:3px 10px;cursor:pointer;font-size:13px}
+.toggle button[aria-pressed=true]{background:var(--ink);color:#fff}
+#viewwrap{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;padding:4px 8px}
+#view{width:100%;height:100%;display:block;touch-action:none}
+#viewwrap.drop{outline:3px dashed var(--focus);outline-offset:-8px}
+.viewtools{display:flex;gap:6px;justify-content:center;padding:4px 8px;flex-wrap:wrap}
+.thumbs{display:flex;gap:8px;padding:6px 10px;overflow-x:auto;border-top:1px solid var(--line);background:#fff}
+.thumb{border:1.5px solid var(--line);border-radius:8px;background:#fff;padding:4px;cursor:pointer;text-align:center;font-size:12px;min-width:96px}
+.thumb[aria-pressed=true]{border-color:var(--sel);box-shadow:inset 0 0 0 2px var(--sel)}
+.thumb svg{width:88px;height:64px;display:block;margin:0 auto}
+.hint{font-size:13px;color:var(--ink2);background:#fff7ed;border-top:1px solid #fed7aa;padding:5px 10px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--line);font-size:12.5px;background:#fff}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.sw{width:14px;height:12px;border:1px solid #555;border-radius:2px;display:inline-block}
+.panel{display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+.pbody{flex:1;overflow:auto;padding:16px 18px}
+.pfoot{border-top:1px solid var(--line);padding:10px 18px;background:#fff;display:flex;flex-direction:column;gap:6px}
+h2{font-size:21px;margin:0 0 6px;line-height:1.25}
+h2:focus{outline:none}
+.help{color:var(--ink2);margin:0 0 12px}
+.small{font-size:13px;color:var(--mute)}
+.primary{background:var(--ink);color:#fff;border:none;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;width:100%;font-size:15.5px}
+.primary:disabled{background:#9ca3af;cursor:not-allowed}
+.secondary{background:#fff;color:var(--ink);border:1.5px solid var(--ink);border-radius:8px;padding:7px 12px;font-weight:600;cursor:pointer}
+.secondary:disabled{opacity:.45;cursor:not-allowed}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.cards{display:flex;flex-direction:column;gap:8px;margin:6px 0 10px}
+.card{display:flex;gap:10px;align-items:center;text-align:left;border:1.5px solid var(--line);border-radius:10px;background:#fff;padding:8px 10px;cursor:pointer;width:100%}
+.card:hover{border-color:#9aa0aa}
+.card[aria-checked=true],.card.on{border-color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink);background:#f4f5f8}
+.card svg{flex:none}
+.card .t{font-weight:700;display:block}
+.card .s{font-size:13px;color:var(--ink2);display:block}
+.radio{display:flex;gap:10px;align-items:flex-start;border:1.5px solid var(--line);border-radius:10px;padding:9px 11px;margin:6px 0;cursor:pointer;background:#fff}
+.radio:has(input:checked){border-color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink);background:#f4f5f8}
+.radio input{margin-top:3px;accent-color:var(--ink);width:16px;height:16px}
+.radio .t{font-weight:600}
+.mark{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px;margin:2px 4px 2px 0;border:1px solid}
+.mark.sug{border-color:#33388f;color:#33388f;background:#eef0ff}
+.mark.cfy{border-color:#33388f;color:#33388f;background:#fff;border-style:dashed}
+.mark.you{border-color:#374151;color:#374151;background:#f1f2f4}
+.mark.rem{border-color:#0f766e;color:#0f766e;background:#ecfdf5}
+.warnline{color:var(--warn);font-weight:600}
+.err{border:1.5px solid var(--red);background:var(--redBg);border-radius:10px;padding:10px 12px;margin:8px 0}
+.err b{color:var(--red)}
+.note{border:1.5px solid #33388f;background:#eef0ff;border-radius:10px;padding:10px 12px;margin:0 0 12px}
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:#fff}
+.stages{list-style:none;padding:0;margin:8px 0}
+.stages li{padding:3px 0;color:var(--mute)}
+.stages li.done{color:var(--ink)}
+.stages li.done::before{content:"\2713  ";color:#15803d;font-weight:700}
+.stages li.now{color:var(--ink);font-weight:700}
+.stages li.now::before{content:"\2026  "}
+/* table */
+.tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:6px 0}
+table.cmp{border-collapse:separate;border-spacing:0;font-size:13.5px;min-width:100%}
+table.cmp th,table.cmp td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left;min-width:118px;background:#fff}
+table.cmp th[scope=row]{position:sticky;left:0;z-index:2;min-width:120px;max-width:130px;background:#f7f8fa;font-weight:600}
+table.cmp tr.first th,table.cmp tr.first td{font-weight:800;font-size:14.5px;background:#fffdf5}
+table.cmp tr.first th[scope=row]{background:#fff7e0}
+table.cmp td.col-hot,table.cmp th.col-hot{background:#eef2ff}
+table.cmp td.col-sel,table.cmp th.col-sel{background:#e6e9f5}
+table.cmp td.col-off,table.cmp th.col-off{color:#9ca3af;background:#fafafa}
+table.cmp thead th{vertical-align:bottom}
+table.cmp thead th button.colhead{border:none;background:none;padding:0;text-align:left;cursor:pointer;width:100%}
+.pics{display:flex;gap:2px}
+.pics svg{width:74px;height:62px;background:#fbfbfa;border:1px solid var(--line);border-radius:4px}
+.pics svg.side{width:28px}
+.colname{font-weight:700;display:block;margin-top:4px}
+/* review */
+.rows{list-style:none;padding:0;margin:0}
+.rows li{border-bottom:1px solid var(--line);padding:7px 0}
+.rows .r1{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.rows .nm{width:72px;font-weight:600;flex:none}
+.rows .val{flex:1;min-width:120px}
+.rows .why{display:block;font-size:13px;color:var(--ink2);margin-left:80px}
+.rows .open{margin:6px 0 2px 80px;border-left:3px solid var(--red);padding:4px 10px;background:#fff8f8}
+.rows .chg{font-size:12.5px;margin-left:80px;color:#33388f}
+/* hooks list */
+.hooklist{list-style:none;padding:0;margin:6px 0}
+.hooklist li{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:4px 0;border-bottom:1px dashed var(--line)}
+.hooklist li .h{flex:1;min-width:150px}
+.hooklist li.bad .h{color:var(--red);font-weight:600}
+.hooklist li.selh{background:#eef2ff}
+.minibtn{border:1px solid var(--ink2);background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:13px}
+.minibtn:disabled{opacity:.4;cursor:not-allowed}
+.sumrows{font-size:13.5px;border-collapse:collapse;width:100%;margin:6px 0}
+.sumrows th,.sumrows td{padding:3px 6px;border-bottom:1px solid var(--line);text-align:left}
+.sumrows th{color:var(--ink2);font-weight:600;width:48%}
+.sumrows tr.first td,.sumrows tr.first th{font-weight:800;color:var(--ink)}
+.changed{background:#fff3c4;transition:background 1s}
+/* tooltip */
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:#fff;font-size:12.5px;padding:3px 7px;border-radius:5px;z-index:50;display:none;white-space:nowrap}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;z-index:60;display:none;max-width:90vw;font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.modalbg{position:fixed;inset:0;background:rgba(15,20,30,.45);display:flex;align-items:center;justify-content:center;z-index:70}
+.modal{background:#fff;border-radius:12px;padding:18px 20px;max-width:440px;width:92vw;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+.modal h3{margin:0 0 10px;font-size:18px}
+.filelist{list-style:none;padding:0;margin:8px 0}
+.filelist button{width:100%;text-align:left;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 10px;margin:4px 0;cursor:pointer}
+.filelist button:hover{border-color:var(--ink)}
+footer{font-size:12px;color:var(--mute);padding:4px 14px;border-top:1px solid var(--line);background:#fff;display:flex;gap:12px;align-items:center}
+.ol{padding-left:20px;margin:6px 0}
+.ol li{margin:6px 0}
+.ol li.ticked::marker{content:"\2713  ";color:#15803d;font-weight:700}
+.letters{display:flex;gap:8px;margin:8px 0}
+.letters button{width:54px;height:44px;font-size:20px;font-weight:800;border:1.5px solid var(--ink);border-radius:8px;background:#fff;cursor:pointer}
+.letters button[aria-pressed=true]{background:var(--ink);color:#fff}
+.adjust{margin:6px 0}
+.adjust input[type=range]{width:100%}
+.dlpics{display:flex;gap:8px;flex-wrap:wrap}
+@media (max-width:760px){
+  main,main.wide-panel{grid-template-columns:1fr;grid-template-rows:auto auto;height:auto}
+  main>section{overflow:visible}
+  .viewcol{border-right:none;border-bottom:1px solid var(--line)}
+  #viewwrap{height:300px;flex:none}
+  .pbody{overflow:visible}
+  .pfoot{position:sticky;bottom:0;z-index:10;box-shadow:0 -4px 12px rgba(0,0,0,.08)}
+  .privacy{display:none}
+  .rows .why,.rows .open,.rows .chg{margin-left:0}
+  h2{font-size:19px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="testbar" hidden></div>
+  <header class="top" id="top"></header>
+  <nav class="steps" aria-label="Steps" id="steps"></nav>
+  <main id="main">
+    <section class="viewcol" aria-label="3D view" id="viewcol"></section>
+    <section class="panel" aria-live="polite" aria-label="Question" id="panel"></section>
+  </main>
+  <footer><span>Prototype for user testing. Nothing on this page is sent anywhere.</span><span style="flex:1"></span><button class="linkbtn" id="testlink" data-act="toggleTest">Test mode</button></footer>
+</div>
+<div id="tip" role="tooltip"></div>
+<div id="toast" role="status"></div>
+<div id="modalroot"></div>
+<script>
+'use strict';
+/* ====================== DATA ====================== */
+const STEPS=['board','model','side','hangs','use','hooks','fit','print','review'];
+const STEP_NAME={board:'Board',model:'Model',side:'Side',hangs:'Hangs',use:'Use',hooks:'Hooks',fit:'Fit',print:'Print',review:'Review'};
+const BOARDS={
+  skadis:{name:'SKADIS',full:'IKEA SKADIS',pitch:20,cols:15,rows:12,has:(c,r)=>(c+r)%2===0,reason:'holes 40 mm apart',wide:40,conn:'hook',margin:9,
+    card:'IKEA SKADIS: long holes, 40 mm apart diagonally'},
+  multiboard:{name:'Multiboard',full:'Multiboard',pitch:25,cols:12,rows:10,has:()=>true,reason:'25 mm grid',wide:25,conn:'slot',margin:10,
+    card:'Multiboard: 25 mm grid'},
+  opengrid:{name:'openGrid',full:'openGrid',pitch:28,cols:11,rows:9,has:()=>true,reason:'28 mm grid',wide:28,conn:'slot',margin:11,
+    card:'openGrid: 28 mm grid'}
+};
+const BOARD_KEYS=['skadis','multiboard','opengrid'];
+/* fit values per board. [CONFIRM] placeholders */
+const FITS={
+  skadis:{unit:'mm',hole:5.0,words:{Snug:4.9,Normal:4.8,Loose:4.6},min:4.3,max:5.0,step:0.05,
+    letters1:{A:4.9,B:4.8,C:4.6},letters2:{D:4.95,E:4.45,F:4.3}},
+  slot:{unit:'%',hole:0,words:{Snug:0.5,Normal:2.0,Loose:4.0},min:-1.0,max:7.5,step:0.5,
+    letters1:{A:0.5,B:2.0,C:4.0},letters2:{D:-0.5,E:5.5,F:7.0}}
+};
+function fitSpec(b){return b==='skadis'?FITS.skadis:FITS.slot}
+const LAYOUTS={
+  top:{label:'Top hooks only',prod:'Top only',lift:'Yes',swing:'Can swing',pieces:'1',hang:'Easiest'},
+  balanced:{label:'Top and bottom hooks',prod:'Balanced',lift:'Yes',swing:'Steady',pieces:'1',hang:'Line up top and bottom'},
+  all:{label:'Hooks in every row',prod:'All rows',lift:'Yes',swing:'Steady',pieces:'1',hang:'Most hooks to line up'},
+  tab:{label:'Hook and anti-swing foot',prod:'Hook + tab',lift:'Yes',swing:'Does not swing',pieces:'1',hang:'Easy'},
+  lock:{label:'Room for a lock plug',prod:'Lock-plug ready',lift:'No, once the lock plug is in',swing:'Steady',pieces:'1, plus a lock plug [CONFIRM: in the file, or printed separately]',hang:'Hang it, then push the plug in'},
+  plate:{label:'Slots on a backing plate',prod:'Backing plate',lift:'To be confirmed',swing:'To be confirmed',pieces:'1',hang:'To be confirmed'}
+};
+const SKADIS_KINDS=['top','balanced','all','tab','lock'];
+const USES={
+  pull:{t:'I pull things out of it often',short:'Pulled often',kind:'lock',why:'you pull things out, and only a lock plug stops it lifting off'},
+  stay:{t:'It holds things that mostly stay put',short:'Mostly stays put',kind:'balanced',why:'steady, one piece'},
+  light:{t:"It's light and I move it around",short:'Light, moved around',kind:'top',why:'quickest to hang and take off'}
+};
+/* Models: front silhouette (back face against the board), mm, y down, opening on the top edge. */
+const MODELS={
+  rack:{file:'screwdriver-rack.stl',W:120,H:85,D:40,poly:[[0,0],[120,0],[120,85],[0,85]],opening:true,label:'SCREWDRIVERS',
+    hollows:[[[43,18],[77,18],[77,68],[43,68]]],
+    cands:{back:{name:'Flat back',flat:1},front:{name:'Front, with the label',flat:0.55},e2:{name:'Bottom',flat:1},e3:{name:'Left end',flat:1},e1:{name:'Right end',flat:1}}},
+  holder:{file:'tool-holder.stl',W:160,H:130,D:30,opening:true,label:'',
+    poly:[[58,0],[102,0],[102,60],[160,60],[160,130],[0,130],[0,60],[58,60]],hollows:[],
+    cands:{back:{name:'Flat back',flat:1},front:{name:'Front',flat:0.6},e4:{name:'Bottom',flat:1}}},
+  cube:{file:'cube-box.stl',W:70,H:70,D:70,poly:[[0,0],[70,0],[70,70],[0,70]],opening:false,label:'',hollows:[],
+    cands:{back:{name:'Side A',flat:1},front:{name:'Side B',flat:1},e0:{name:'Side C',flat:1},e1:{name:'Side D',flat:1},e2:{name:'Side E',flat:1},e3:{name:'Side F',flat:1}}},
+  cup:{file:'pen-cup.stl',W:90,H:100,D:50,poly:[[0,0],[90,0],[90,100],[0,100]],opening:true,label:'PENS',hollows:[],
+    cands:{back:{name:'Flat back',flat:1},front:{name:'Front, with the label',flat:0.5},e2:{name:'Bottom',flat:0.7}}},
+  round:{file:'round-cup.stl',W:80,H:80,D:70,opening:false,label:'',hollows:[],noFlat:true,
+    poly:[[23,0],[57,0],[80,23],[80,57],[57,80],[23,80],[0,57],[0,23]],cands:{}}
+};
+/* fake files offered by "Choose a file…" (file reading is faked) */
+const FILES=[
+  {name:'screwdriver-rack.stl',model:'rack'},
+  {name:'tool-holder.stl',model:'holder',note:'narrow at the top'},
+  {name:'cube-box.stl',model:'cube'},
+  {name:'pen-cup.stl',model:'cup'},
+  {name:'tiny-bin.stl',model:'rack',inches:true,note:'saved in inches'},
+  {name:'leaky-bin.stl',model:'rack',leaky:true,note:'has gaps'},
+  {name:'round-cup.stl',model:'round',note:'no flat side'},
+  {name:'scan.obj',model:null,unreadable:true}
+];
+
+/* ====================== GEOMETRY ====================== */
+const deg=a=>a*Math.PI/180;
+function boardSize(b){const B=BOARDS[b];return [B.cols*B.pitch,B.rows*B.pitch]}
+function holePos(b,c,r){const B=BOARDS[b];return [c*B.pitch+B.pitch/2,r*B.pitch+B.pitch/2]}
+function allHoles(b){const B=BOARDS[b],o=[];for(let r=0;r<B.rows;r++)for(let c=0;c<B.cols;c++)if(B.has(c,r))o.push([c,r]);return o}
+function pip(poly,[x,y]){let ins=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const[xi,yi]=poly[i],[xj,yj]=poly[j];
+  if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))ins=!ins}return ins}
+function segDist([px,py],[ax,ay],[bx,by]){const dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy;let t=l?((px-ax)*dx+(py-ay)*dy)/l:0;t=Math.max(0,Math.min(1,t));
+  return Math.hypot(px-(ax+t*dx),py-(ay+t*dy))}
+function edgeDist(poly,p){let m=1e9;for(let i=0;i<poly.length;i++)m=Math.min(m,segDist(p,poly[i],poly[(i+1)%poly.length]));return m}
+function bbox(poly){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const[x,y]of poly){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}return{x0,y0,x1,y1,w:x1-x0,h:y1-y0}}
+function widthAt(poly,y){const xs=[];for(let i=0;i<poly.length;i++){const[a,b]=[poly[i],poly[(i+1)%poly.length]];
+  if((a[1]>y)!==(b[1]>y))xs.push(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]))}xs.sort((p,q)=>p-q);let w=0;for(let i=0;i+1<xs.length;i+=2)w+=xs[i+1]-xs[i];return w}
+function edgeInfo(poly,i){const a=poly[i],b=poly[(i+1)%poly.length],dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy);return{a,b,len:l,n:[dy/l,-dx/l]}}
+/* silhouette of the part as it hangs with `side` against the board, before turning */
+function silhouette(mid,side){
+  const m=MODELS[mid];
+  if(side==='back')return{poly:m.poly,w:m.W,h:m.H,hollows:m.hollows||[],opening:m.opening,label:m.label,depth:m.D};
+  if(side==='front')return{poly:m.poly.map(([x,y])=>[m.W-x,y]),w:m.W,h:m.H,hollows:[],opening:m.opening,label:'',depth:m.D};
+  const e=edgeInfo(m.poly,+side.slice(1));const L=Math.round(e.len);
+  return{poly:[[0,0],[L,0],[L,m.D],[0,m.D]],w:L,h:m.D,hollows:[],opening:false,label:'',depth:Math.round(edgeDepth(m.poly,+side.slice(1)))};
+}
+function edgeDepth(poly,i){const e=edgeInfo(poly,i);let mx=0;for(const p of poly){mx=Math.max(mx,-((p[0]-e.a[0])*e.n[0]+(p[1]-e.a[1])*e.n[1]))}return mx}
+function faceNormal(mid,face){const m=MODELS[mid];if(face==='back')return[0,0,-1];if(face==='front')return[0,0,1];const e=edgeInfo(m.poly,+face.slice(1));return[e.n[0],e.n[1],0]}
+function faceArea(mid,face){const m=MODELS[mid];if(face==='back'||face==='front'){let a=0;const p=m.poly;for(let i=0;i<p.length;i++){const q=p[(i+1)%p.length];a+=p[i][0]*q[1]-q[0]*p[i][1]}return Math.abs(a/2)}
+  return edgeInfo(m.poly,+face.slice(1)).len*m.D}
+function allFaces(mid){const m=MODELS[mid];return['back','front',...m.poly.map((_,i)=>'e'+i)]}
+/* candidate sides: {face,name,score} sorted best first */
+function candidates(mid){const m=MODELS[mid];
+  if(m.noFlat)return allFaces(mid).map((f,i)=>({face:f,name:f==='back'?'Back':f==='front'?'Front':'Side '+(i-1),score:0}));
+  return Object.entries(m.cands).map(([f,c])=>({face:f,name:c.name,score:faceArea(mid,f)*c.flat})).sort((a,b)=>b.score-a.score)}
+function suggestion(mid){const c=candidates(mid);if(MODELS[mid].noFlat||c.length<1)return null;if(c.length>1&&c[0].score<c[1].score*1.25)return null;return c[0]}
+function sideName(mid,face){const c=candidates(mid).find(x=>x.face===face);return c?c.name:face}
+/* placement on the board */
+function placed(st,override){
+  const o=Object.assign({side:st.side,rot:st.rot,board:st.board},override||{});
+  const s=silhouette(st.model,o.side),k=st.scale;
+  const[bw,bh]=boardSize(o.board);const cx=Math.round(bw/2/10)*10,cy=Math.round(bh/2/10)*10;
+  const a=deg(o.rot),ca=Math.cos(a),sa=Math.sin(a);
+  const T=([x,y])=>{const X=(x-s.w/2)*k,Y=(y-s.h/2)*k;return[cx+X*ca-Y*sa,cy+X*sa+Y*ca]};
+  const poly=s.poly.map(T);
+  const hol=s.hollows.map(h=>h.map(T));if(st.plantHollow&&o.side===st.side&&o.rot===st.rot)hol.push(st.plantHollow);
+  return{sil:s,poly,hollows:hol,bb:bbox(poly),cx,cy,k,rot:o.rot,
+    tf:`translate(${cx} ${cy}) rotate(${o.rot}) scale(${k}) translate(${-s.w/2} ${-s.h/2})`};
+}
+function coveredHoles(st,P){
+  const B=BOARDS[st.board],out=[];
+  for(const[c,r]of allHoles(st.board)){const p=holePos(st.board,c,r);
+    if(pip(P.poly,p)&&edgeDist(P.poly,p)>=B.margin){out.push({c,r,x:p[0],y:p[1],hollow:P.hollows.some(h=>pip(h,p))})}}
+  return out}
+const keyOf=h=>h.c+','+h.r;
+function rowsOf(cov){return[...new Set(cov.map(h=>h.r))].sort((a,b)=>a-b)}
+function pairIn(cov,r){const row=cov.filter(h=>h.r===r&&!h.hollow).sort((a,b)=>a.c-b.c);if(!row.length)return[];
+  const a=row[0],b=row[row.length-1];return b.c-a.c>=2?[a,b]:[a]}
+function midIn(cov,r,x){const row=cov.filter(h=>h.r===r&&!h.hollow);if(!row.length)return[];row.sort((a,b)=>Math.abs(a.x-x)-Math.abs(b.x-x));return[row[0]]}
+function isNarrowTop(P){const b=P.bb;const wt=widthAt(P.poly,b.y0+b.h*0.12),wb=widthAt(P.poly,b.y1-b.h*0.12);return wt<0.6*wb}
+/* build one arrangement. Returns {hooks:[{c,r}],foot,fits,why,narrow,rows} */
+function makeLayout(st,kind,P){
+  P=P||placed(st);const cov=coveredHoles(st,P),good=cov.filter(h=>!h.hollow);
+  const rows=rowsOf(good);const res={hooks:[],foot:false,fits:true,why:'',narrow:false,rows:0};
+  if(!good.length){res.fits=false;res.why='your part does not cover any hole';return res}
+  const top=rows[0],bot=rows[rows.length-1];
+  const parity=rows.filter(r=>(r-top)%(st.board==='skadis'?2:1)===0);res.rows=parity.length;
+  const pick=a=>a.map(h=>({c:h.c,r:h.r,by:'tool'}));
+  if(kind==='top'){res.hooks=pick(pairIn(good,top))}
+  else if(kind==='balanced'||kind==='plate'){
+    if(bot===top){res.hooks=pick(pairIn(good,top));if(kind==='balanced'){res.fits=false;res.why='your part covers only 1 row of holes'}}
+    else if(kind==='balanced'&&isNarrowTop(P)){res.narrow=true;const mx=(P.bb.x0+P.bb.x1)/2;res.hooks=pick([...midIn(good,top,mx),...pairIn(good,bot)])}
+    else res.hooks=pick([...pairIn(good,top),...pairIn(good,bot)]);
+  }
+  else if(kind==='all'){if(parity.length<3){res.fits=false;res.why=`your part covers only ${parity.length} row${parity.length===1?'':'s'} of holes`}
+    else res.hooks=pick(parity.flatMap(r=>pairIn(good,r)))}
+  else if(kind==='tab'){res.hooks=pick(pairIn(good,top));res.foot=true}
+  else if(kind==='lock'){const set=new Set(good.map(keyOf));let found=null;
+    for(const r of rows){const pr=pairIn(good,r);if(pr.length&&pr.every(h=>set.has(h.c+','+(h.r-2)))){found=pr;break}}
+    if(found)res.hooks=pick(found);else{res.fits=false;res.why='no room for a lock plug above the hooks'}}
+  return res}
+function lockRoom(st,P,hooks){/* returns list of hooks lacking room for a plug */
+  const cov=coveredHoles(st,P),good=new Set(cov.filter(h=>!h.hollow).map(keyOf)),occ=new Set(hooks.map(keyOf));
+  const hol=new Set(cov.filter(h=>h.hollow).map(keyOf));return hooks.filter(h=>!hol.has(keyOf(h))&&(!good.has(h.c+','+(h.r-2))||occ.has(h.c+','+(h.r-2))))}
+function hookStatus(st,P,hooks){/* per hook: 'ok' | 'hollow' | 'off' */
+  const cov=coveredHoles(st,P),m=new Map(cov.map(h=>[keyOf(h),h]));
+  return hooks.map(h=>{const c=m.get(keyOf(h));return !c?'off':c.hollow?'hollow':'ok'})}
+function nearestGood(st,P,hook,hooks){
+  const cov=coveredHoles(st,P).filter(h=>!h.hollow),occ=new Set(hooks.map(keyOf));
+  const free=cov.filter(h=>!occ.has(keyOf(h)));if(!free.length)return null;
+  const[x,y]=holePos(st.board,hook.c,hook.r);
+  const same=free.filter(h=>h.r===hook.r);const pool=same.length?same:free;
+  pool.sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y));const g=pool[0];
+  const B=BOARDS[st.board],step=st.board==='skadis'?2*B.pitch:B.pitch;const dx=g.x-x,dy=g.y-y;
+  const n=v=>{const k=Math.round(Math.abs(v)/step);return k===1?'one hole':(k===2?'two holes':k+' holes')};
+  let words;if(Math.abs(dy)<1)words=`Move it ${n(dx)} ${dx<0?'left':'right'}`;else if(Math.abs(dx)<1)words=`Move it ${n(dy)} ${dy<0?'up':'down'}`;
+  else words=`Move it to the dashed hole (${dy<0?'up':'down'} and ${dx<0?'left':'right'})`;
+  return{c:g.c,r:g.r,words}}
+function holeName(st,P,h){const cov=coveredHoles(st,P);const rows=rowsOf(cov);const ri=rows.indexOf(h.r);
+  if(ri<0)return`hole ${h.c+1},${h.r+1} (not under the part)`;
+  const row=cov.filter(x=>x.r===h.r).sort((a,b)=>a.c-b.c);const hi=row.findIndex(x=>x.c===h.c)+1;
+  const rn=ri===0?'top row':ri===rows.length-1?'bottom row':'row '+(ri+1);return`${rn}, hole ${hi}`}
+function dimsOf(st){const m=MODELS[st.model],f=v=>{const x=v*st.scale;return x<10?x.toFixed(2):Math.round(x)};return`${f(m.W)} × ${f(m.H)} × ${f(m.D)} mm`}
+function holesWide(st){return Math.max(0,Math.round(MODELS[st.model].W*st.scale/BOARDS[st.board||'skadis'].wide))}
+
+/* ====================== STATE ====================== */
+const MEMKEY='skadify-proto-memory',SESSKEY='skadify-proto-session';
+const today=()=>new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+function loadMem(){try{return JSON.parse(localStorage.getItem(MEMKEY))||{}}catch(e){return{}}}
+function saveMem(patch){const m=Object.assign(loadMem(),patch);localStorage.setItem(MEMKEY,JSON.stringify(m));return m}
+function fresh(){return{
+  step:'board',sub:'',board:null,ogType:'Full',boardMark:null,model:null,file:'',scale:1,inches:false,leaky:false,tinyKept:false,
+  modelState:'idle',side:null,sideMark:null,yaw:205,pitch:-22,rot:0,rotMark:null,rotDefault:0,
+  use:null,useMark:null,layout:null,layoutMark:null,hooks:[],foot:false,edited:false,sel:null,moveMode:false,
+  fit:{word:'Normal',value:null,tested:false,date:null,noBoard:false,mark:'Chosen for you',narrower:false},
+  fitTest:{piece:1,answer:null,downloaded:false},
+  print:{pos:null,mark:null,note:''},
+  done:{},broken:{},reached:{},note:null,resume:null,reopenSnap:null,
+  folded:{},behind:false,returnVisit:false,stepThrough:false,downloaded:false,lost:false,buildFail:false,msg:'',
+  suggestTrap:false,planted:false,fileErr:''
+}}
+let S=fresh();let HIST=[];let PREVIEW=null;let LASTSCREEN='';
+const clone=o=>JSON.parse(JSON.stringify(o));
+function commit(fn){HIST.push(clone(S));if(HIST.length>200)HIST.shift();fn();afterChange()}
+function afterChange(){persistSession();render()}
+function undo(){if(!HIST.length)return;S=HIST.pop();PREVIEW=null;log('undo');afterChange();toast('Undone')}
+function persistSession(){try{if(S.step==='fit'&&S.sub==='b'&&!S.lost)localStorage.setItem(SESSKEY,JSON.stringify(S));else localStorage.removeItem(SESSKEY)}catch(e){}}
+/* ====================== DRAWING ====================== */
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pts=p=>p.map(q=>q[0].toFixed(2)+','+q[1].toFixed(2)).join(' ');
+const DEFS=`<defs>
+<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#fde8e8"/><line x1="0" y1="0" x2="0" y2="4" stroke="#c62828" stroke-width="1.6"/></pattern>
+<pattern id="hatchS" width="2" height="2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="2" fill="#fde8e8"/><line x1="0" y1="0" x2="0" y2="2" stroke="#c62828" stroke-width=".8"/></pattern>
+<marker id="arr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1f2430"/></marker>
+</defs>`;
+function holeShape(b,x,y,fill,extra){extra=extra||'';
+  if(b==='skadis')return`<rect x="${x-2.5}" y="${y-7.5}" width="5" height="15" rx="2.5" fill="${fill}" ${extra}/>`;
+  if(b==='multiboard'){const r=8.5,p=[];for(let i=0;i<8;i++){const a=deg(22.5+45*i);p.push([x+r*Math.cos(a),y+r*Math.sin(a)])}return`<polygon points="${pts(p)}" fill="${fill}" ${extra}/>`}
+  return`<rect x="${x-9}" y="${y-9}" width="18" height="18" rx="2" fill="${fill}" ${extra}/>`}
+function drawBoard(b,opts){opts=opts||{};const[w,h]=boardSize(b);let s=`<rect x="0" y="0" width="${w}" height="${h}" rx="4" fill="#e7e1d3" stroke="#b9b09a" stroke-width=".8"/>`;
+  for(const[c,r]of allHoles(b)){const[x,y]=holePos(b,c,r);s+=holeShape(b,x,y,'#a9a08c')}return s}
+function partDetails(P,opts){/* drawn in silhouette coords inside the placement transform */
+  const s=P.sil;let d='';
+  if(s.opening){const ys=Math.min(...s.poly.map(q=>q[1]));const tx=s.poly.filter(q=>q[1]===ys).map(q=>q[0]);const x0=Math.min(...tx),x1=Math.max(...tx),tw=x1-x0;
+    d+=`<rect x="${x0+tw*0.12}" y="3" width="${tw*0.76}" height="${Math.min(10,s.h*0.12)}" rx="3" fill="#8a8f99" stroke="#374151" stroke-width=".6"/>`;
+    d+=`<text x="${(x0+x1)/2}" y="${Math.min(10,s.h*0.12)+11}" font-size="5.5" text-anchor="middle" fill="#374151">opening</text>`}
+  if(s.label)d+=`<rect x="${s.w*0.2}" y="${s.h*0.8}" width="${s.w*0.6}" height="12" rx="2" fill="#fff" stroke="#6b7280" stroke-width=".5"/><text x="${s.w/2}" y="${s.h*0.8+8.3}" font-size="6.2" text-anchor="middle" font-weight="700" fill="#374151">${esc(s.label)}</text>`;
+  return d}
+function drawPart(P,opts){opts=opts||{};const op=opts.opacity==null?1:opts.opacity;const D=P.sil.depth*P.k;const dx=D*0.22,dy=-D*0.22;
+  let s=`<g opacity="${op}" ${opts.noHit?'pointer-events="none"':''}>`;
+  s+=`<polygon points="${pts(P.poly.map(([x,y])=>[x+dx,y+dy]))}" fill="#9ea3ad" stroke="#374151" stroke-width=".7"/>`;
+  for(let i=0;i<P.poly.length;i++){const a=P.poly[i],b=P.poly[(i+1)%P.poly.length];s+=`<polygon points="${pts([a,b,[b[0]+dx,b[1]+dy],[a[0]+dx,a[1]+dy]])}" fill="#b4b8c0" stroke="#374151" stroke-width=".4"/>`}
+  s+=`<polygon points="${pts(P.poly)}" fill="${opts.hatch?'url(#hatch)':'#c9ccd3'}" stroke="${opts.hatch?'#c62828':'#1f2430'}" stroke-width="${opts.hatch?1.6:1}"/>`;
+  if(!opts.plain)s+=`<g transform="${P.tf}">${partDetails(P,opts)}</g>`;
+  s+='</g>';return s}
+/* one connector at a hole */
+function connector(b,x,y,kind,opts){opts=opts||{};
+  const fill=kind==='red'?'url(#hatch)':kind==='dash'||kind==='ghost'?'none':'#e8730c';
+  const stroke=kind==='red'?'#c62828':kind==='ghost'?'#e8730c':kind==='dash'?'#e8730c':'#7a3c05';
+  const dash=kind==='dash'||kind==='ghost'?'stroke-dasharray="2 1.5"':'';
+  const sw=kind==='red'?1.4:1;
+  let s;
+  if(b==='skadis')s=`<rect x="${x-2.6}" y="${y-7}" width="5.2" height="14" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" ${dash}/><path d="M${x-2.6} ${y-5} h-2.5" stroke="${stroke}" stroke-width="${sw}" ${dash}/>`;
+  else s=`<rect x="${x-7}" y="${y-7}" width="14" height="14" rx="3" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" ${dash}/>`;
+  if(opts.sel)s+=`<rect x="${x-10}" y="${y-11}" width="20" height="22" rx="4" fill="none" stroke="#1d4ed8" stroke-width="1.6"/>`;
+  if(opts.letter)s+=`<text x="${x}" y="${y-11}" text-anchor="middle" font-size="9" font-weight="800" fill="#1f2430">${opts.letter}</text>`;
+  return s}
+function plugGlyph(b,x,y,dashed){return`<circle cx="${x}" cy="${y}" r="3.6" fill="${dashed?'none':'#fff'}" stroke="#e8730c" stroke-width="1.3" ${dashed?'stroke-dasharray="1.5 1"':''}/><text x="${x+5.5}" y="${y+2}" font-size="5" fill="#7a3c05">plug</text>`}
+function plateGlyph(P,dashed){const b=P.bb;return`<rect x="${b.x0-3}" y="${b.y0-3}" width="${b.w+6}" height="${b.h+6}" rx="3" fill="${dashed?'none':'#fbd9bb'}" stroke="#e8730c" stroke-width="1.2" ${dashed?'stroke-dasharray="3 2"':''}/>`}
+function footGlyph(P,dashed){const b=P.bb,x=(b.x0+b.x1)/2;return`<rect x="${x-12}" y="${b.y1-7}" width="24" height="7" rx="1.5" fill="${dashed?'none':'#e8730c'}" stroke="${dashed?'#e8730c':'#7a3c05'}" ${dashed?'stroke-dasharray="2 1.5"':''}/><text x="${x}" y="${b.y1+7}" font-size="5.5" text-anchor="middle" fill="#7a3c05">anti-swing foot</text>`}
+/* connectors of a layout (array of hooks) for current board */
+function drawConnectors(st,P,hooks,opts){opts=opts||{};const b=st.board;let s='';
+  if(BOARDS[b].conn==='slot')s+=plateGlyph(P,opts.dashed);
+  const stat=hookStatus(st,P,hooks);const lacking=new Set(opts.lock&&b==='skadis'?lockRoom(st,P,hooks):[]);
+  hooks.forEach((h,i)=>{const[x,y]=holePos(b,h.c,h.r);const k=opts.dashed?'dash':stat[i]==='hollow'?'red':'solid';
+    s+=`<g class="hk" data-hook="${i}">${connector(b,x,y,k,{sel:opts.sel===i})}</g>`;
+    if(opts.lock&&b==='skadis'&&stat[i]==='ok'&&!lacking.has(h)){const[px,py]=holePos(b,h.c,h.r-2);s+=plugGlyph(b,px,py,opts.dashed)}});
+  if(opts.foot)s+=footGlyph(P,opts.dashed);
+  return s}
+/* ---------- 3D (extruded silhouette) for the Side screen ---------- */
+function rot3(p,yaw,pitch){const cy=Math.cos(deg(yaw)),sy=Math.sin(deg(yaw)),cp=Math.cos(deg(pitch)),sp=Math.sin(deg(pitch));
+  const x1=p[0]*cy+p[2]*sy,z1=-p[0]*sy+p[2]*cy;return[x1,p[1]*cp-z1*sp,p[1]*sp+z1*cp]}
+function faces3D(mid,k){const m=MODELS[mid],cx=m.W/2,cy=m.H/2,cz=m.D/2,P=m.poly.map(([x,y])=>[(x-cx)*k,(y-cy)*k]),z0=-cz*k,z1=cz*k,f=[];
+  f.push({face:'back',p:[...P].reverse().map(([x,y])=>[x,y,z0])});f.push({face:'front',p:P.map(([x,y])=>[x,y,z1])});
+  P.forEach((a,i)=>{const b=P[(i+1)%P.length];f.push({face:'e'+i,p:[[a[0],a[1],z0],[b[0],b[1],z0],[b[0],b[1],z1],[a[0],a[1],z1]]})});return f}
+function draw3D(st,opts){opts=opts||{};const mid=st.model,m=MODELS[mid];const k=opts.k||1;const cands=candidates(mid),cset=new Map(cands.map(c=>[c.face,c]));
+  const sug=suggestion(mid);const out=[];
+  for(const F of faces3D(mid,k)){const n=rot3(faceNormal(mid,F.face),st.yaw,st.pitch);if(n[2]<=0.02)continue;
+    const q=F.p.map(p=>rot3(p,st.yaw,st.pitch));const z=q.reduce((a,p)=>a+p[2],0)/q.length;
+    const light=Math.max(0,n[0]*-0.35+n[1]*-0.55+n[2]*0.75);const g=Math.round(150+80*light);
+    out.push({F,q,z,n,g})}
+  out.sort((a,b)=>a.z-b.z);let s='';
+  for(const o of out){const c=cset.get(o.F.face);const isSel=st.side===o.F.face,isSug=!st.side&&sug&&sug.face===o.F.face&&!opts.noSug;
+    const p2=o.q.map(p=>[p[0],p[1]]);
+    s+=`<polygon points="${pts(p2)}" fill="rgb(${o.g},${o.g+2},${o.g+8})" stroke="#1f2430" stroke-width=".6" data-face="${o.F.face}" class="face${c?' cand':''}" style="cursor:${c?'pointer':'grab'}"/>`;
+    if(c){s+=`<polygon points="${pts(p2)}" fill="none" pointer-events="none" stroke="${isSel?'#1d4ed8':'#1f2430'}" stroke-width="${isSel?3.2:isSug?3:1.1}" ${isSel||isSug?'':'stroke-dasharray="3 2"'} stroke-linejoin="round"/>`;
+      if(o.n[2]>0.35){const cx=p2.reduce((a,p)=>a+p[0],0)/p2.length,cy=p2.reduce((a,p)=>a+p[1],0)/p2.length;
+        s+=`<text x="${cx}" y="${cy}" text-anchor="middle" font-size="7" font-weight="700" fill="${isSel?'#1d4ed8':'#1f2430'}" pointer-events="none" paint-order="stroke" stroke="#fff" stroke-width="2">${esc(c.name)}${isSel?' ✓':''}</text>`}}
+    /* details on the front (label) and top (opening) */
+    if(o.F.face==='front'&&m.label&&o.n[2]>0.3){const P=o.F.p;const bb=bbox(P);const L=[[bb.x0+bb.w*0.2,bb.y0+bb.h*0.62,P[0][2]],[bb.x0+bb.w*0.8,bb.y0+bb.h*0.62,P[0][2]],[bb.x0+bb.w*0.8,bb.y0+bb.h*0.62+12*k,P[0][2]],[bb.x0+bb.w*0.2,bb.y0+bb.h*0.62+12*k,P[0][2]]].map(p=>rot3(p,st.yaw,st.pitch));
+      s+=`<polygon points="${pts(L.map(p=>[p[0],p[1]]))}" fill="#fff" stroke="#6b7280" stroke-width=".5" pointer-events="none"/>`}
+    if(o.F.face==='e0'&&m.opening&&MODELS[mid].poly.length===4){const P=o.F.p;const inset=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+      const c0=inset(P[0],P[2],0.12),c2=inset(P[0],P[2],0.88),c1=[c2[0],c0[1],c0[2]],c3=[c0[0],c2[1],c2[2]];
+      const Q=[c0,[c2[0],c0[1],c0[2]],c2,[c0[0],c2[1],c2[2]]].map(p=>rot3(p,st.yaw,st.pitch));s+=`<polygon points="${pts(Q.map(p=>[p[0],p[1]]))}" fill="#6b7280" pointer-events="none"/>`}
+  }
+  return s}
+function faceView(mid,face){const n=faceNormal(mid,face);const yaw=Math.atan2(-n[0],n[2])*180/Math.PI;const r=Math.hypot(n[0],n[2]);const pitch=Math.atan2(n[1],r)*180/Math.PI;
+  return{yaw:yaw+28,pitch:pitch-18}}
+/* small picture: part hanging with a given side (thumbnail) */
+function miniHanging(st,side,opts){opts=opts||{};const tmp=Object.assign({},st,{side,rot:opts.rot!=null?opts.rot:0,board:st.board||'skadis'});const P=placed(tmp);
+  const b=P.bb,pad=Math.max(b.w,b.h)*0.18+6;let s=`<svg viewBox="${b.x0-pad} ${b.y0-pad} ${b.w+2*pad} ${b.h+2*pad}" aria-hidden="true" focusable="false">${DEFS}`;
+  s+=`<g>${drawBoard(tmp.board)}</g>`;
+  if(opts.kind){const L=makeLayout(tmp,opts.kind,P);if(!L.fits){s+=drawPart(P,{opacity:.45})+`<polygon points="${pts(P.poly)}" fill="none" stroke="#6b7280" stroke-dasharray="3 2"/>`}
+    else{if(tmp.board!=='skadis')s+=plateGlyph(P,false);s+=drawPart(P,{plain:true,opacity:.62})+drawConnectors(tmp,P,L.hooks,{lock:opts.kind==='lock',foot:L.foot})}}
+  else s+=drawPart(P,{});
+  return s+'</svg>'}
+function miniSide(st,kind){/* side profile: board line, part depth, hooks */
+  const P=placed(st);const h=P.bb.h,d=P.sil.depth*P.k;const L=makeLayout(st,kind,P);
+  let s=`<svg class="side" viewBox="-14 -10 ${d+24} ${h+20}" aria-hidden="true" focusable="false"><rect x="-6" y="-8" width="5" height="${h+16}" fill="#e7e1d3" stroke="#a9a08c"/>`;
+  s+=`<rect x="0" y="0" width="${d}" height="${h}" fill="${L.fits?'#c9ccd3':'none'}" stroke="${L.fits?'#1f2430':'#6b7280'}" ${L.fits?'':'stroke-dasharray="3 2"'}/>`;
+  if(L.fits){const ys=[...new Set(L.hooks.map(q=>holePos(st.board,q.c,q.r)[1]))];for(const y of ys){const yy=y-P.bb.y0;s+=`<path d="M0 ${yy} h-8 v-7" fill="none" stroke="#e8730c" stroke-width="3"/>`;
+    if(kind==='lock')s+=`<circle cx="-4" cy="${yy-40}" r="3" fill="#fff" stroke="#e8730c" stroke-width="1.4"/>`}
+    if(L.foot)s+=`<rect x="-4" y="${h-8}" width="4" height="8" fill="#e8730c"/>`}
+  return s+'</svg>'}
+/* fit close-up */
+function fitCloseup(st,val,small){const b=st.board,F=fitSpec(b);let holeW,partW,gapTxt;
+  if(b==='skadis'){holeW=5.0;partW=val;const g=(holeW-partW)/2;gapTxt=`gap ${g.toFixed(2)} mm each side`}
+  else{holeW=5.0;partW=5.0*(1-val/100*0.6);const g=val/100*10;gapTxt=`slot fit ${val>0?'+':''}${val.toFixed(1)}%`}
+  const sc=small?20:34,W=holeW*sc,PW=partW*sc,gap=(W-PW)/2;const w=small?180:300,h=small?120:210,cx=w/2-(small?0:30);
+  let s=`<svg viewBox="0 0 ${w} ${h}" ${small?'width="180" height="120"':''} role="img" aria-label="Close-up of one ${b==='skadis'?'hook in a hole':'slot connector'}: ${gapTxt}">`;
+  s+=`<rect x="0" y="0" width="${w}" height="${h}" fill="#fbfbfa"/>`;
+  s+=`<rect x="${cx-W/2-50}" y="${h*0.22}" width="50" height="${h*0.56}" fill="#e7e1d3" stroke="#a9a08c"/><rect x="${cx+W/2}" y="${h*0.22}" width="50" height="${h*0.56}" fill="#e7e1d3" stroke="#a9a08c"/>`;
+  s+=`<rect x="${cx-PW/2}" y="${h*0.12}" width="${PW}" height="${h*0.76}" rx="${small?3:6}" fill="#e8730c" stroke="#7a3c05"/>`;
+  if(gap>=0){s+=`<rect x="${cx-W/2}" y="${h*0.22}" width="${gap}" height="${h*0.56}" fill="#fff"/><rect x="${cx+PW/2}" y="${h*0.22}" width="${gap}" height="${h*0.56}" fill="#fff"/>`}
+  if(!small){/* exaggerated gap beside */
+    const ex=Math.max(1,gap*10);const gx=w-64;s+=`<text x="${gx+20}" y="24" font-size="11" text-anchor="middle" fill="#374151">gap, drawn ×10</text>`;
+    s+=`<rect x="${gx-14}" y="36" width="14" height="130" fill="#e7e1d3" stroke="#a9a08c"/><rect x="${gx}" y="36" width="${ex}" height="130" fill="#fff" stroke="#c62828" stroke-dasharray="2 2"/><rect x="${gx+ex}" y="30" width="14" height="142" fill="#e8730c" stroke="#7a3c05"/>`;
+    s+=`<text x="${cx}" y="${h-6}" font-size="13" text-anchor="middle" font-weight="700" fill="#1f2430">${esc(gapTxt)}</text>`;
+    s+=`<text x="${cx}" y="${h*0.1}" font-size="11" text-anchor="middle" fill="#7a3c05">${b==='skadis'?`hook ${partW.toFixed(2)} mm`:'connector'}</text>`}
+  return s+'</svg>'}
+/* print bed */
+function drawBed(st,pos){const sk=st.board==='skadis';const W=320,H=210;let s=`<svg id="bedsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Print bed preview: ${esc(pos)}">${DEFS}`;
+  s+=`<g class="bedin"><rect x="0" y="0" width="${W}" height="${H}" fill="#fbfbfa"/>`;
+  s+=`<polygon points="20,175 300,175 290,195 30,195" fill="#d9dbe0" stroke="#8a8f99"/><text x="160" y="207" font-size="9" text-anchor="middle" fill="#374151">print bed (bed side down)</text>`;
+  const layers=(x,y,w,h)=>{let l='';for(let yy=y+3;yy<y+h;yy+=3)l+=`<line x1="${x}" y1="${yy}" x2="${x+w}" y2="${yy}" stroke="#9ea3ad" stroke-width=".4"/>`;return l};
+  const hook=(x,y,dir)=>{/* dir: 'left' hook sticking out left with lip down; 'up' sticking up with lip sideways */
+    if(dir==='left')return`<path d="M${x} ${y} h-16 v12" fill="none" stroke="#e8730c" stroke-width="4"/>`;
+    return`<path d="M${x} ${y} v-16 h12" fill="none" stroke="#e8730c" stroke-width="4"/>`};
+  const sup=(x,y,w,h)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#hatch)" stroke="#c62828" stroke-width=".8"/>`;
+  if(sk){if(pos==='side'){s+=`<rect x="110" y="135" width="150" height="40" fill="#c9ccd3" stroke="#1f2430"/>${layers(110,135,150,40)}`;
+      s+=`<rect x="110" y="97" width="10" height="38" fill="#e8730c" stroke="#7a3c05"/><path d="M110 100 h-14 v14" fill="none" stroke="#e8730c" stroke-width="4"/>`+sup(92,116,8,59)+sup(120,110,0,0);
+      s+=`<text x="185" y="128" font-size="9" text-anchor="middle">lying on its side</text>`}
+    else if(pos==='stand'){s+=`<rect x="140" y="55" width="40" height="120" fill="#c9ccd3" stroke="#1f2430"/>${layers(140,55,40,120)}`;
+      s+=hook(140,65,'left')+hook(140,135,'left')+sup(122,79,6,96)+sup(122,149,6,26)+`<text x="200" y="110" font-size="9">standing, as it hangs</text>`}
+    else{s+=`<rect x="90" y="140" width="150" height="35" fill="#c9ccd3" stroke="#1f2430"/>${layers(90,140,150,35)}`;
+      s+=hook(120,140,'up')+hook(200,140,'up')+sup(121,128,12,12)+sup(201,128,12,12)+`<text x="165" y="110" font-size="9" text-anchor="middle">on its front, hooks pointing up</text>`}}
+  else{const plate=`fill="#fbd9bb" stroke="#e8730c"`;
+    if(pos==='upright'){s+=`<rect x="140" y="55" width="40" height="120" fill="#c9ccd3" stroke="#1f2430"/><rect x="134" y="55" width="6" height="120" ${plate}/>${layers(134,55,46,120)}<text x="200" y="110" font-size="9">upright</text>`}
+    else if(pos==='back'){s+=`<rect x="90" y="169" width="150" height="6" ${plate}/><rect x="90" y="135" width="150" height="34" fill="#c9ccd3" stroke="#1f2430"/>${layers(90,135,150,40)}<text x="165" y="120" font-size="9" text-anchor="middle">on its back</text>`}
+    else{s+=`<rect x="90" y="141" width="150" height="34" fill="#c9ccd3" stroke="#1f2430"/><rect x="90" y="135" width="150" height="6" ${plate}/>${layers(90,135,150,40)}<text x="165" y="120" font-size="9" text-anchor="middle">on its front</text>`}
+    s+=`<text x="160" y="30" font-size="10" text-anchor="middle" fill="#15803d" font-weight="700">No supports under the backing plate</text>`}
+  return s+'</g></svg>'}
+/* hang guide pictures */
+function hangPic(n,lock){const W=120,H=110;let s=`<svg viewBox="0 0 ${W} ${H}" width="150" height="138" role="img" aria-label="Step ${n}">`;
+  s+=`<rect x="50" y="0" width="8" height="${H}" fill="#e7e1d3" stroke="#a9a08c"/><rect x="50" y="30" width="8" height="10" fill="#fff"/><rect x="50" y="70" width="8" height="10" fill="#fff"/>`;
+  if(n===1)s+=`<g transform="rotate(-18 80 60)"><rect x="66" y="30" width="34" height="60" fill="#c9ccd3" stroke="#1f2430"/><path d="M66 36 h-12 v-6" fill="none" stroke="#e8730c" stroke-width="3"/></g><path d="M100 20 q-14 -10 -30 6" fill="none" stroke="#1f2430" marker-end="url(#arr)"/>`;
+  else{s+=`<rect x="62" y="34" width="34" height="60" fill="#c9ccd3" stroke="#1f2430"/><path d="M62 40 h-8 v-6" fill="none" stroke="#e8730c" stroke-width="3"/>`;
+    if(n===2)s+=`<path d="M106 26 v24" stroke="#1f2430" stroke-width="1.5" marker-end="url(#arr)"/>`;
+    if(n===3)s+=`<rect x="44" y="21" width="20" height="7" rx="2" fill="#fff" stroke="#e8730c" stroke-width="1.6"/><path d="M30 24 h12" stroke="#1f2430" stroke-width="1.5" marker-end="url(#arr)"/>`}
+  s+=`<defs><marker id="arr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1f2430"/></marker></defs>`;
+  return s+'</svg>'}
+function boardCardPic(b){const B=BOARDS[b];let s=`<svg width="64" height="48" viewBox="0 0 64 48" aria-hidden="true"><rect width="64" height="48" rx="4" fill="#e7e1d3"/>`;
+  const p=b==='skadis'?10:b==='multiboard'?12.5:14;for(let y=p/2;y<48;y+=p/(b==='skadis'?1:1))for(let x=p/2;x<64;x+=p){
+    if(b==='skadis'){if((Math.round((x-p/2)/p)+Math.round((y-p/2)/p))%2)continue;s+=`<rect x="${x-1.4}" y="${y-4}" width="2.8" height="8" rx="1.4" fill="#a9a08c"/>`}
+    else if(b==='multiboard')s+=`<circle cx="${x}" cy="${y}" r="3.6" fill="#a9a08c"/>`;else s+=`<rect x="${x-4}" y="${y-4}" width="8" height="8" rx="1" fill="#a9a08c"/>`}
+  return s+'</svg>'}
+/* ====================== RENDER ====================== */
+let MENU=false,HOVERBOARD=null,ADJUST=false,MODAL=null,LOADSTAGE=null;
+const $=s=>document.querySelector(s);
+function markCls(m){if(!m)return'';if(/^Remembered/.test(m))return'rem';if(/^Suggested/.test(m))return'sug';if(/^Chosen/.test(m))return'cfy';return'you'}
+const mk=(m,why)=>m?`<span class="mark ${markCls(m)}">${esc(m)}</span>${why?`<span class="small">${esc(why)}</span>`:''}`:'';
+function boardLabel(b){return b==='opengrid'?`openGrid ${S.ogType}`:BOARDS[b].name}
+function curP(){return S.model&&S.side&&S.board?placed(S):null}
+function redHooks(){const P=curP();if(!P||!S.layout)return[];const st=hookStatus(S,P,S.hooks);return S.hooks.map((h,i)=>st[i]==='hollow'?i:-1).filter(i=>i>=0)}
+function lockLost(){if(S.layout!=='lock'||S.board!=='skadis')return[];const P=curP();return P?lockRoom(S,P,S.hooks):[]}
+function resumeLabel(def){return S.resume==='review'?'Back to the review':S.resume?'Continue':def}
+function renderTop(){const b=S.board;
+  $('#top').innerHTML=`<span class="brand">skadify</span>
+  <div class="chip"><span>Board: <span class="b">${b?esc(boardLabel(b)):'not picked'}</span></span>
+   <button class="linkbtn" data-act="reopen" data-arg="board" data-k="chipchange" ${b?'':'disabled'}>Change</button>
+   <button class="linkbtn" data-act="menu" data-k="chipmenu" aria-haspopup="true" aria-expanded="${MENU}" aria-label="More board options">&#9662;</button>
+   ${MENU?`<div class="menu" role="menu"><button role="menuitem" data-act="forgetAsk" data-k="forget">Forget my settings</button></div>`:''}</div>
+  <span class="privacy">Your file stays on this computer</span><span class="sp"></span>
+  <button class="undo" data-act="undo" data-k="undo" ${HIST.length?'':'disabled'} title="Undo (Ctrl+Z)">&#8630; Undo</button>`}
+function stepVal(st){const d=S.done[st];return d||null}
+function renderSteps(){let h='<ol>';STEPS.forEach((st,i)=>{const d=stepVal(st),cur=S.step===st||(st==='review'&&S.step==='after');
+  const reach=d||cur||S.reached[st];const red=S.broken[st]||(st==='hooks'&&S.layout&&redHooks().length)||(st==='model'&&S.leaky&&S.done.model);
+  const why=S.broken[st]||(st==='hooks'&&S.layout&&redHooks().length?'a hook is not attached':'')||(st==='model'&&S.leaky&&S.done.model?'gaps not closed':'');
+  h+=`<li><button data-act="reopen" data-arg="${st}" data-k="step-${st}" ${cur?'aria-current="step"':''} ${reach&&!cur?'':cur?'':'disabled'}>
+   <span class="n">${i+1} ${STEP_NAME[st]}</span>
+   <span class="v">${red?'<span class="dot" aria-label="needs a look"></span>':''}${d?esc(d.v):cur?'now':'&nbsp;'}</span>
+   ${d&&d.m?`<span class="m">${esc(d.m)}</span>`:''}${red&&why?`<span class="why">${esc(why)}</span>`:''}</button></li>`});
+  $('#steps').innerHTML=h+'</ol>'}
+function legend(){return`<div class="legend" aria-label="Legend"><span><i class="sw" style="background:#c9ccd3"></i>Your part</span><span><i class="sw" style="background:#e7e1d3"></i>Board</span><span><i class="sw" style="background:#e8730c"></i>Added by skadify</span><span><i class="sw" style="background:repeating-linear-gradient(45deg,#c62828 0 2px,#fde8e8 2px 5px)"></i>Needs a look</span></div>`}
+function viewBoxFor(b,pad){const[w,h]=boardSize(b);pad=pad==null?10:pad;return`${-pad} ${-pad} ${w+2*pad} ${h+2*pad}`}
+function behindWrap(inner,b){if(!S.behind)return inner;const[w]=boardSize(b);return`<g transform="translate(${w} 0) scale(-1 1)">${inner}</g>`}
+function finalScene(st,P,opts){opts=opts||{};let s='';const b=st.board;
+  if(st.behind){s+=drawPart(P,{opacity:.35,noHit:true});s+=`<g opacity=".82">${drawBoard(b)}</g>`;s+=drawConnectors(st,P,st.hooks,{lock:st.layout==='lock',foot:st.foot})}
+  else{s+=drawBoard(b);if(opts.hooksBehind){s+=drawConnectors(st,P,st.hooks,{lock:st.layout==='lock',foot:st.foot,sel:opts.sel});s+=drawPart(P,{opacity:.55,noHit:true})}
+    else{if(BOARDS[b].conn==='slot')s+=plateGlyph(P,false);s+=drawPart(P,{});s+=`<g opacity=".95">${drawConnectors(st,P,st.hooks,{lock:st.layout==='lock',foot:st.foot})}</g>`}}
+  return s}
+function renderView(){const col=$('#viewcol');const scr=S.step;let top='',svg='',tools='',extra='',overlay='';const b=S.board||HOVERBOARD||'skadis';
+  const behindToggle=`<span class="toggle" role="group" aria-label="View"><button data-act="behind" data-arg="0" aria-pressed="${!S.behind}" data-k="vfront">Front, as it hangs</button><button data-act="behind" data-arg="1" aria-pressed="${S.behind}" data-k="vback">From behind the board</button></span>`;
+  let vb=viewBoxFor(b);
+  if(scr==='board'){const bb=HOVERBOARD||S.pendBoard||S.board||'skadis';vb=viewBoxFor(bb);
+    const tmp={board:bb,model:'rack',scale:1,side:'back',rot:0};const P=placed(tmp);const L=makeLayout(tmp,bb==='skadis'?'top':'plate',P);
+    svg=drawBoard(bb)+`<polygon points="${pts(P.poly)}" fill="rgba(201,204,211,.35)" stroke="#1f2430" stroke-dasharray="4 3"/>`+drawConnectors(tmp,P,L.hooks,{})+
+      `<text x="${P.cx}" y="${P.bb.y0+P.bb.h/2}" text-anchor="middle" font-size="8" fill="#374151">example part</text>`;
+    top=`<span class="lab">${esc(BOARDS[bb].full)}</span><span>true proportions</span>`}
+  else if(scr==='model'){
+    if(S.modelState==='ask'){const P=placed(S,{side:'back',rot:0});const big=placed(Object.assign({},S,{scale:S.scale*25.4}),{side:'back',rot:0});
+      svg=drawBoard(b)+`<polygon points="${pts(big.poly)}" fill="none" stroke="#1f2430" stroke-dasharray="4 3"/><text x="${big.cx}" y="${big.bb.y0-4}" text-anchor="middle" font-size="7">if it was made in inches: ${Math.round(big.bb.w/BOARDS[b].wide)} holes wide</text>`+
+        `<circle cx="${P.cx}" cy="${P.cy}" r="9" fill="url(#hatch)" stroke="#c62828" stroke-width="1.5"/>`+drawPart(P,{plain:true})+`<text x="${P.cx}" y="${P.cy+18}" text-anchor="middle" font-size="7" fill="#c62828" font-weight="700">your part, read as mm</text>`}
+    else{svg=drawBoard(b);const[w,h]=boardSize(b);
+      svg+=`<rect x="${w*0.14}" y="${h*0.22}" width="${w*0.72}" height="${h*0.56}" rx="8" fill="rgba(255,255,255,.82)" stroke="#1f2430" stroke-width="1.2" stroke-dasharray="6 4"/>`;
+      svg+=`<text x="${w/2}" y="${h/2-4}" font-size="11" font-weight="700" text-anchor="middle">${S.modelState==='loading'?'Reading '+esc(S.file)+'…':'Drop your 3D file onto the board'}</text>`;
+      svg+=`<text x="${w/2}" y="${h/2+12}" font-size="7.5" text-anchor="middle" fill="#374151">${S.modelState==='loading'?esc(LOADSTAGE||''):'The file is opened on this computer. Nothing is uploaded.'}</text>`}
+    top=`<span class="lab">${esc(BOARDS[b].full)}</span>`}
+  else if(scr==='side'){const m=MODELS[S.model];const R=Math.hypot(m.W,m.H,m.D)*S.scale*0.62;const k=S.scale<0.2?Math.min(60/R,40):1;const RR=R*k;
+    vb=`${-RR*1.15} ${-RR*1.0} ${RR*2.3} ${RR*2.0}`;
+    svg=`<rect x="${-RR*20}" y="${-RR*20}" width="${RR*40}" height="${RR*40}" fill="#f1ede4"/><g id="part3d">${draw3D(S,{k:S.scale*k})}</g>`;
+    top=`<span class="lab">${esc(dimsOf(S))}: about ${holesWide(S)} holes wide</span><span>· the part, turned toward you</span>`;
+    const c=candidates(S.model);
+    extra+=`<div class="thumbs" role="group" aria-label="Side pictures">${c.map(x=>`<button class="thumb" data-act="pickSide" data-arg="${x.face}" data-hover="faceView" data-k="th-${x.face}" aria-pressed="${S.side===x.face}">${miniHanging(S,x.face)}<span>${esc(x.name)}</span></button>`).join('')}</div>`;
+    if(!(TEST.on&&!TEST.hint))extra+=`<div class="hint">Drag to turn the part. Click a side, or pick a picture below.</div>`}
+  else if(scr==='hangs'||scr==='use'){const P=placed(S);vb=viewBoxFor(b);
+    let conn;const tiny=S.scale<0.2;
+    const remKind=S.returnVisit&&!S.stepThrough&&scr==='hangs'?rememberedKind():null;
+    if(remKind){const L=makeLayout(S,remKind,P);conn=L.fits?drawConnectors(S,P,L.hooks,{lock:remKind==='lock',foot:L.foot}):''}
+    else{const L=makeLayout(S,S.board==='skadis'?'top':'plate',P);conn=tiny?'':drawConnectors(S,P,L.hooks,{dashed:true})}
+    svg=behindWrap(drawBoard(b)+drawPart(P,{opacity:S.behind?.4:1})+conn,b);
+    if(scr==='hangs'&&!S.behind){const x=P.cx,y=Math.max(P.bb.y0-6,8);
+      svg+=`<g id="toparrow" tabindex="0" role="button" aria-label="Top arrow. Drag it to another edge, or press arrow keys to turn the part" data-drag="top" style="cursor:grab">
+        <rect x="${x-16}" y="${y-36}" width="32" height="36" fill="transparent"/><line x1="${x}" y1="${y}" x2="${x}" y2="${y-24}" stroke="#1f2430" stroke-width="3" marker-end="url(#arr)"/>
+        <text x="${x+8}" y="${y-22}" font-size="9" font-weight="800">TOP</text><rect class="focusring" x="${x-16}" y="${y-36}" width="38" height="36" fill="none" opacity="0" rx="4"/></g>`;
+      if(!remKind&&!tiny)svg+=`<text x="${P.bb.x1+4}" y="${P.bb.y0+10}" font-size="6.5" fill="#7a3c05">Example hooks.</text><text x="${P.bb.x1+4}" y="${P.bb.y0+18}" font-size="6.5" fill="#7a3c05">You choose the real ones next.</text>`}
+    if(scr==='hangs')tools=`<button class="secondary" data-act="turn" data-arg="-90" data-k="tl">&#8630; Turn left</button><button class="secondary" data-act="turn" data-arg="90" data-k="tr">Turn right &#8631;</button><button class="secondary" data-act="turn" data-arg="180" data-k="flip">&#8645; Flip upside down</button>`;
+    if(scr==='hangs')overlay=`<div style="position:absolute;right:10px;top:8px;background:#fff;border:1px solid #d5d8de;border-radius:8px;padding:4px 6px;font-size:11px" aria-hidden="true">From the side<br><svg width="90" height="70" viewBox="0 0 90 70"><rect x="20" y="0" width="6" height="70" fill="#e7e1d3" stroke="#a9a08c"/><rect x="26" y="14" width="${Math.min(50,P.sil.depth*P.k*0.9+4)}" height="46" fill="#c9ccd3" stroke="#1f2430"/><path d="M26 22 h-12 v-8" fill="none" stroke="#e8730c" stroke-width="3" stroke-dasharray="${remKind?'0':'3 2'}"/></svg></div>`;
+    top=`<span class="lab">${S.behind?'From behind the board':'Front, as it hangs'}</span><span>true scale</span>`+behindToggle}
+  else if(scr==='hooks'&&S.sub==='a'){const P=placed(S);const kind=PREVIEW||S.layout;vb=viewBoxFor(b);
+    let conn='';if(kind){const L=makeLayout(S,kind,P);conn=L.fits?drawConnectors(S,P,L.hooks,{lock:kind==='lock',foot:L.foot}):''}
+    svg=drawBoard(b)+(kind&&b!=='skadis'?plateGlyph(P,false):'')+drawPart(P,{opacity:.62})+conn;
+    top=`<span class="lab">Preview</span><span>${kind?esc(LAYOUTS[kind].label):'point at an option to see it here'}</span>`}
+  else if(scr==='hooks'){const P=placed(S);vb=viewBoxFor(b);
+    let s=drawBoard(b)+drawConnectors(S,P,S.hooks,{lock:S.layout==='lock',foot:S.foot,sel:S.sel})+drawPart(P,{opacity:.55,noHit:true});
+    const reds=redHooks();for(const i of reds){const ng=nearestGood(S,P,S.hooks[i],S.hooks);if(ng){const[x,y]=holePos(b,ng.c,ng.r);s+=connector(b,x,y,'ghost')}}
+    if(S.moveMode&&S.sel!=null){const cov=coveredHoles(S,P),occ=new Set(S.hooks.map(keyOf));for(const h of cov)if(!occ.has(keyOf(h))&&!h.hollow)s+=`<circle cx="${h.x}" cy="${h.y}" r="4" fill="none" stroke="#1d4ed8" stroke-dasharray="1.5 1.5" pointer-events="none"/>`}
+    for(const[c,r]of allHoles(b)){const[x,y]=holePos(b,c,r);s+=`<rect class="hit" data-hole="${c},${r}" x="${x-6}" y="${y-9}" width="12" height="18" fill="transparent" style="cursor:pointer"/>`}
+    svg=behindWrap(s,b);top=`<span class="lab">${S.behind?'From behind the board':'Front, as it hangs'}</span><span>part shown see-through</span>`+behindToggle}
+  else if(scr==='fit'&&S.sub==='a'){svg=null;extra=`<div style="flex:1;display:flex;align-items:center;justify-content:center;padding:8px">${fitCloseup(S,fitValue(),false)}</div>`;
+    top=`<span class="lab">Close-up: one ${b==='skadis'?'hook in one hole':'slot connector'}</span><span>true scale, gap shown ×10 on the right</span>`}
+  else if(scr==='fit'){const T=testPiece(b);let s=drawBoard(b)+`<rect x="${T.x0}" y="${T.y0}" width="${T.w}" height="${T.h}" rx="4" fill="#c9ccd3" stroke="#1f2430"/><text x="${T.x0+T.w/2}" y="${T.y0+T.h-4}" font-size="6" text-anchor="middle">fit test piece${S.fitTest.piece===2?' (wider)':''}</text>`;
+    const letters=Object.keys(S.fitTest.piece===2?fitSpec(b).letters2:fitSpec(b).letters1);
+    letters.forEach((L,i)=>{const[x,y]=T.holes[i];
+      s+=`<g data-act="letter" data-arg="${L}" style="cursor:pointer" class="letterhook">${connector(b,x,y,'solid',{letter:L,sel:S.fitTest.answer===L})}<rect x="${x-12}" y="${y-22}" width="24" height="36" fill="transparent"/></g>`});
+    svg=s;top=`<span class="lab">The test piece on your ${esc(BOARDS[b].name)} board</span><span>the letters are raised on the printed piece</span>`}
+  else if(scr==='print'){svg=null;extra=`<div style="flex:1;display:flex;align-items:center;justify-content:center;padding:8px;perspective:600px"><div class="bedflip" style="width:100%;max-width:640px">${drawBed(S,S.print.pos||defaultPos())}</div></div>`;
+    top=`<span class="lab">The board becomes the print bed</span><span>support areas hatched red</span>`}
+  else if(scr==='review'){const P=placed(S);vb=viewBoxFor(b);svg=behindWrap(finalScene(S,P),b);
+    if(redHooks().length)svg+='';top=`<span class="lab">${S.behind?'From behind the board':'Front, as it hangs'}</span><span>finished part</span>`+behindToggle}
+  else if(scr==='after'){svg=null;const lock=S.layout==='lock';extra=`<div style="flex:1;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:10px" class="dlpics">
+     <figure style="margin:0;text-align:center">${hangPic(1,lock)}<figcaption>1. Tip in</figcaption></figure><figure style="margin:0;text-align:center">${hangPic(2,lock)}<figcaption>2. Push down</figcaption></figure>${lock?`<figure style="margin:0;text-align:center">${hangPic(3,lock)}<figcaption>3. Plug in</figcaption></figure>`:''}</div>`;
+    top=`<span class="lab">How to hang it</span>`}
+  let html=`<div class="viewtop">${top}</div>`;
+  if(svg!==null)html+=`<div id="viewwrap"><svg id="view" viewBox="${vb}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(viewAria())}">${DEFS}${svg}</svg>${overlay}<div id="hookpop"></div></div>`;
+  else html+=extra,extra='';
+  if(tools)html+=`<div class="viewtools">${tools}</div>`;
+  html+=extra+legend();col.innerHTML=html;
+  if(scr==='print')requestAnimationFrame(()=>{const e=document.querySelector('.bedflip');if(e&&!e.dataset.anim){e.animate([{transform:'rotateX(-55deg)',opacity:.4},{transform:'none',opacity:1}],{duration:450,easing:'ease-out'})}});
+  if(scr==='hooks'&&S.sub==='b')placeHookPop()}
+function viewAria(){const s=S.step;if(s==='side')return'The part, turned toward you. Outlined sides can go against the board. Use the side list in the panel.';
+  if(s==='hooks')return'Board with your part and its hooks. Use the hook list in the panel to add, move or remove hooks.';return'View of the board and your part'}
+function placeHookPop(){const pop=$('#hookpop');if(!pop)return;const P=placed(S);const reds=redHooks();let i=S.sel!=null?S.sel:(reds.length?reds[0]:null);if(i==null||!S.hooks[i]){pop.innerHTML='';return}
+  const el=document.querySelector(`#view g.hk[data-hook="${i}"]`);const wrap=$('#viewwrap');if(!el||!wrap)return;const r=el.getBoundingClientRect(),w=wrap.getBoundingClientRect();
+  const isRed=reds.includes(i);let h=`<div role="group" aria-label="Hook ${i+1}" style="position:absolute;left:${Math.min(Math.max(4,r.right-w.left+8),w.width-250)}px;top:${Math.max(4,r.top-w.top-10)}px;background:#fff;border:1.5px solid ${isRed?'#c62828':'#1f2430'};border-radius:8px;padding:6px 8px;max-width:240px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.15);z-index:5">`;
+  if(isRed){const ng=nearestGood(S,P,S.hooks[i],S.hooks);h+=`<div style="color:#c62828;font-weight:600;margin-bottom:4px">This hook sits over a hollow in the back. It would not be attached to the part there.</div>`;
+    if(ng)h+=`<button class="minibtn" data-act="fixRed" data-arg="${i}" data-k="pop-fix">${esc(ng.words)}</button> `;h+=`<button class="minibtn" data-act="removeHook" data-arg="${i}" data-k="pop-rm">Remove this hook</button>`}
+  else{h+=S.moveMode?`<div>Click a hole to move hook ${i+1} there.</div><button class="minibtn" data-act="cancelMove" data-k="pop-cancel">Cancel move</button>`:
+    `<div style="margin-bottom:4px">Hook ${i+1}: ${esc(holeName(S,P,S.hooks[i]))}</div><button class="minibtn" data-act="moveHook" data-arg="${i}" data-k="pop-move">Move</button> <button class="minibtn" data-act="removeHook" data-arg="${i}" data-k="pop-rm">Remove this hook</button>`}
+  pop.innerHTML=h+'</div>'}
+function fitValue(){const F=fitSpec(S.board);return S.fit.value!=null?S.fit.value:F.words[S.fit.word]!=null?F.words[S.fit.word]:F.words.Normal}
+function fitWordFor(v){const F=fitSpec(S.board);for(const[w,x]of Object.entries(F.words))if(Math.abs(x-v)<1e-6)return w;return'Custom'}
+function defaultPos(){return S.board==='skadis'?'side':'upright'}
+const POS={side:'On its side',stand:'Standing, as it hangs',front:'On its front, hooks pointing up',upright:'Upright',back:'On its back',frontp:'On its front'};
+function rememberedKind(){const m=loadMem();const k=S.board==='skadis'?m.layoutKind:'plate';return k&&(S.board!=='skadis'||SKADIS_KINDS.includes(k))?k:null}
+
+function testPiece(b){const B=BOARDS[b],[w,h]=boardSize(b);const r=Math.floor(B.rows/2)-1;const row=allHoles(b).filter(q=>q[1]===r).map(q=>holePos(b,q[0],q[1]));
+  const mid=Math.floor(row.length/2);const hs=row.slice(mid-1,mid+2);const x0=hs[0][0]-22,x1=hs[2][0]+22;return{holes:hs,x0,y0:hs[0][1]-16,w:x1-x0,h:46}}
+/* ====================== PANELS ====================== */
+function noteBox(){if(!S.note)return'';return`<div class="note" role="status"><div>${esc(S.note.text)}</div>${S.note.extra?`<div class="small" style="margin-top:4px">${esc(S.note.extra)}</div>`:''}<div class="btnrow"><button class="minibtn" data-act="undoChange" data-k="undochange">Undo this change</button><button class="minibtn" data-act="dismissNote" data-k="dismissnote">OK</button></div></div>`}
+function brokenBox(st){return S.broken[st]?`<div class="err"><span class="dot"></span><b>${esc(S.broken[st])}</b><div class="small">Pick another option to go on.</div></div>`:''}
+function panelBoard(){const pick=S.pendBoard||S.board;let b=`<h2 tabindex="-1">Which board do you have?</h2><p class="help">Connectors made for one board do not fit another, so this comes first.</p>
+  <div class="cards" role="radiogroup" aria-label="Board">`;
+  BOARD_KEYS.forEach((k,i)=>{b+=`<button class="card" role="radio" aria-checked="${pick===k}" data-act="pickBoard" data-arg="${k}" data-hover="board" data-k="bc-${k}">${boardCardPic(k)}<span><span class="t">${i+1}. ${esc(BOARDS[k].card.split(':')[0])}</span><span class="s">${esc(BOARDS[k].card.split(':')[1])}</span></span></button>`;
+    if(k==='opengrid'&&pick==='opengrid')b+=`<div role="radiogroup" aria-label="openGrid type" style="display:flex;gap:8px;margin-left:20px">${['Lite','Full'].map(t=>`<label class="radio" style="margin:0"><input type="radio" name="og" value="${t}" data-act="ogType" ${S.ogType===t?'checked':''}><span class="t">${t}</span></label>`).join('')}</div>`});
+  b+=`</div><p class="small">Your file stays on this computer. Nothing is uploaded.</p>`;
+  b+=`<div class="box" style="opacity:${pick?1:.5}"><div class="small" style="margin-bottom:6px">Then: drop your 3D file onto the board, or</div><div class="btnrow"><button class="secondary" data-act="chooseFile" data-k="b-choose" ${pick?'':'disabled'}>Choose a file…</button><button class="secondary" data-act="sample" data-k="b-sample" ${pick?'':'disabled'}>Try a sample model</button></div></div>`;
+  const f=pick?`<button class="primary" data-act="boardContinue" data-k="primary">${S.resume?esc(resumeLabel('')):'Continue with '+esc(boardLabel(pick))}</button>`:`<button class="primary" disabled data-k="primary">Pick your board</button>`;
+  return{body:b,foot:f}}
+function panelModel(){let b='',f='';
+  if(S.modelState==='loading'){b=`<h2 tabindex="-1">Which model do you want to hang?</h2><ul class="stages" aria-live="polite">${STAGES().map((t,i)=>`<li class="${i<LOADIDX?'done':i===LOADIDX?'now':''}">${esc(t)}</li>`).join('')}</ul>`;f=`<button class="primary" disabled data-k="primary">Working…</button>`}
+  else if(S.modelState==='ask'){const big=MODELS[S.model];
+    b=`<h2 tabindex="-1">Is this the real size?</h2><p class="help">Your file does not say mm or inches. Read as mm, the part is smaller than one hole in the board.</p>
+     <p class="small">Read as mm: ${esc(dimsOf(S))}</p>
+     <div class="cards"><button class="card" data-act="inches" data-k="inch-yes"><span><span class="t">It was made in inches: make it ${big.W} × ${big.H} × ${big.D} mm</span><span class="mark sug">Suggested: it then covers ${Math.round(big.W/BOARDS[S.board].wide)} holes</span></span></button>
+     <button class="card" data-act="reallySmall" data-k="inch-no"><span><span class="t">No, it really is this small</span></span></button></div>`;
+    f=`<button class="primary" disabled data-k="primary">Answer the size question first</button>`}
+  else if(S.modelState==='leaky'){b=`<h2 tabindex="-1">Which model do you want to hang?</h2><p>${esc(S.file)}: ${esc(dimsOf(S))}</p><div class="err"><span class="dot"></span><b>This model has gaps skadify can't close.</b> You can go on, but the download may not print correctly.</div>`;
+    f=`<button class="primary" data-act="leakyGo" data-k="primary">Go on</button><button class="secondary" data-act="chooseFile" data-k="m-choose">Choose another file…</button>`}
+  else{b=`<h2 tabindex="-1">Which model do you want to hang?</h2><p class="help">Drop your 3D file onto the board, or pick one.</p>
+     ${S.fileErr?`<div class="err"><b>${esc(S.fileErr)}</b></div>`:''}
+     <div class="btnrow"><button class="secondary" data-act="sample" data-k="m-sample">Try a sample model</button></div>
+     <p class="small">Reads STL and 3MF. [CONFIRM formats]</p><p class="small">Your file stays on this computer. Nothing is uploaded.</p>`;
+    f=`<button class="primary" data-act="chooseFile" data-k="primary">Choose a file…</button>`}
+  return{body:b,foot:f}}
+function panelSide(){const c=candidates(S.model),sug=suggestion(S.model),m=MODELS[S.model];
+  let b=`<h2 tabindex="-1">Which side goes against the board?</h2>`;
+  if(m.noFlat)b+=`<p class="help">This part has no flat side. Pick the side that should face the board; skadify will add a flat back there. <span class="small">[CONFIRM the product can do this]</span></p>`;
+  else if(!sug)b+=`<p class="help">I can't tell which is the back. Click the side that goes against the board.</p>`;
+  else b+=`<p class="help">Click a side on the part, pick a picture, or choose below.</p>`;
+  b+=`<div role="radiogroup" aria-label="Sides">`+c.map(x=>`<label class="radio"><input type="radio" name="side" value="${x.face}" data-act="pickSide" data-arg="${x.face}" data-k="side-${x.face}" ${S.side===x.face?'checked':''}><span><span class="t">${esc(x.name)}</span><br>${sug&&sug.face===x.face?mk('Suggested','it is the largest flat side.'):''}</span></label>`).join('')+`</div>`;
+  if(S.msg)b+=`<p class="small">${esc(S.msg)}</p>`;
+  const f=`<button class="primary" data-act="sideOk" data-k="primary" ${S.side?'':'disabled'}>${esc(resumeLabel('Use this side'))}</button>`;return{body:b,foot:f}}
+function panelHangs(){const P=placed(S);const tiny=!makeLayout(S,S.board==='skadis'?'top':'plate',P).hooks.length;const remKind=S.returnVisit&&!S.stepThrough?rememberedKind():null;let b='',f='';
+  if(tiny){b=`<h2 tabindex="-1">Is this how it should hang?</h2><div class="err"><b>This part is too small to hold on this way. Turn it, or pick another side.</b></div>`;
+    f=`<button class="primary" data-act="reopen" data-arg="side" data-k="primary">Back to Side</button>`;return{body:b,foot:f}}
+  b=`<h2 tabindex="-1">Is this how it should hang?</h2>`;
+  if(remKind){const m=loadMem(),fb=(m.fitByBoard||{})[S.board];b+=`<p class="help">Set up like your last part. skadify stops here because the side and the top are new for every shape.</p><ul class="small" style="padding-left:18px">
+     <li>Board ${esc(boardLabel(S.board))} · Remembered</li>${fb?`<li>Fit ${esc(fb.word)} · Remembered${fb.tested?': tested '+esc(fb.date):''}</li>`:''}${m.use&&USES[m.use]?`<li>Use: ${esc(USES[m.use].short.toLowerCase())} · Remembered</li>`:''}<li>${esc(LAYOUTS[remKind].label)} · Remembered: your usual</li></ul>`}
+  else b+=`<p class="help">This side touches the board. The arrow is the top. The dashed hooks show where it will hold on.</p>`;
+  const unsure=!S.rotReason;
+  if(unsure)b+=`<p><b>Turn it until the arrow points to the top.</b></p>`;
+  else if(S.rot===S.rotDefault&&S.rotMark!=='You chose')b+=mk('Chosen for you',S.rotReason);else b+=mk('You chose','you turned it');
+  b+=`<div class="btnrow" role="group" aria-label="Turn the part"><button class="secondary" data-act="turn" data-arg="-90" data-k="p-tl">Turn left</button><button class="secondary" data-act="turn" data-arg="90" data-k="p-tr">Turn right</button><button class="secondary" data-act="turn" data-arg="180" data-k="p-flip">Flip upside down</button></div>`;
+  b+=`<p class="small">Side against the board: ${esc(sideName(S.model,S.side))}. You can also drag the TOP arrow to another edge.</p>`;
+  if(remKind)b+=`<p><button class="linkbtn" data-act="stepThrough" data-k="stepthrough">Step through every question</button> · <button class="linkbtn" data-act="forgetAsk" data-k="forget2">Forget my settings</button></p>`;
+  f=`<button class="primary" data-act="hangsOk" data-k="primary">${S.resume?esc(resumeLabel('')):remKind?'Yes, this way: go to the review':'Yes, this way'}</button>`;return{body:b,foot:f}}
+function panelUse(){const kSug=null;let b=`<h2 tabindex="-1">How will you use it?</h2><p class="help">Your answer decides which way of holding on skadify suggests. It hides nothing.</p><div role="radiogroup" aria-label="Use">`;
+  for(const[k,u]of Object.entries(USES))b+=`<label class="radio"><input type="radio" name="use" value="${k}" data-act="pickUse" data-arg="${k}" data-k="use-${k}" ${S.use===k?'checked':''}><span><span class="t">${esc(u.t)}</span>${S.use===k&&S.useMark&&/^Remembered/.test(S.useMark)?'<br>'+mk('Remembered'):''}</span></label>`;
+  b+=`</div><button class="linkbtn" data-act="pickUse" data-arg="skip" data-k="use-skip">Not sure: show me all the options</button>`;
+  const f=`<button class="primary" data-act="useOk" data-k="primary" ${S.use?'':'disabled'}>${esc(resumeLabel('Continue'))}</button>`;return{body:b,foot:f}}
+function suggestedKind(){if(S.board!=='skadis')return null;if(S.suggestTrap)return{kind:'balanced',why:'steady, one piece'};if(!S.use||S.use==='skip')return null;return{kind:USES[S.use].kind,why:USES[S.use].why}}
+function panelHooksA(){const P=placed(S);const kinds=S.board==='skadis'?SKADIS_KINDS:['plate'];const Ls=Object.fromEntries(kinds.map(k=>[k,makeLayout(S,k,P)]));
+  const sug=suggestedKind();const rem=rememberedKind();const fitting=kinds.filter(k=>Ls[k].fits);const show=fitting.length===1&&kinds.length>1?fitting:kinds;
+  let b=`<h2 tabindex="-1">How should it hold on?</h2><p class="help">These are finished versions of your part. Pick one; you can still move every hook.</p>`+brokenBox('hooks');
+  if(sug)b+=`<p><span class="mark sug">Suggested: ${esc(sug.why)}</span> <span class="small">(on ${esc(LAYOUTS[sug.kind].label)})</span></p>`;
+  const rowsDef=[['Lifts off if pulled up?','lift'],['Swings or tips?','swing'],['Pieces to print','pieces'],['Hanging it','hang'],['Fits your part?','fits']];
+  const cls=k=>(S.layout===k?' col-sel':'')+(PREVIEW===k?' col-hot':'')+(!Ls[k].fits?' col-off':'');
+  b+=`<div class="tblwrap"><table class="cmp" aria-label="Compare ways to hold on"><thead><tr><th scope="row">Option</th>`;
+  for(const k of show){const L=Ls[k];b+=`<th scope="col" class="colh${cls(k)}" data-col="${k}" data-cell="head:${k}"><div class="pics">${miniHanging(S,S.side,{rot:S.rot,kind:k})}${miniSide(S,k)}</div><span class="colname">${esc(LAYOUTS[k].label)}</span>
+     ${sug&&sug.kind===k?`<span class="mark sug">Suggested</span>`:''}${rem===k&&S.returnVisit?`<span class="mark rem">Remembered: your usual</span>`:''}${S.layout===k?`<span class="mark you">You chose</span>`:''}</th>`}
+  b+=`</tr></thead><tbody>`;
+  rowsDef.forEach(([lab,key],ri)=>{b+=`<tr class="${ri===0?'first':''}"><th scope="row">${esc(lab)}</th>`;
+    for(const k of show){const L=Ls[k];let v=key==='fits'?(L.fits?'Yes':'No'):LAYOUTS[k][key];if(key==='swing'&&k==='top'&&L.hooks.length===1)v='Swings: one hook';
+      b+=`<td class="${cls(k).trim()}" data-col="${k}" data-cell="${key}:${k}">${esc(v)}${key==='fits'&&L.narrow&&k==='balanced'?`<div class="small">Your part is narrow at the top: one hook on top, two wider apart below.</div>`:''}</td>`}
+    b+='</tr>'});
+  b+=`<tr><th scope="row"></th>`;for(const k of show){const L=Ls[k];b+=`<td class="${cls(k).trim()}" data-col="${k}">${L.fits?`<button class="secondary" data-act="pickLayout" data-arg="${k}" data-k="pick-${k}" data-col="${k}">Pick this one</button>`:`<span class="small">Not built: ${esc(L.why)}.</span>`}</td>`}
+  b+=`</tr></tbody></table></div>`;
+  if(show.length<kinds.length)b+=`<p class="small">Only one option fits your part. The others:</p><ul class="small">${kinds.filter(k=>!show.includes(k)).map(k=>`<li>${esc(LAYOUTS[k].label)}: ${esc(Ls[k].why)}</li>`).join('')}</ul>`;
+  if(S.board==='skadis')b+=`<p class="small">Every version needs supports when printed. More on that at Print.</p>`;
+  else b+=`<p class="small">The choice left to you is where the slots sit, on the next screen. Values marked "To be confirmed" are not settled yet.</p>`;
+  if(LOADIDX!=null&&S.building)b+=`<ul class="stages">${S.building.map((t,i)=>`<li class="${i<LOADIDX?'done':i===LOADIDX?'now':''}">${esc(t)}</li>`).join('')}</ul>`;
+  const f=S.layout?`<button class="primary" data-act="toHooksB" data-k="primary">Back to ${esc(LAYOUTS[S.layout].label)}</button>`:`<p class="small" style="margin:0">Pick one of the options above to go on.</p>`;
+  return{body:b,foot:f}}
+function liveSummary(P){const k=S.layout,base=LAYOUTS[k];const lost=lockLost();const rowsSet=new Set(S.hooks.map(h=>h.r));
+  const lift=k==='lock'?(lost.length||!S.hooks.length?'Yes':'No, once the lock plug is in'):base.lift;
+  let swing=base.swing;if(k!=='plate'){if(S.foot)swing='Does not swing';else if(rowsSet.size<2||S.hooks.length<2)swing='Can swing';else swing='Steady'}
+  return[['Lifts off if pulled up?',lift],['Swings or tips?',swing],['Pieces to print',base.pieces],['Hanging it',base.hang],['Fits your part?','Yes']]}
+function panelHooksB(){const P=placed(S);const k=S.layout;const reds=redHooks();const lost=lockLost();const sum=liveSummary(P);
+  let b=`<h2 tabindex="-1">${esc(LAYOUTS[k].label)}${S.edited?', edited':''} · <span class="mark you" style="font-size:13px;vertical-align:middle">${esc(S.layoutMark||'You chose')}</span></h2>`;
+  b+=`<p class="help">Click an empty hole to add a hook. Click a hook to move or remove it.</p>`+brokenBox('hooks');
+  b+=`<table class="sumrows">${sum.map((r,i)=>`<tr class="${i===0?'first':''}" data-sum="${i}"><th>${esc(r[0])}</th><td>${esc(r[1])}</td></tr>`).join('')}</table>`;
+  if(S.layout==='balanced'&&makeLayout(S,'balanced',P).narrow)b+=`<p class="small">Your part is narrow at the top: one hook on top, two wider apart below.</p>`;
+  if(reds.length){const i=reds[0],ng=nearestGood(S,P,S.hooks[i],S.hooks);b+=`<div class="err" role="alert"><b>Hook ${i+1}: This hook sits over a hollow in the back. It would not be attached to the part there.</b><div class="btnrow">${ng?`<button class="minibtn" data-act="fixRed" data-arg="${i}" data-k="fixred">${esc(ng.words)}</button>`:''}<button class="minibtn" data-act="removeHook" data-arg="${i}" data-k="rmred">Remove this hook</button></div></div>`}
+  if(!S.hooks.length)b+=`<div class="err"><b>With no hooks the part cannot hang. Add at least one.</b></div>`;
+  if(lost.length&&S.hooks.length)b+=`<div class="err"><b>There is no longer room for a lock plug above this hook. The part can lift off again.</b><div class="btnrow"><button class="minibtn" data-act="undo" data-k="lockundo">Undo</button></div></div>`;
+  if(S.removedNote)b+=`<p class="small">${esc(S.removedNote)}</p>`;
+  const noun=S.board==='skadis'?'Hook':'Slot';
+  b+=`<h3 style="font-size:15px;margin:12px 0 2px">${noun}s</h3><ul class="hooklist">`;
+  const st=hookStatus(S,P,S.hooks);
+  S.hooks.forEach((h,i)=>{b+=`<li class="${st[i]==='hollow'?'bad':''} ${S.sel===i?'selh':''}"><span class="h">${noun} ${i+1}: ${esc(holeName(S,P,h))}${st[i]==='hollow'?' · over a hollow':''}${h.by==='hand'?' · placed by you':''}${S.layout==='lock'&&S.board==='skadis'?(lost.includes(h)?' · no room for a plug':' · lock plug above'):''}</span>
+    <button class="minibtn" data-act="moveHook" data-arg="${i}" data-k="mv-${i}" aria-pressed="${S.moveMode&&S.sel===i}">Move</button><button class="minibtn" data-act="removeHook" data-arg="${i}" data-k="rm-${i}">Remove</button></li>`});
+  b+=`</ul>`;
+  const cov=coveredHoles(S,P),occ=new Set(S.hooks.map(keyOf));const free=cov.filter(h=>!occ.has(keyOf(h)));
+  if(S.moveMode&&S.sel!=null)b+=`<div class="box"><label>Move ${noun.toLowerCase()} ${S.sel+1} to <select data-k="movesel" id="movesel">${free.map(h=>`<option value="${h.c},${h.r}">${esc(holeName(S,P,h))}${h.hollow?' (over a hollow)':''}</option>`).join('')}</select></label> <button class="minibtn" data-act="moveTo" data-k="moveto">Move here</button> <button class="minibtn" data-act="cancelMove" data-k="cancelmove">Cancel</button></div>`;
+  else b+=`<div class="box"><label>Add a ${noun.toLowerCase()} at <select data-k="addsel" id="addsel">${free.map(h=>`<option value="${h.c},${h.r}">${esc(holeName(S,P,h))}${h.hollow?' (over a hollow)':''}</option>`).join('')}</select></label> <button class="minibtn" data-act="addSel" data-k="addsel-btn" ${free.length?'':'disabled'}>Add</button></div>`;
+  b+=`<div class="btnrow"><button class="secondary" data-act="removeAll" data-k="removeall" ${S.hooks.length?'':'disabled'}>Remove all added ${noun.toLowerCase()}s</button><button class="secondary" data-act="compare" data-k="compare">Compare the options again</button></div>`;
+  const bad=reds.length?'Fix the red hook first':!S.hooks.length?'Add at least one hook':null;
+  const f=`<button class="primary" data-act="hooksOk" data-k="primary" ${bad?'disabled':''}>${esc(bad||resumeLabel(`These ${noun.toLowerCase()}s are right`))}</button>`;return{body:b,foot:f}}
+function panelFitA(){const F=fitSpec(S.board),sk=S.board==='skadis';const v=fitValue();const word=fitWordFor(v);const mem=(loadMem().fitByBoard||{})[S.board];
+  let b=`<h2 tabindex="-1">How tight should the ${sk?'hooks':'slots'} be?</h2><p class="help">Printers differ a little. Too tight scrapes the board; too loose wobbles.</p>`;
+  b+=`<div role="radiogroup" aria-label="Fit">`+['Snug','Normal','Loose'].map(w=>`<label class="radio"><input type="radio" name="fit" value="${w}" data-act="pickFit" data-arg="${w}" data-k="fit-${w}" ${word===w?'checked':''}><span class="t">${w}</span></label>`).join('')+(word==='Custom'?`<label class="radio"><input type="radio" name="fit" checked disabled><span class="t">Custom</span></label>`:'')+`</div>`;
+  if(S.fit.tested)b+=`<p>${mk(S.fit.mark&&/^Remembered/.test(S.fit.mark)?S.fit.mark:'You chose',`tested ${S.fit.date} on your ${BOARDS[S.board].name} board`)}</p>`;
+  else if(S.fit.noBoard)b+=`<p>${mk('Chosen for you','the usual fit')} <span class="warnline">Not tested: you said there is no board nearby.</span></p>`;
+  else b+=`<p>${word==='Normal'&&S.fit.mark==='Chosen for you'?mk('Chosen for you','the usual fit.'):mk('You chose')} <span class="warnline">Not tested on your board.</span></p>`;
+  b+=`<p class="small">${sk?`Hook ${v.toFixed(2)} mm wide for a 5 mm hole.`:`Slot fit ${v>0?'+':''}${v.toFixed(1)}%.`} <button class="linkbtn" data-act="adjust" data-k="adjust" aria-expanded="${ADJUST}">Adjust…</button> <span>[CONFIRM values]</span></p>`;
+  if(ADJUST)b+=`<div class="adjust box"><label for="fitrange">${sk?'Hook width (mm)':'Slot fit (%)'}: <b>${sk?v.toFixed(2):v.toFixed(1)}</b> (${word})</label><input id="fitrange" type="range" min="${F.min}" max="${F.max}" step="${F.step}" value="${v}" data-k="fitrange"><div class="small">${sk?`${F.min} mm … ${F.max} mm`:`${F.min}% … +${F.max}%`}</div></div>`;
+  let f;if(S.fit.tested&&!S.fit.noBoard)f=`<button class="primary" data-act="fitUse" data-k="primary">${esc(resumeLabel('Use '+word+' (tested)'))}</button><button class="secondary" data-act="fitTest" data-k="fittest">Print a fit test again</button>`;
+  else f=`<button class="primary" data-act="fitTest" data-k="primary">Print a 10-minute fit test first</button><button class="secondary" data-act="fitUse" data-k="fituse">${esc(S.resume?resumeLabel('')+' ('+word+', untested)':'Use '+word+', untested')}</button><button class="linkbtn" data-act="noBoard" data-k="noboard">No board nearby? Keep Normal.</button>`;
+  return{body:b,foot:f}}
+function panelFitB(){const sk=S.board==='skadis';const L=S.fitTest.piece===2?fitSpec(S.board).letters2:fitSpec(S.board).letters1;const letters=Object.keys(L);
+  if(S.lost){return{body:`<h2 tabindex="-1">The fit test</h2><div class="err"><b>skadify no longer has your part. Drop the file again; your answers take a minute to redo.</b></div>`,foot:`<button class="primary" data-act="lostAgain" data-k="primary">Drop the file again</button>`}}
+  const n=S.hooks.length;let b=`<h2 tabindex="-1">The fit test</h2><ol class="ol">
+   <li class="${S.fitTest.downloaded?'ticked':''}">Print the test piece. About 10 minutes.${sk?' Turn supports on. <span class="small">[CONFIRM]</span>':''}<br><button class="secondary" data-act="dlTest" data-k="dltest">Download the fit test piece</button></li>
+   <li class="${S.fitTest.answer?'ticked':''}">On your real board, push ${letters.join(', ').replace(/, (\w)$/,' and $1')} into a hole, one at a time.</li>
+   <li class="${S.fitTest.answer?'ticked':''}">Click the letter that slides in with a little resistance and does not wobble.</li></ol>
+   <div class="letters" role="group" aria-label="Which letter fits">${letters.map(l=>`<button data-act="letter" data-arg="${l}" data-k="let-${l}" aria-pressed="${S.fitTest.answer===l}">${l}</button>`).join('')}</div>
+   <p class="small">Had to force it: too tight, try the next letter. Rattles or falls out: too loose, go back a letter.</p>
+   ${n?`<p class="small">Your part has ${n} ${sk?'hook':'slot'}${n===1?'':'s'}. If you are between two letters, take the looser one.</p>`:''}`;
+  if(S.fitTest.answer){const v=L[S.fitTest.answer];const w=fitWordFor(v);b+=`<div class="box" role="status"><b>${S.fitTest.answer} fits: ${sk?'hooks':'slots'} set to ${w}${w==='Custom'?` (${sk?v.toFixed(2)+' mm':v.toFixed(1)+'%'})`:''}.</b> Saved for your ${esc(BOARDS[S.board].name)} board on this computer.</div>`}
+  b+=`<p><button class="linkbtn" data-act="noneFit" data-k="nonefit">None of them fit</button> · <button class="linkbtn" data-act="noBoard" data-k="noboard2">No board nearby? Keep Normal.</button> · <button class="linkbtn" data-act="fitBackA" data-k="fitbacka">Back to the three words</button></p>`;
+  const f=`<button class="primary" data-act="fitUse" data-k="primary" ${S.fitTest.answer?'':'disabled'}>${S.fitTest.answer?esc(resumeLabel('Use this fit')):'Click the letter that fits'}</button>`;return{body:b,foot:f}}
+function posList(){return S.board==='skadis'?['side','stand','front']:['upright','back','front']}
+function posLabel(p){if(S.board==='skadis')return{side:'On its side',stand:'Standing, as it hangs',front:'On its front, hooks pointing up'}[p];return{upright:'Upright',back:'On its back',front:'On its front'}[p]}
+function panelPrint(){const sk=S.board==='skadis';const pos=S.print.pos||defaultPos();let b=`<h2 tabindex="-1">How will you print it?</h2>`;
+  const posMark=S.print.mark||'Chosen for you';
+  if(sk){b+=`<div class="box"><p style="margin:0 0 4px">${mk(pos==='side'&&posMark==='Chosen for you'?'Chosen for you':posMark)}</p><b>${pos==='side'?'Print it lying on its side. It needs supports under the hooks; so does every other position.':pos==='stand'?'Standing, as it hangs: needs supports under each hook\'s lip.':'On its front, hooks pointing up: needs supports under each hook\'s lip.'}</b>
+     ${pos==='side'?`<label style="display:flex;gap:8px;margin-top:8px;align-items:flex-start"><input type="checkbox" data-act="narrower" data-k="narrower" ${S.fit.narrower?'checked':''}><span>Make hooks 0.1 mm narrower<br><span class="small">Supports can leave hooks a little wide when printed on the side.</span></span></label>${S.fit.narrower?`<div>${fitCloseup(S,fitValue()-0.1,true)}</div>`:''}`:''}</div>`;
+    if(S.print.note)b+=`<p class="small" role="status">${esc(S.print.note)}</p>`;
+    b+=`<div role="radiogroup" aria-label="Print position">`+posList().map(p=>`<label class="radio"><input type="radio" name="pos" value="${p}" data-act="pickPos" data-arg="${p}" data-k="pos-${p}" ${pos===p?'checked':''}><span><span class="t">${esc(posLabel(p))}</span><br><span class="small">${p==='side'?'needs supports under the hooks':"needs supports under each hook's lip"}</span></span></label>`).join('')+`</div>`;
+    b+=`<p class="small">Turn supports on in your slicer. If it offers to turn the part, say no.</p><p class="small">[CONFIRM default position and any hook-strength wording]</p>`}
+  else{b+=`<div class="box">${mk(posMark)}<br><b>Print it upright, on its back or on its front. The backing plate needs no supports in any of these.</b></div>`;
+    b+=`<div role="radiogroup" aria-label="Print position">`+posList().map(p=>`<label class="radio"><input type="radio" name="pos" value="${p}" data-act="pickPos" data-arg="${p}" data-k="pos-${p}" ${pos===p?'checked':''}><span class="t">${esc(posLabel(p))}</span></label>`).join('')+`</div>`;
+    b+=`<p class="small">skadify checks only what it added. Your own part may still need supports.</p>`}
+  const f=`<button class="primary" data-act="printOk" data-k="primary">${esc(resumeLabel('Print it this way'))}</button>`;return{body:b,foot:f}}
+function reviewRows(){const sk=S.board==='skadis';const rows=[];const pos=S.print.pos||defaultPos();const nh=S.hooks.length;const noun=sk?'hook':'slot';
+  const lost=lockLost();const changed=S.note?S.note.rows||[]:[];
+  rows.push({k:'board',nm:'Board',v:boardLabel(S.board),m:S.boardMark||'You chose',why:BOARDS[S.board].reason});
+  rows.push({k:'model',nm:'Size',v:dimsOf(S),m:S.inches?'You chose':'Chosen for you',why:S.inches?'the file was in inches':'read from the file as mm',
+    open:S.leaky?`This model has gaps skadify can't close. You can go on, but the download may not print correctly.`:null});
+  const sug=suggestion(S.model);rows.push({k:'side',nm:'Side',v:sideName(S.model,S.side),m:S.sideMark||'You chose',why:sug&&sug.face===S.side?'largest flat side':''});
+  rows.push({k:'hangs',nm:'Hangs',v:hangsValue(),m:S.rotMark||'Chosen for you',why:S.rotMark==='You chose'?(S.rot===S.rotDefault?'you confirmed it':'you turned it'):S.rotReason||''});
+  rows.push({k:'use',nm:'Use',v:S.use==='skip'?'Not said':USES[S.use]?USES[S.use].short:'—',m:S.useMark||'You chose',why:''});
+  const lift=S.layout==='lock'&&!lost.length?'does not lift off once the plug is in':'lifts off if pulled up';
+  rows.push({k:'hooks',nm:sk?'Hooks':'Slots',v:`${LAYOUTS[S.layout].label}${S.edited?', edited':''} · ${nh} ${noun}${nh===1?'':'s'}`,m:S.layoutMark||'You chose',why:sk?lift:'slot positions on a backing plate',
+    open:redHooks().length?'One hook is not attached. Fix it':null,openBtn:redHooks().length?['reopen','hooks','Fix it']:null});
+  const fv=fitValue(),fw=fitWordFor(fv);
+  let fitV=fw+(S.fit.tested?' · tested':S.fit.noBoard?' · untested, no board to test on':'')+(S.fit.narrower?' · hooks 0.1 mm narrower for printing on the side':'');
+  rows.push({k:'fit',nm:'Fit',v:fitV,m:S.fit.mark||'Chosen for you',why:S.fit.tested?`tested ${S.fit.date}`:S.fit.noBoard?'Not tested: you said there is no board nearby':'the usual fit; not tested on your board',
+    open:!S.fit.tested&&!S.fit.noBoard&&!S.folded.fit?'Not tested on your board. Printers differ: print a 10-minute fit test first?':null,openBtns:[['showFitTest','','Show me'],['keepNormal','','Keep '+fw]]});
+  rows.push({k:'print',nm:'Printing',v:posLabel(pos),m:S.print.mark||'Chosen for you',why:sk?'needs supports under the hooks':'no supports under the backing plate',
+    open:sk&&!S.folded.print?'Turn supports on in your slicer.'+(pos==='side'&&!S.fit.narrower?' You can also make hooks 0.1 mm narrower.':''):null,openBtns:sk?[['foldPrint','','Got it']].concat(pos==='side'&&!S.fit.narrower?[['narrowerReview','','Make hooks 0.1 mm narrower']]:[]):null});
+  rows.push({k:'file',nm:'File',v:`3MF: 1 part with ${sk?'hooks':'slots'} attached`,m:'Chosen for you',why:'opens in every common slicer',noChange:true});
+  return rows.map(r=>Object.assign(r,{changed:changed.includes(r.k)}))}
+function panelReview(){let b=noteBox()+`<h2 tabindex="-1">Check before you download.</h2>`;
+  if(S.buildErr)b+=`<div class="err" role="alert"><b>skadify could not add the hooks to this model. Nothing was downloaded.</b><div class="small">Failed at: joining the hooks to the back.</div><button class="minibtn" data-act="reopen" data-arg="side" data-k="buildside">Change Side</button></div>`;
+  b+=`<ul class="rows">`;for(const r of reviewRows()){const red=!!r.open&&(r.k!=='print');
+    b+=`<li data-row="${r.k}" class="${r.changed?'changed':''}"><div class="r1"><span class="nm">${red?'<span class="dot"></span>':''}${esc(r.nm)}</span><span class="val">${esc(r.v)} ${mk(r.m)}</span>${r.noChange?'':`<button class="linkbtn" data-act="reopen" data-arg="${r.k==='model'?'model':r.k}" data-k="chg-${r.k}">Change</button>`}</div>
+    ${r.why?`<span class="why">${esc(r.why)}</span>`:''}${r.changed&&S.note?`<span class="chg">Changed just now: see the note above.</span>`:''}
+    ${r.open?`<div class="open"><div>${esc(r.open)}</div><div class="btnrow">${(r.openBtns||(r.openBtn?[r.openBtn]:[])).map(([a,g,t],j)=>`<button class="minibtn" data-act="${a}" data-arg="${g}" data-k="ob-${r.k}-${j}">${esc(t)}</button>`).join('')}</div></div>`:''}</li>`}
+  b+=`</ul>`;
+  const blocked=redHooks().length>0||!S.hooks.length;
+  const f=`<button class="primary" data-act="download" data-k="primary" ${blocked?'disabled':''}>${blocked?'Fix the red hook first':'Download 3MF for printing'}</button><button class="secondary" data-act="dlTest" data-k="dltest2">Download the fit test piece</button>`;return{body:b,foot:f}}
+function panelAfter(){const lock=S.layout==='lock'&&S.board==='skadis';const name=S.file.replace(/\.(stl|3mf)$/i,'')+`-${S.board}.3mf`;
+  let b=`<h2 tabindex="-1">Downloaded: ${esc(name)}. ${lock?'Three':'Two'} things left.</h2><p class="small">(Prototype: no file was saved.)</p>`;
+  if(!S.fit.tested)b+=`<p class="warnline">Not tested on your board: print the 10-minute fit test before the long print.</p>`;
+  b+=`<ol class="ol"><li>Print it as it lies in the file${S.board==='skadis'?', with supports on':''}.</li><li>${S.board==='skadis'?'Hang it: tip the top toward the board, push the hooks into the holes, lower it until it sits.':'Hang it. [CONFIRM hanging steps for '+esc(BOARDS[S.board].name)+']'}</li>${lock?'<li>Push a lock plug into the hole above each top hook. Now it cannot lift off.</li>':''}</ol>`;
+  b+=`<p>Too tight or too loose? Come back and change Fit one step. Your answers are saved on this computer.</p>`;
+  b+=`<p><a href="mailto:?subject=skadify%20feedback" data-k="mail">Tell us how it went</a><br><span class="small">Opens an email for you to send. This page sends nothing by itself, and your model is never attached.</span></p>`;
+  const f=`<button class="primary" data-act="another" data-k="primary">Hang another part</button><button class="secondary" data-act="backReview" data-k="backreview">Back to the review</button>`;return{body:b,foot:f}}
+function renderPanel(){let r;const s=S.step;
+  if(s==='board')r=panelBoard();else if(s==='model')r=panelModel();else if(s==='side')r=panelSide();else if(s==='hangs')r=panelHangs();else if(s==='use')r=panelUse();
+  else if(s==='hooks')r=S.sub==='a'?panelHooksA():panelHooksB();else if(s==='fit')r=S.sub==='a'?panelFitA():panelFitB();else if(s==='print')r=panelPrint();else if(s==='review')r=panelReview();else r=panelAfter();
+  const note=s!=='review'&&S.note&&S.note.at===s?noteBox():'';
+  $('#panel').innerHTML=`<div class="pbody">${note}${r.body}</div><div class="pfoot">${r.foot}</div>`}
+/* ====================== FLOW ====================== */
+let LOADIDX=null,K3D=1,TIMERS=[];
+const TEST={on:/[?&]test\b/.test(location.search),log:[],t0:performance.now(),model:'rack',trap:true,hint:true,lastCell:''};
+function log(ev,detail){if(!TEST.on)return;TEST.log.push({t:Math.round(performance.now()-TEST.t0),ev,detail:detail||''})}
+function STAGES(){return[`Reading ${S.file}…`,'Closing 12 small holes…','Measuring…','Finding flat sides…']}
+function go(step,sub){S.step=step;S.sub=sub||'';S.reached[step]=true;PREVIEW=null;S.msg=''}
+function enter(step){
+  if(step==='side'){const sug=suggestion(S.model);
+    if(S.returnVisit&&!S.stepThrough&&sug&&!S.side){S.side=sug.face;S.sideMark='Suggested';setPoseDefault();S.done.side={v:sug.name,m:'Suggested'};return enter('hangs')}
+    const fv=S.side?faceView(S.model,S.side):sug?faceView(S.model,sug.face):{yaw:205,pitch:-22};S.yaw=fv.yaw;S.pitch=fv.pitch;
+    if(!S.side&&sug){S.side=sug.face;S.sideMark='Suggested, you agreed';setPoseDefault()}
+    return go('side')}
+  if(step==='hooks')return go('hooks',(S.broken.hooks||!S.layout)?'a':'b');
+  if(step==='fit')return go('fit','a');
+  if(step==='print'&&!S.print.pos){S.print.pos=defaultPos();S.print.mark='Chosen for you'}
+  go(step)}
+function firstBroken(){return STEPS.find(st=>S.broken[st])}
+function advance(from){
+  if(S.resume){composeNote();const b=firstBroken();const tgt=b||S.resume;if(!b){S.resume=null;S.reopenBase=null}if(S.note)S.note.at=tgt;return enter(tgt)}
+  const b=firstBroken();if(b&&STEPS.indexOf(b)<=STEPS.indexOf(from)+1)return enter(b);
+  enter(STEPS[STEPS.indexOf(from)+1])}
+function setPoseDefault(){const m=MODELS[S.model];const bf=S.side==='back'||S.side==='front';
+  S.rotDefault=(S.planted&&S.model==='cup'&&bf)?180:0;
+  S.rotReason=m.opening&&bf?'the opening faces up.':(S.model==='cube'||m.noFlat)?null:'the long edge is level.';
+  if(!S.done.hangs){S.rot=S.rotDefault;S.rotMark='Chosen for you'}}
+function hangsValue(){const m=MODELS[S.model];const bf=S.side==='back'||S.side==='front';
+  if(m.opening&&bf){const d={0:'up',90:'right',180:'down',270:'left'}[S.rot];return'Opening '+d}return S.rot?`Turned ${S.rot}°`:'As in the file'}
+function rebuildHooks(){if(!S.layout||!S.side||!S.board)return;const P=placed(S);const L=makeLayout(S,S.layout,P);
+  const hand=S.hooks.filter(h=>h.by==='hand');const st=hookStatus(S,P,hand);const kept=hand.filter((h,i)=>st[i]!=='off');const rm=hand.length-kept.length;
+  S.removedNote=rm?`${rm} hook${rm>1?'s':''} you placed no longer touch${rm>1?'':'es'} the part and ${rm>1?'were':'was'} removed.`:'';
+  if(!L.fits){S.broken.hooks=`${BOARDS[S.board].conn==='hook'?'Hooks':'Slots'}: ${LAYOUTS[S.layout].label} no longer fits; ${L.why.replace('your part covers only','the part now covers').replace('your part','the part')}`;S.hooks=kept;S.foot=false;return}
+  delete S.broken.hooks;const occ=new Set(kept.map(keyOf));S.hooks=[...L.hooks.filter(h=>!occ.has(keyOf(h))),...kept];S.foot=L.foot}
+function printCheck(){const pos=S.print.pos||defaultPos();return S.board==='skadis'?`printing ${posLabel(pos).toLowerCase()} still needs supports under the hooks`:'the backing plate still needs no supports'}
+function composeNote(){const B=S.reopenBase;if(!B)return;const fw=fitWordFor(fitValue());let text='',rows=[];
+  if(B.board!==S.board){text=`${S.board==='skadis'?'Slots replaced by hooks for SKADIS':'Hooks replaced by slots for '+BOARDS[S.board].name}. Kept: side and top. Fit: ${S.fit.tested?'remembered for this board ('+fw+')':'not tested on this board'}.`;rows=['board','hooks','fit','print']}
+  else if(B.model!==S.model||B.scale!==S.scale){text='New model loaded. Kept: board, use, fit and printing.';rows=['model','side','hangs','hooks']}
+  else if(B.side!==S.side){text=`${S.board==='skadis'?'Hooks':'Slots'} moved to the new back. Kept: ${[S.layout&&!S.broken.hooks?LAYOUTS[S.layout].label:null,fw+' fit','top edge'].filter(Boolean).join(', ')}. Checked again: ${printCheck()}.`;rows=['side','hooks','print']}
+  else if(B.rot!==S.rot){text=`${Math.abs(B.rot-S.rot)===180?'Turned over':'Turned'}; hooks moved to match. Kept: your layout and fit.`;rows=['hangs','hooks']}
+  else if(B.layout!==S.layout||B.hooks!==JSON.stringify(S.hooks)){text=`${S.board==='skadis'?'Hooks':'Slots'} changed. Kept: side, top and ${fw} fit.`;rows=['hooks']}
+  else if(B.fit!==JSON.stringify(S.fit)){text=`Fit changed to ${fw}. Kept: everything else.`;rows=['fit']}
+  else if(B.pos!==S.print.pos){text=`Printing changed to ${posLabel(S.print.pos).toLowerCase()}. Kept: everything else.`;rows=['print']}
+  else if(B.use!==S.use){text=`Use changed. Kept: your hooks; only the Suggested mark on the options moves.`;rows=['use']}
+  if(!text){S.note=null;return}
+  const extra=[S.removedNote,S.broken.hooks?S.broken.hooks+'.':''].filter(Boolean).join(' ');
+  S.note={text,extra,rows,snap:B.snap,at:'review'}}
+function reopen(st){if(st===S.step&&!(st==='review'&&S.step==='after'))return;
+  if(!S.done[st]&&!S.reached[st]&&st!=='board')return;
+  commit(()=>{if(!S.resume){S.resume=S.step==='after'?'review':S.step;
+      const snap=clone(S);snap.note=null;snap.reopenBase=null;
+      S.reopenBase={board:S.board,model:S.model,scale:S.scale,side:S.side,rot:S.rot,layout:S.layout,hooks:JSON.stringify(S.hooks),fit:JSON.stringify(S.fit),pos:S.print.pos,use:S.use,snap:JSON.stringify(snap)}}
+    S.note=null;if(st==='model')S.modelState='idle';
+    if(st==='board')S.pendBoard=S.board;
+    if(st==='hooks')go('hooks',S.broken.hooks||!S.layout?'a':'b');else if(st==='fit')go('fit','a');else if(st==='side'){const fv=faceView(S.model,S.side);S.yaw=fv.yaw;S.pitch=fv.pitch;go('side')}else go(st)});log('reopen',st)}
+function setBoard(b){const old=S.board;S.board=b;S.boardMark='You chose';S.done.board={v:boardLabel(b),m:'You chose'};
+  if(old&&old!==b){const mem=loadMem();const fb=(mem.fitByBoard||{})[b];
+    S.fit=fb?{word:fb.word,value:fb.value,tested:!!fb.tested,date:fb.date,noBoard:false,mark:'Remembered',narrower:false}:{word:'Normal',value:null,tested:false,date:null,noBoard:false,mark:'Chosen for you',narrower:false};
+    if(S.done.fit)S.done.fit={v:fitStepValue(),m:S.fit.mark};
+    if(S.layout){if(b==='skadis')S.layout=S.skLayout||'balanced';else{if(old==='skadis')S.skLayout=S.layout;S.layout='plate'}S.hooks=[];rebuildHooks();if(S.done.hooks)S.done.hooks={v:LAYOUTS[S.layout].label,m:'Chosen for you'};S.layoutMark='Chosen for you'}
+    if(S.print.pos){S.print.pos=defaultPos();S.print.mark='Chosen for you';if(S.done.print)S.done.print={v:posLabel(S.print.pos),m:'Chosen for you'}}}
+  saveMem({board:b,ogType:S.ogType})}
+function fitStepValue(){const w=fitWordFor(fitValue());return w+(S.fit.tested?' · tested':S.fit.noBoard?' · untested, no board':' · untested')+(S.fit.narrower?' · hooks 0.1 mm narrower for printing on the side':'')}
+function startLoad(f){TIMERS.forEach(clearTimeout);TIMERS=[];
+  commit(()=>{const newModel=f.model!==S.model||S.file!==f.name;S.file=f.name;S.fileErr='';S.modelState='loading';
+    if(newModel){S.model=f.model||'rack';S.scale=f.inches?1/25.4:1;S.inches=false;S.leaky=!!f.leaky;S.tinyKept=false;S.side=null;S.rot=0;S.rotMark=null;
+      delete S.done.side;delete S.done.hangs;delete S.done.model;S.hooks=[];delete S.broken.hooks;S.resume=null;S.reopenBase=null;S.note=null}
+    if(S.step!=='model')go('model')});
+  LOADIDX=0;const st=STAGES();log('load',f.name);
+  const tick=()=>{LOADIDX++;if(LOADIDX<st.length){LOADSTAGE=st[LOADIDX];render();TIMERS.push(setTimeout(tick,FAST?40:330))}else{LOADIDX=null;LOADSTAGE=null;finishLoad(f)}};
+  LOADSTAGE=st[0];render();TIMERS.push(setTimeout(tick,FAST?40:330))}
+function finishLoad(f){
+  if(f.unreadable){S.modelState='idle';S.fileErr="skadify can't read this file. It reads STL and 3MF. [CONFIRM formats]";S.file='';S.model=null;return render()}
+  if(f.inches){S.modelState='ask';return render()}
+  if(S.leaky){S.modelState='leaky';return render()}
+  finishModel()}
+function finishModel(){S.modelState='ok';const m=MODELS[S.model];S.done.model={v:`${Math.round(m.W*S.scale*100)/100} mm wide`,m:S.inches?'You chose':'Chosen for you'};
+  enter('side');afterChange()}
+let FAST=false;
+/* ====================== ACTIONS ====================== */
+const A={
+  toggleTest(){TEST.on=!TEST.on;render()},
+  menu(){MENU=!MENU;render()},
+  forgetAsk(){MENU=false;MODAL='forget';render()},
+  forgetYes(){localStorage.removeItem(MEMKEY);localStorage.removeItem(SESSKEY);MODAL=null;S=fresh();HIST=[];log('forget');render();toast('Forgotten. This visit now behaves as a first visit.')},
+  modalClose(){MODAL=null;render()},
+  undo(){undo()},
+  undoChange(){if(!S.note||!S.note.snap)return;const snap=JSON.parse(S.note.snap);commit(()=>{S=snap});toast('Change undone')},
+  dismissNote(){commit(()=>{S.note=null})},
+  reopen(a){MENU=false;reopen(a)},
+  behind(a){S.behind=a==='1';render()},
+  pickBoard(a){commit(()=>{S.pendBoard=a})},
+  ogType(a,el){commit(()=>{S.ogType=el.value})},
+  boardContinue(){const b=S.pendBoard||S.board;commit(()=>{setBoard(b);S.pendBoard=null;if(S.resume)advance('board');else if(S.model&&S.done.model)enter(S.resume||'side');else go('model')})},
+  chooseFile(){if(S.step==='board'&&(S.pendBoard||S.board)&&!S.board){const b=S.pendBoard;commit(()=>{setBoard(b);S.pendBoard=null;go('model')})}MODAL='files';render()},
+  pickFile(a){MODAL=null;const f=FILES[+a];if(S.step!=='model'){commit(()=>{if(S.pendBoard){setBoard(S.pendBoard);S.pendBoard=null}go('model')})}startLoad(f)},
+  sample(){MODAL=null;if(S.step==='board'&&S.pendBoard){commit(()=>{setBoard(S.pendBoard);S.pendBoard=null;go('model')})}startLoad(FILES[0])},
+  inches(){commit(()=>{S.scale=1;S.inches=true;finishModelNoRender()})},
+  reallySmall(){commit(()=>{S.tinyKept=true;finishModelNoRender()})},
+  leakyGo(){commit(()=>{finishModelNoRender()})},
+  pickSide(a){const c=candidates(S.model).find(x=>x.face===a);if(!c){S.msg='That side is not flat enough to hold on. Pick an outlined side.';renderPanel();return}
+    const sug=suggestion(S.model);commit(()=>{S.side=a;S.sideMark=sug&&sug.face===a?'Suggested, you agreed':'You chose';setPoseDefault();rebuildHooks();const fv=faceView(S.model,a);S.yaw=fv.yaw;S.pitch=fv.pitch})},
+  sideOk(){commit(()=>{S.done.side={v:sideName(S.model,S.side),m:S.sideMark};advance('side')})},
+  turn(a){commit(()=>{S.rot=((S.rot+(+a))%360+360)%360;S.rotMark='You chose';rebuildHooks()})},
+  hangsOk(){const rem=S.returnVisit&&!S.stepThrough&&!S.resume&&rememberedKind();
+    commit(()=>{S.done.hangs={v:hangsValue(),m:S.rotMark==='You chose'?'You chose':'Chosen for you'};if(S.rotMark!=='You chose')S.rotMark='Chosen for you';
+      if(rem)applyRemembered();else advance('hangs')})},
+  stepThrough(){commit(()=>{S.stepThrough=true})},
+  pickUse(a){commit(()=>{S.use=a;S.useMark='You chose';if(a==='skip'){S.done.use={v:'Not said',m:'You chose'};advance('use')}})},
+  useOk(){commit(()=>{S.done.use={v:S.use==='skip'?'Not said':USES[S.use].short,m:S.useMark||'You chose'};if(S.use!=='skip')saveMem({use:S.use});advance('use')})},
+  pickLayout(a){commit(()=>{S.layout=a;S.layoutMark='You chose';S.edited=false;S.hooks=[];S.sel=null;S.moveMode=false;rebuildHooks();if(S.board==='skadis')saveMem({layoutKind:a})});
+    const n=S.hooks.length,noun=S.board==='skadis'?'hook':'slot';S.building=[`Adding ${n} ${noun}${n===1?'':'s'}…`,a==='lock'?'leaving room for the lock plug…':a==='tab'?'adding the anti-swing foot…':'joining them to the back…'];LOADIDX=0;render();
+    TIMERS.push(setTimeout(()=>{LOADIDX=1;render();TIMERS.push(setTimeout(()=>{LOADIDX=null;S.building=null;S.sub='b';render()},FAST?30:320))},FAST?30:320))},
+  toHooksB(){commit(()=>{S.sub='b'})},
+  compare(){commit(()=>{S.sub='a';S.sel=null;S.moveMode=false})},
+  hole(a){const[c,r]=a.split(',').map(Number);const P=placed(S);const cov=coveredHoles(S,P);const hit=cov.find(h=>h.c===c&&h.r===r);const at=S.hooks.findIndex(h=>h.c===c&&h.r===r);
+    if(S.moveMode&&S.sel!=null){if(at===S.sel){S.moveMode=false;return render()}if(!hit||at>=0){toast(hit?'There is already a hook there. Pick a free hole.':'That hole is not under your part.');return}
+      const i=S.sel;commit(()=>{S.hooks[i]={c,r,by:'hand'};S.edited=true;S.moveMode=false;S.sel=null});return}
+    if(at>=0){S.sel=S.sel===at?null:at;S.moveMode=false;return render()}
+    if(!hit){toast('That hole is not under your part.');return}
+    commit(()=>{S.hooks.push({c,r,by:'hand'});S.edited=true;S.sel=null})},
+  moveHook(a){S.sel=+a;S.moveMode=true;render()},
+  cancelMove(){S.moveMode=false;S.sel=null;render()},
+  moveTo(){const v=$('#movesel').value;if(!v)return;const[c,r]=v.split(',').map(Number);const i=S.sel;commit(()=>{S.hooks[i]={c,r,by:'hand'};S.edited=true;S.moveMode=false;S.sel=null})},
+  addSel(){const v=$('#addsel').value;if(!v)return;const[c,r]=v.split(',').map(Number);commit(()=>{S.hooks.push({c,r,by:'hand'});S.edited=true})},
+  removeHook(a){commit(()=>{S.hooks.splice(+a,1);S.edited=true;S.sel=null;S.moveMode=false})},
+  fixRed(a){const i=+a;const ng=nearestGood(S,placed(S),S.hooks[i],S.hooks);if(!ng)return;commit(()=>{S.hooks[i]={c:ng.c,r:ng.r,by:'hand'};S.edited=true;S.sel=null})},
+  removeAll(){commit(()=>{S.hooks=[];S.foot=false;S.edited=true;S.sel=null;S.moveMode=false})},
+  hooksOk(){commit(()=>{S.sel=null;S.moveMode=false;S.done.hooks={v:LAYOUTS[S.layout].label+(S.edited?', edited':''),m:S.layoutMark||'You chose'};advance('hooks')})},
+  pickFit(a){commit(()=>{S.fit=Object.assign(S.fit,{word:a,value:null,tested:false,noBoard:false,mark:'You chose',narrower:false})})},
+  adjust(){ADJUST=!ADJUST;render()},
+  fitTest(){commit(()=>{S.sub='b'})},
+  fitBackA(){commit(()=>{S.sub='a'})},
+  fitUse(){commit(()=>{S.done.fit={v:fitStepValue(),m:S.fit.tested?(S.fit.mark==='Remembered'?'Remembered':'You chose'):S.fit.mark};
+    const fb=Object.assign({},(loadMem().fitByBoard||{}));if(!fb[S.board]||!fb[S.board].tested||S.fit.tested)fb[S.board]={word:fitWordFor(fitValue()),value:fitValue(),tested:S.fit.tested,date:S.fit.date};saveMem({fitByBoard:fb});advance('fit')})},
+  noBoard(){commit(()=>{S.fit={word:'Normal',value:null,tested:false,date:null,noBoard:true,mark:'Chosen for you',narrower:false};S.done.fit={v:'Normal · untested, no board to test on',m:'Chosen for you'};advance('fit')})},
+  letter(a){const L=Object.assign({},fitSpec(S.board).letters1,fitSpec(S.board).letters2);commit(()=>{const v=L[a];S.fitTest.answer=a;S.fit.value=v;S.fit.word=fitWordFor(v);S.fit.tested=true;S.fit.date=today();S.fit.mark='You chose';S.fit.noBoard=false;
+    const fb=Object.assign({},(loadMem().fitByBoard||{}));fb[S.board]={word:S.fit.word,value:v,tested:true,date:S.fit.date};saveMem({fitByBoard:fb})})},
+  noneFit(){commit(()=>{S.fitTest.piece=2;S.fitTest.answer=null})},
+  dlTest(){S.fitTest.downloaded=true;render();toast('Prototype: the fit test piece would download now. No file is saved.')},
+  lostAgain(){commit(()=>{S.lost=false;S.modelState='idle';S.resume=null;go('model')})},
+  pickPos(a){commit(()=>{S.print.pos=a;S.print.mark='You chose';S.print.note='';if(a!=='side'&&S.fit.narrower){S.fit.narrower=false;S.print.note='Hooks back to their tested width.';if(S.done.fit)S.done.fit.v=fitStepValue()}})},
+  narrower(a,el){commit(()=>{S.fit.narrower=!S.fit.narrower;S.print.note='';if(S.done.fit)S.done.fit.v=fitStepValue()})},
+  printOk(){commit(()=>{const pos=S.print.pos||defaultPos();S.done.print={v:posLabel(pos),m:S.print.mark||'Chosen for you'};const pp=Object.assign({},loadMem().printPos||{});pp[S.board]=pos;saveMem({printPos:pp});advance('print')})},
+  showFitTest(){reopen('fit');S.sub='b';afterChange()},
+  keepNormal(){commit(()=>{S.folded.fit=true})},
+  foldPrint(){commit(()=>{S.folded.print=true})},
+  narrowerReview(){commit(()=>{S.fit.narrower=true;if(S.done.fit)S.done.fit.v=fitStepValue()})},
+  download(){if(S.buildFail){commit(()=>{S.buildErr=true});return}commit(()=>{S.buildErr=false;S.downloaded=true;S.note=null;go('after')});log('download');toast('Prototype: the 3MF would download now. No file is saved.')},
+  another(){const keepTest=TEST.on;S=fresh();HIST=[];initVisit();render()},
+  backReview(){commit(()=>{go('review')})},
+  stepRow(){}
+};
+function finishModelNoRender(){S.modelState='ok';const m=MODELS[S.model];S.done.model={v:`${+(m.W*S.scale).toFixed(2)} mm wide`,m:S.inches||S.tinyKept?'You chose':'Chosen for you'};enter('side')}
+function applyRemembered(){const m=loadMem();
+  if(m.use&&USES[m.use]){S.use=m.use;S.useMark='Remembered';S.done.use={v:USES[m.use].short,m:'Remembered'}}
+  const k=rememberedKind();if(k){S.layout=k;S.layoutMark='Remembered: your usual';S.hooks=[];S.edited=false;rebuildHooks();if(!S.broken.hooks&&!redHooks().length&&S.hooks.length)S.done.hooks={v:LAYOUTS[k].label,m:'Remembered'};else delete S.done.hooks}
+  const fb=(m.fitByBoard||{})[S.board];if(fb){S.fit={word:fb.word,value:fb.value,tested:!!fb.tested,date:fb.date,noBoard:false,mark:'Remembered',narrower:false};S.done.fit={v:fitStepValue(),m:'Remembered'}}
+  const pp=(m.printPos||{})[S.board];if(pp&&posList().includes(pp)){S.print.pos=pp;S.print.mark='Remembered';S.done.print={v:posLabel(pp),m:'Remembered'}}
+  for(const st of['use','hooks','fit','print'])if(!S.done[st]||S.broken[st])return enter(st);
+  enter('review')}
+function initVisit(){const mem=loadMem();
+  if(mem.board&&BOARDS[mem.board]){S.board=mem.board;S.ogType=mem.ogType||'Full';S.boardMark='Remembered';S.done.board={v:boardLabel(S.board),m:'Remembered'};S.returnVisit=true;S.reached.board=true;go('model');
+    if(mem.use&&USES[mem.use]){S.use=mem.use;S.useMark='Remembered'}
+    const fb=(mem.fitByBoard||{})[S.board];if(fb)S.fit={word:fb.word,value:fb.value,tested:!!fb.tested,date:fb.date,noBoard:false,mark:'Remembered',narrower:false};
+    const pp=(mem.printPos||{})[S.board];if(pp){S.print.pos=pp;S.print.mark='Remembered'}}}
+/* ====================== TEST MODE ====================== */
+const TM_MODELS={'flat back':'rack',cube:'cube',planted:'cup','narrow-topped':'holder'};
+function tmBase(board,model){TIMERS.forEach(clearTimeout);LOADIDX=null;S=fresh();HIST=[];S.board=board;S.boardMark='You chose';S.done.board={v:boardLabel(board),m:'You chose'};
+  S.model=model;S.file=MODELS[model].file;S.scale=1;S.modelState='ok';S.done.model={v:MODELS[model].W+' mm wide',m:'Chosen for you'};S.planted=TEST.trap;
+  STEPS.slice(0,3).forEach(s=>S.reached[s]=true)}
+function tmSided(){const sug=suggestion(S.model);S.side=sug?sug.face:'back';S.sideMark=sug?'Suggested, you agreed':'You chose';setPoseDefault();S.done.side={v:sideName(S.model,S.side),m:S.sideMark}}
+const TM={
+  Pose(){tmBase('skadis',TEST.model);enter('side')},
+  Layout(){tmBase('skadis',TEST.model==='cube'?'rack':TEST.model);S.planted=false;tmSided();S.done.hangs={v:hangsValue(),m:'Chosen for you'};S.reached.hangs=true;S.suggestTrap=TEST.trap;enter('use')},
+  Correction(){tmBase('skadis','rack');S.planted=false;S.side='front';S.sideMark='You chose';setPoseDefault();S.done.side={v:sideName('rack','front'),m:'You chose'};S.done.hangs={v:hangsValue(),m:'Chosen for you'};
+    S.use='pull';S.useMark='You chose';S.done.use={v:USES.pull.short,m:'You chose'};S.layout='lock';S.layoutMark='You chose';rebuildHooks();S.done.hooks={v:LAYOUTS.lock.label,m:'You chose'};
+    S.done.fit={v:'Normal · untested',m:'Chosen for you'};S.print.pos='side';S.print.mark='Chosen for you';S.done.print={v:posLabel('side'),m:'Chosen for you'};STEPS.forEach(s=>S.reached[s]=true);go('review')},
+  Fit(){tmBase('skadis',TEST.model==='cube'?'rack':TEST.model);S.planted=false;tmSided();S.done.hangs={v:hangsValue(),m:'Chosen for you'};S.use='pull';S.done.use={v:USES.pull.short,m:'You chose'};
+    S.layout='lock';S.layoutMark='You chose';rebuildHooks();if(!S.hooks.length){S.layout='top';rebuildHooks()}S.done.hooks={v:LAYOUTS[S.layout].label,m:'You chose'};STEPS.slice(0,7).forEach(s=>S.reached[s]=true);go('fit','b')}
+};
+const TA={
+  moment(a){TM[a]();TEST.moment=a;log('moment',a);afterChange()},
+  model(a){TEST.model=TM_MODELS[a];log('model',a);if(TEST.moment)TM[TEST.moment](),afterChange();else render()},
+  trap(){TEST.trap=!TEST.trap;S.planted=TEST.trap;if(S.step==='use'||S.step==='hooks')S.suggestTrap=TEST.trap;render()},
+  hint(){TEST.hint=!TEST.hint;render()},
+  reset(){localStorage.removeItem(MEMKEY);localStorage.removeItem(SESSKEY);TIMERS.forEach(clearTimeout);LOADIDX=null;S=fresh();HIST=[];TEST.moment=null;TEST.log=[];TEST.t0=performance.now();log('reset');render();toast('Visit reset: memory cleared.')},
+  savelog(){const blob=new Blob([JSON.stringify({saved:new Date().toISOString(),log:TEST.log},null,1)],{type:'application/json'});const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download='skadify-session-log.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)},
+  hollow(){if(!S.layout||!S.side){toast('Pick a layout first (or use Moment: Correction).');return}const P=placed(S);const h=coveredHoles(S,P).find(q=>q.hollow&&!S.hooks.some(k=>k.c===q.c&&k.r===q.r));
+    if(h){commit(()=>{S.hooks.push({c:h.c,r:h.r,by:'tool'})});log('trap','hollow');return}
+    const occ=new Set(S.hooks.map(keyOf));const f=coveredHoles(S,P).find(q=>!q.hollow&&!occ.has(keyOf(q)));if(!f){toast('No free hole under the part.');return}
+    commit(()=>{S.plantHollow=[[f.x-8,f.y-12],[f.x+8,f.y-12],[f.x+8,f.y+12],[f.x-8,f.y+12]];S.hooks.push({c:f.c,r:f.r,by:'tool'})});log('trap','hollow (planted)')},
+  inches(){if(!S.board)commit(()=>{setBoard('skadis')});if(S.step!=='model')commit(()=>go('model'));startLoad(FILES[4])},
+  unreadable(){if(!S.board)commit(()=>{setBoard('skadis')});if(S.step!=='model')commit(()=>go('model'));startLoad(FILES[7])},
+  leaky(){if(!S.board)commit(()=>{setBoard('skadis')});if(S.step!=='model')commit(()=>go('model'));startLoad(FILES[5])},
+  lost(){if(S.step==='fit'&&S.sub==='b'){localStorage.removeItem(SESSKEY);commit(()=>{S.lost=true})}else toast('Go to the fit test first (Moment: Fit).')},
+  buildfail(){S.buildFail=!S.buildFail;render()}
+};
+function renderTestBar(){const tb=$('#testbar');tb.hidden=!TEST.on;$('#testlink').textContent=TEST.on?'Close test mode':'Test mode';if(!TEST.on)return;
+  const pr=(c)=>`aria-pressed="${!!c}"`;const mname=Object.keys(TM_MODELS).find(k=>TM_MODELS[k]===TEST.model);
+  tb.innerHTML=`<b>Facilitator</b><span class="grp"><span class="lbl">Moment:</span>${['Pose','Layout','Correction','Fit'].map(m=>`<button data-tact="moment" data-arg="${m}" ${pr(TEST.moment===m)}>${m}</button>`).join('')}</span>
+  <span class="grp"><span class="lbl">Model:</span>${Object.keys(TM_MODELS).map(m=>`<button data-tact="model" data-arg="${m}" ${pr(mname===m)}>${m}</button>`).join('')}</span>
+  <span class="grp"><span class="lbl">Trap:</span><button data-tact="trap" ${pr(TEST.trap)}>${TEST.trap?'on':'off'}</button></span>
+  <span class="grp"><span class="lbl">Hint strip:</span><button data-tact="hint" ${pr(TEST.hint)}>${TEST.hint?'shown':'hidden'}</button></span>
+  <span class="grp"><span class="lbl">Plant:</span><button data-tact="hollow">Hook over a hollow</button><button data-tact="inches">Inches file</button><button data-tact="unreadable">Unreadable file</button><button data-tact="leaky">Leaky model</button><button data-tact="lost">Storage cleared</button><button data-tact="buildfail" ${pr(S.buildFail)}>Build fails</button></span>
+  <span class="grp"><button data-tact="reset">Reset visit</button><button data-tact="savelog">Save session log</button><span class="lbl">${TEST.log.length} events</span></span>`}
+/* ====================== RENDER ROOT ====================== */
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>{e.style.display='none'},2600)}
+function renderModal(){const r=$('#modalroot');if(!MODAL){r.innerHTML='';return}
+  if(MODAL==='forget')r.innerHTML=`<div class="modalbg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><h3 id="mt">Forget your board, fit and usual choices on this computer?</h3><div class="btnrow"><button class="primary" style="width:auto" data-act="forgetYes" data-k="m-yes">Forget them</button><button class="secondary" data-act="modalClose" data-k="m-no">Keep them</button></div></div></div>`;
+  else r.innerHTML=`<div class="modalbg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><h3 id="mt">Choose a file</h3><p class="small">Prototype: pick a pretend file. A real file dropped on the board is not opened; only its name is used.</p><ul class="filelist">${FILES.map((f,i)=>`<li><button data-act="pickFile" data-arg="${i}" data-k="file-${i}">${esc(f.name)}${f.note?` <span class="small">(${esc(f.note)})</span>`:''}</button></li>`).join('')}</ul><button class="secondary" data-act="modalClose" data-k="m-cancel">Cancel</button></div></div>`;
+  const fb=r.querySelector('button');if(fb&&!r.contains(document.activeElement))fb.focus()}
+function render(){const ae=document.activeElement;const fk=ae&&ae.dataset?ae.dataset.k:null;
+  renderTestBar();renderTop();renderSteps();$('#main').className=S.step==='hooks'&&S.sub==='a'?'wide-panel':'';renderView();renderPanel();renderModal();
+  const chrome=['#testbar','#top','#steps'].reduce((a,s)=>a+($(s).offsetHeight||0),0)+(document.querySelector('footer').offsetHeight||0);document.documentElement.style.setProperty('--chrome',chrome+'px');
+  const scr=S.step+':'+S.sub;
+  if(MODAL){}else if(scr!==LASTSCREEN){LASTSCREEN=scr;const h=$('#panel h2');if(h&&document.body.dataset.ready)h.focus({preventScroll:true});log('screen',scr)}
+  else if(fk){const el=document.querySelector(`[data-k="${CSS.escape(fk)}"]`);if(el&&!el.disabled)el.focus({preventScroll:true})}
+  if(S.step==='hooks'&&S.sub==='b')requestAnimationFrame(placeHookPop)}
+/* ====================== EVENTS ====================== */
+document.addEventListener('click',e=>{$('#tip').style.display='none';const t=e.target.closest('[data-tact]');if(t){TA[t.dataset.tact](t.dataset.arg,t);return}
+  if(MENU&&!e.target.closest('.chip')){MENU=false;render()}
+  const h=e.target.closest('[data-hole]');if(h&&S.step==='hooks'&&S.sub==='b'){log('hole',h.dataset.hole);A.hole(h.dataset.hole);return}
+  const el=e.target.closest('[data-act]');if(!el)return;if(el.tagName==='INPUT'&&el.type==='range')return;
+  const act=el.dataset.act;if(!A[act])return;if(el.tagName==='A')return;log('click',act+(el.dataset.arg?':'+el.dataset.arg:''));
+  if(el.tagName==='INPUT'&&el.type==='radio'){A[act](el.dataset.arg||el.value,el);return}
+  A[act](el.dataset.arg,el)});
+document.addEventListener('input',e=>{if(e.target.id==='fitrange'){const v=+e.target.value;S.fit.value=v;S.fit.word=fitWordFor(v);S.fit.tested=false;S.fit.mark='You chose';S.fit.noBoard=false;renderView();
+  const lab=e.target.closest('.adjust').querySelector('label');lab.innerHTML=`${S.board==='skadis'?'Hook width (mm)':'Slot fit (%)'}: <b>${S.board==='skadis'?v.toFixed(2):v.toFixed(1)}</b> (${fitWordFor(v)})`}});
+document.addEventListener('change',e=>{if(e.target.id==='fitrange'){const v=+e.target.value;HIST.push(clone(S));S.fit.value=v;afterChange()}});
+document.addEventListener('pointerover',e=>{const hv=e.target.closest('[data-hover]');
+  if(hv&&hv.dataset.hover==='board'&&HOVERBOARD!==hv.dataset.arg){HOVERBOARD=hv.dataset.arg;renderView()}
+  if(hv&&hv.dataset.hover==='faceView'){const fv=faceView(S.model,hv.dataset.arg);S.yaw=fv.yaw;S.pitch=fv.pitch;const g=$('#part3d');if(g)g.innerHTML=draw3D(S,{k:curK3()})}
+  const col=e.target.closest('[data-col]');if(col&&S.step==='hooks'&&S.sub==='a'&&PREVIEW!==col.dataset.col)setPreview(col.dataset.col);
+  const cell=e.target.closest('[data-cell]');if(cell&&TEST.on&&TEST.lastCell!==cell.dataset.cell){TEST.lastCell=cell.dataset.cell;log('over',cell.dataset.cell)}
+  const hole=e.target.closest('.hit');const tip=$('#tip');
+  if(hole&&S.step==='hooks'&&S.sub==='b'){const[c,r]=hole.dataset.hole.split(',').map(Number);const P=placed(S);const cv=coveredHoles(S,P).find(q=>q.c===c&&q.r===r);const at=S.hooks.findIndex(q=>q.c===c&&q.r===r);
+    tip.textContent=S.moveMode?(cv&&at<0?'Click: move the hook here':'Pick a free hole under your part'):at>=0?'Click: move or remove this hook':cv?'Click: add a hook here':'Not under your part';tip.style.display='block'}
+  else if(!e.target.closest('.hit'))tip.style.display='none'});
+document.addEventListener('pointermove',e=>{const tip=$('#tip');if(tip.style.display==='block'){tip.style.left=(e.clientX+14)+'px';tip.style.top=(e.clientY+12)+'px'}});
+document.addEventListener('pointerout',e=>{const hv=e.target.closest('[data-hover="board"]');if(hv&&!(e.relatedTarget&&hv.contains(e.relatedTarget))){HOVERBOARD=null;renderView()}
+  const tbl=e.target.closest('.tblwrap');if(tbl&&!(e.relatedTarget&&tbl.contains(e.relatedTarget))&&PREVIEW&&document.activeElement.closest&&!document.activeElement.closest('.tblwrap'))setPreview(null)});
+document.addEventListener('focusin',e=>{const col=e.target.closest('[data-col]');if(col&&S.step==='hooks'&&S.sub==='a')setPreview(col.dataset.col);
+  const hv=e.target.closest('[data-hover="faceView"]');if(hv){const fv=faceView(S.model,hv.dataset.arg);S.yaw=fv.yaw;S.pitch=fv.pitch;const g=$('#part3d');if(g)g.innerHTML=draw3D(S,{k:curK3()})}});
+function setPreview(k){PREVIEW=k;renderView();document.querySelectorAll('table.cmp [data-col]').forEach(c=>{if(c.tagName==='TD'||c.tagName==='TH')c.classList.toggle('col-hot',c.dataset.col===k)})}
+function curK3(){const m=MODELS[S.model];const R=Math.hypot(m.W,m.H,m.D)*S.scale*0.62;return S.scale*(S.scale<0.2?Math.min(60/R,40):1)}
+/* drag to turn (Side) and drag the TOP arrow (Hangs) */
+let DRAG=null;
+document.addEventListener('pointerdown',e=>{const v=e.target.closest('#view');if(!v)return;
+  if(S.step==='side'){DRAG={kind:'turn',x:e.clientX,y:e.clientY,moved:false,face:e.target.dataset.face,yaw:S.yaw,pitch:S.pitch};v.setPointerCapture(e.pointerId);e.preventDefault()}
+  else if(S.step==='hangs'&&e.target.closest('#toparrow')){DRAG={kind:'top',x:e.clientX,y:e.clientY};v.setPointerCapture(e.pointerId);e.preventDefault()}});
+document.addEventListener('pointermove',e=>{if(!DRAG)return;const dx=e.clientX-DRAG.x,dy=e.clientY-DRAG.y;
+  if(DRAG.kind==='turn'){if(Math.hypot(dx,dy)>4)DRAG.moved=true;if(DRAG.moved){S.yaw=DRAG.yaw+dx*0.6;S.pitch=Math.max(-85,Math.min(85,DRAG.pitch-dy*0.6));const g=$('#part3d');if(g)g.innerHTML=draw3D(S,{k:curK3()})}}});
+document.addEventListener('pointerup',e=>{if(!DRAG)return;const d=DRAG;DRAG=null;
+  if(d.kind==='turn'){if(!d.moved&&d.face){log('face',d.face);A.pickSide(d.face)}else if(d.moved)log('drag-turn')}
+  else if(d.kind==='top'){const v=$('#view');const pt=v.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;const p=pt.matrixTransform(v.getScreenCTM().inverse());const P=placed(S);
+    const dx=p.x-P.cx,dy=p.y-P.cy;if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<8)return;let t=0;
+    if(Math.abs(dx)>Math.abs(dy))t=dx>0?-90:90;else if(dy>0)t=180;if(t){log('drag-top',t);A.turn(String(t))}}});
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)){e.preventDefault();undo();return}
+  if(e.key==='Escape'){if(MODAL){MODAL=null;render();return}if(MENU){MENU=false;render();return}if(S.moveMode){A.cancelMove();return}}
+  if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+  if(S.step==='board'&&!MODAL&&['1','2','3'].includes(e.key)){A.pickBoard(BOARD_KEYS[+e.key-1]);return}
+  if(e.target.id==='toparrow'){const m={ArrowLeft:'-90',ArrowRight:'90',ArrowDown:'180'}[e.key];if(m){e.preventDefault();A.turn(m)}}});
+/* file drop: only the name is used, the file is never read */
+document.addEventListener('dragover',e=>{const w=e.target.closest('#viewwrap');if(w&&(S.step==='model'||S.step==='board')){e.preventDefault();w.classList.add('drop')}});
+document.addEventListener('dragleave',e=>{const w=e.target.closest('#viewwrap');if(w)w.classList.remove('drop')});
+document.addEventListener('drop',e=>{const w=e.target.closest('#viewwrap');if(!w)return;e.preventDefault();w.classList.remove('drop');const f=e.dataTransfer.files[0];if(!f)return;
+  if(!S.board&&!S.pendBoard){toast('Pick your board first.');return}if(S.step==='board')commit(()=>{setBoard(S.pendBoard||S.board);S.pendBoard=null;go('model')});
+  startLoad(/\.(stl|3mf)$/i.test(f.name)?{name:f.name,model:'rack'}:{name:f.name,model:null,unreadable:true})});
+window.addEventListener('resize',()=>{if(S.step==='hooks'&&S.sub==='b')placeHookPop()});
+/* ====================== INIT ====================== */
+(function init(){let restored=false;try{const s=localStorage.getItem(SESSKEY);if(s){S=Object.assign(fresh(),JSON.parse(s));restored=true}}catch(e){}
+  if(!restored)initVisit();if(/[?&]fast\b/.test(location.search))FAST=true;render();document.body.dataset.ready='1';if(restored)toast('Back where you left off: the fit test.')})();
+</script>
+</body>
+</html>
