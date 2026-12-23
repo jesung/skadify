@@ -24,6 +24,10 @@ serve<GeomOps>(scope, {
   'coupon.build': session.coupon,
   'pick.ray': session.ray,
   'analyze.planeAt': session.planeAt,
+  'analyze.surfaces': session.surfaces,
+  'analyze.surfaceAt': session.surfaceAt,
+  'build.removal': session.removal,
+  'session.removeMount': session.removeMount,
 
   // The self-test's worker row: a worker takes its CSP from its own response headers (§2.3).
   'probe.network': async () => ({

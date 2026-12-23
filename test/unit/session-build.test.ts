@@ -12,7 +12,7 @@ import { createSession } from '../../src/workers/session';
 import { NO_PACE } from '../../src/geom/pace';
 import { SUPPORT_MARGIN } from '../../src/geom/tolerances';
 import { Arena, manifold, toManifold } from '../../src/geom/manifoldBridge';
-import { binaryStl, slab } from '../fixtures/gen';
+import { binaryStl, objFile, slab, withOldHooks, withOldHooksTwoBodies } from '../fixtures/gen';
 
 const builds = vi.hoisted(() => vi.fn());
 vi.mock('../../src/build/apply', async (importOriginal) => {
@@ -113,6 +113,74 @@ describe('workers/session: build.apply, export.encode, coupon.build', () => {
     } finally {
       arena.dispose();
     }
+  });
+
+  it('17. the 3MF names the removal (§8.3, owner decision 20)', async () => {
+    const SAID = ' · old connectors removed';
+    const names = async (bytes: Uint8Array): Promise<string[]> => (await parse3mf(bytes, LIMITS, NO_PACE)).bodies.map((b) => b.name);
+    const spread = { ...build, placement: { ...GOLDEN, params: { spacing: 0.3 } } };
+    /** A session holding `withOldHooksTwoBodies()` with the slab's old connectors cut off and the frame set. The cube
+     *  is left out, so the frame is the slab's and GOLDEN fits; it is written to the file all the same. */
+    const cleaned = async () => {
+      const { mesh, bodies } = await withOldHooksTwoBodies();
+      const session = createSession();
+      await session.load({ file: objFile(mesh, bodies).slice().buffer, name: 'two.obj' }, ctx());
+      await session.setBodies({ included: [true, false] }, ctx());
+      await session.removeMount({ plane }, ctx());
+      await session.setFrame({ ...frame, pad: null }, ctx());
+      return session;
+    };
+    const session = await cleaned();
+    expect(session.current()?.removed).toEqual({ bodies: [0] });
+    // The cut body says so; the cube, which was not cut, is named as it was.
+    const first = await session.encode(request({ baseName: 'two.obj' }), ctx());
+    expect(await names(first.bytes)).toEqual([`Slab${SAID}`, 'Box']);
+    expect(first.fileName).toBe('two-skadis-hook.3mf');
+    // Spread, the Spacing suffix follows it on every object.
+    expect(await names((await session.encode(request({ baseName: 'two.obj', build: spread }), ctx())).bytes)).toEqual([`Slab${SAID} · Spacing +0.3%`, 'Box · Spacing +0.3%']);
+    // Equal requests give equal bytes, from the kept build and from a session that ran the removal again.
+    const same = await session.encode(structuredClone(request({ baseName: 'two.obj' })), ctx());
+    expect(Buffer.from(same.bytes).equals(Buffer.from(first.bytes))).toBe(true);
+    const again = await (await cleaned()).encode(request({ baseName: 'two.obj' }), ctx());
+    expect(Buffer.from(again.bytes).equals(Buffer.from(first.bytes))).toBe(true);
+    // A replayed model (a respawn) names it too: the note rides the model.
+    const replayed = createSession();
+    await replayed.load({ model: structuredClone(session.current() as NonNullable<ReturnType<typeof session.current>>) }, ctx());
+    await replayed.setFrame({ ...frame, pad: null }, ctx());
+    expect(Buffer.from((await replayed.encode(request({ baseName: 'two.obj' }), ctx())).bytes).equals(Buffer.from(first.bytes))).toBe(true);
+
+    // The download loaded back, its new hooks cut off again: a name that has the suffix keeps one.
+    const back = createSession();
+    const reloaded = await back.load({ file: first.bytes.slice().buffer, name: 'two-skadis-hook.3mf' }, ctx());
+    expect(reloaded.bodies.map((b) => b.name)).toEqual([`Slab${SAID}`, 'Box']);
+    await back.setBodies({ included: [true, false] }, ctx());
+    expect((await back.removal({ plane }, ctx())).pieces).toBe(4);
+    await back.removeMount({ plane }, ctx());
+    await back.setFrame({ ...frame, pad: null }, ctx());
+    expect(await names((await back.encode(request({ build: spread }), ctx())).bytes)).toEqual([`Slab${SAID} · Spacing +0.3%`, 'Box · Spacing +0.3%']);
+    expect(await names((await back.encode(request(), ctx())).bytes)).toEqual([`Slab${SAID}`, 'Box']);
+
+    // An STL has no names: its bytes carry no word of the removal.
+    const stl = await session.encode(request({ baseName: 'two.obj', format: 'stl' }), ctx());
+    const text = new TextDecoder('latin1').decode(stl.bytes);
+    expect(text).not.toContain('removed');
+    expect(text).not.toContain('Slab');
+    // The slab with its new hooks (withSkadisHooks's 868 triangles) and the cube's 12.
+    expect((await parseStl(stl.bytes, 1e6, NO_PACE)).mesh.indices.length / 3).toBe(868 + 12);
+
+    // One body from an STL: its name as for a slab never cut, and the words after it.
+    const bare = createSession();
+    await bare.load({ file: binaryStl(await slab()).slice().buffer, name: 'hooked.stl' }, ctx());
+    await bare.setFrame({ ...frame, pad: null }, ctx());
+    const uncut = await names((await bare.encode(request(), ctx())).bytes);
+    expect(uncut).toHaveLength(1);
+    expect(uncut[0]).not.toContain('removed');
+    const hooked = createSession();
+    await hooked.load({ file: binaryStl(await withOldHooks()).slice().buffer, name: 'hooked.stl' }, ctx());
+    await hooked.removeMount({ plane }, ctx());
+    await hooked.setFrame({ ...frame, pad: null }, ctx());
+    const cut = await names((await hooked.encode(request(), ctx())).bytes);
+    expect(cut).toEqual([`${uncut[0]}${SAID}`]);
   });
 
   it('writes a build bound to an orientation only in that orientation (owner decision 32)', async () => {

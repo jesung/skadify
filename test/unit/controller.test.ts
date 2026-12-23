@@ -664,6 +664,19 @@ class FakeGeomWorker implements WorkerLike {
         if (!this.session) throw new AppError('internal', 'No model is loaded.');
         return { ...candidateOf(42), source: 'picked', plane: { n: [1, 0, 0], d: 1 } };
       },
+      // The removal ops (§8.3) have no caller on main until R1a2.
+      'analyze.surfaces': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
+      'analyze.surfaceAt': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
+      'build.removal': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
+      'session.removeMount': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
       'probe.network': () => ({ fetchBlocked: true }),
       'smoke.manifold': async () => {
         if (!this.fatalSmoke) return { volume: 1000 };

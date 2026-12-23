@@ -1,9 +1,42 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { TriMesh } from '../../src/geom/types';
 import { createSession } from '../../src/workers/session';
-import { big, bigMesh, binOnPlate, box, boundsOf, cubby, cup, gridCube, gussetShelf, inches, notchSlab, open, roundDish, shelfLip, slab, solidOf, soup, topHeavy, tray, trayDrafted, trayShallow, traySquare, twoBodies } from '../fixtures/gen';
+import {
+  big,
+  bigMesh,
+  binOnPlate,
+  box,
+  boundsOf,
+  cubby,
+  cup,
+  gridCube,
+  gussetShelf,
+  inches,
+  notchSlab,
+  oldHooksBridging,
+  oldHooksBridgingLoose,
+  open,
+  roundDish,
+  shelfLip,
+  slab,
+  solidOf,
+  soup,
+  topHeavy,
+  tray,
+  trayDrafted,
+  trayShallow,
+  traySquare,
+  twoBodies,
+  withOldHooks,
+  withOldHooksLip,
+  withOldHooksRough,
+  withOldHooksShells,
+  withOldHooksTwoBodies,
+} from '../fixtures/gen';
+import { withSkadisHooks } from './mountFixtures';
 import { holdOutParts, zooParts } from '../fixtures/zoo';
 
 /** Edges used other than exactly once in each direction: none for a closed, consistently wound mesh. */
@@ -65,6 +98,107 @@ describe('test fixtures (DESIGN §11.1)', () => {
     const solid = await solidOf(mesh);
     expect(solid).toMatchObject({ status: 'NoError', components: 1 });
     expect(solid.volume).toBeCloseTo(volume, 2);
+  });
+
+  // The parts that already have connectors (§8.3). `past` is the volume past the wall n = −Y, d = 10.
+  it.each([
+    ['withOldHooks', withOldHooks, 76, { min: [-50, -20.6, -30], max: [50, 10, 30] }, 121538.24, 1538.24],
+    ['withOldHooksLip', withOldHooksLip, 84, { min: [-50, -20.6, -30], max: [50, 10, 30] }, 126338.24, 6338.24],
+    ['oldHooksBridging', oldHooksBridging, 60, { min: [-50, -16, -30], max: [50, 10, 30] }, 99360, 3360],
+    ['withOldHooksRough', async () => withOldHooksRough(), 218, { min: [-50, -20.6, -30], max: [50, 10, 30] }, 121524.38, 1524.38],
+    ['withSkadisHooks', withSkadisHooks, 868, { min: [-50, -19.8, -30], max: [50, 10, 30] }, 120969.42, 969.42],
+  ])('%s has its bounds and is one closed solid', async (name, make, triangles, bounds, volume, past) => {
+    const mesh = await make();
+    expect(mesh.indices.length / 3).toBe(triangles);
+    const got = boundsOf(mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo(bounds.min[k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo(bounds.max[k] ?? NaN, 4);
+    }
+    expect(unpairedEdges(mesh)).toEqual([]);
+    const solid = await solidOf(mesh);
+    expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+    expect(solid.volume).toBeCloseTo(volume, 2);
+    // What stands past the wall: the part less its 100 × 20 × 60 slab (the bridging blocks: two of 40 × 20 × 60).
+    expect(solid.volume - (name === 'oldHooksBridging' ? 96_000 : 120_000)).toBeCloseTo(past, 2);
+  });
+
+  it('the old-connector fixtures of several shells or bodies', async () => {
+    // One body of two components, the loose cube wholly past the wall (y ≤ −30).
+    const loose = await oldHooksBridgingLoose();
+    expect(loose.indices.length / 3).toBe(72);
+    expect(boundsOf(loose)).toEqual({ min: [-50, -40, -30], max: [50, 10, 30] });
+    expect(await solidOf(loose)).toMatchObject({ status: 'NoError', components: 2, volume: expect.closeTo(100_360, 2) });
+    // Five closed shells, the connectors' 0.6 mm into the slab: their volumes add to the union's and the overlaps.
+    const shells = await withOldHooksShells();
+    expect(shells.indices.length / 3).toBe(60);
+    expect(unpairedEdges(shells)).toEqual([]);
+    expect(boundsOf(shells)).toEqual(boundsOf(await withOldHooks()));
+    const overlap = 0.6 * 4.6 * (12 + 12 + 8 + 8);
+    expect(await solidOf(shells)).toMatchObject({ status: 'NoError', components: 5, volume: expect.closeTo(121_538.24 + overlap, 2) });
+    // withOldHooks's triangles, then the cube: twoBodies' cube by default, `gap` beside the slab when given.
+    const two = await withOldHooksTwoBodies();
+    expect(two.bodies).toEqual([{ name: 'Slab', triStart: 0, triCount: 76 }, { name: 'Box', triStart: 76, triCount: 12 }]);
+    expect(two.mesh.indices.subarray(0, 3 * 76)).toEqual((await withOldHooks()).indices);
+    /** The coordinates of the triangles from `from` on, nine per triangle. */
+    const coords = ({ positions, indices }: TriMesh, from: number): number[] => [...indices.subarray(3 * from)].flatMap((v) => [...positions.subarray(3 * v, 3 * v + 3)]);
+    expect(coords(two.mesh, 76)).toEqual(coords(await twoBodies(), 12));
+    const near = await withOldHooksTwoBodies(0.01);
+    const xs = coords(near.mesh, 76).filter((_, k) => k % 3 === 0);
+    expect(Math.min(...xs)).toBeCloseTo(50.01, 5);
+    expect(Math.max(...xs)).toBeCloseTo(70.01, 5);
+  });
+
+  it('withOldHooksRough: a wall flat only to tolerance, made without manifold-3d', async () => {
+    const mesh = withOldHooksRough();
+    const { positions: P, indices: I } = mesh;
+    // The wall: the triangles whose vertices all lie within 0.03 of y = −10.
+    const sum = [0, 0, 0];
+    let [worst, highest, lowest, wall] = [0, -Infinity, Infinity, 0];
+    const moved = new Set<number>();
+    for (let t = 0; t < I.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((j) => [...P.subarray(3 * (I[t + j] ?? 0), 3 * (I[t + j] ?? 0) + 3)]) as [number[], number[], number[]];
+      if (![a, b, c].every((v) => Math.abs((v[1] ?? 0) + 10) < 0.031)) continue;
+      const [u, v] = [b.map((x, k) => x - (a[k] ?? 0)), c.map((x, k) => x - (a[k] ?? 0))];
+      const n = [0, 1, 2].map((k) => ((u[(k + 1) % 3] ?? 0) * (v[(k + 2) % 3] ?? 0) - (u[(k + 2) % 3] ?? 0) * (v[(k + 1) % 3] ?? 0)) / 2);
+      n.forEach((x, k) => (sum[k] = (sum[k] ?? 0) + x));
+      worst = Math.max(worst, (Math.acos(-(n[1] ?? 0) / Math.hypot(...n)) * 180) / Math.PI);
+      for (const p of [a, b, c]) {
+        highest = Math.max(highest, -(p[1] ?? 0));
+        lowest = Math.min(lowest, -(p[1] ?? 0));
+        moved.add(p[1] ?? 0);
+      }
+      wall++;
+    }
+    expect(wall).toBe(136);
+    // Every wall triangle within 0.7° of −Y (the plan's bound; 0.51° as built), no two vertices of it level.
+    expect(worst).toBeLessThan(0.7);
+    expect(worst).toBeCloseTo(0.5095, 3);
+    expect([...moved].sort()).toEqual([Math.fround(-10.03), Math.fround(-9.97)].sort());
+    expect(highest).toBeCloseTo(10.03, 5);
+    expect(lowest).toBeCloseTo(9.97, 5);
+    // The wall's mean normal is −Y: 5816 mm² of it, nothing sideways.
+    expect(sum[0]).toBeCloseTo(0, 4);
+    expect(sum[2]).toBeCloseTo(0, 4);
+    expect(-(sum[1] ?? 0)).toBeCloseTo(5816, 3);
+    // The connectors' roots: the left peg and tab on the wall's highest vertices, the right ones on a low spot.
+    const rootYs = (side: number): number[] => {
+      const ys = new Set<number>();
+      for (let q = 0; q < P.length; q += 3) {
+        const [x, y, z] = [P[q] ?? 0, P[q + 1] ?? 0, P[q + 2] ?? 0];
+        if (Math.abs(Math.abs(x - side * 40) - 2.3) < 1e-4 && [14, 26, -24, -16].includes(z) && Math.abs(y + 10) < 0.031) ys.add(y);
+      }
+      return [...ys];
+    };
+    expect(rootYs(-1)).toEqual([Math.fround(-10.03)]);
+    expect(rootYs(1)).toEqual([Math.fround(-9.97)]);
+  });
+
+  it('gen.ts builds the old connectors itself: it imports nothing of src/systems', () => {
+    const source = readFileSync(new URL('../fixtures/gen.ts', import.meta.url), 'utf8');
+    const imports = [...source.matchAll(/^(?:import|export)\b[^;]*?from\s+'([^']+)'/gm)].map((m) => m[1] ?? '');
+    expect(imports.length).toBeGreaterThan(2);
+    expect(imports.filter((from) => from.includes('/systems'))).toEqual([]);
   });
 
   it('the orientation zoo: 19 parts and 6 held out, each one closed solid', async () => {

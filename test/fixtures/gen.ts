@@ -243,6 +243,131 @@ export async function holderBodies(): Promise<{ mesh: TriMesh; bodies: Pick<Body
   return { mesh: join(arms, plate), bodies: [{ name: 'Arms', triStart: 0, triCount: n }, { name: 'Plate', triStart: n, triCount: plate.indices.length / 3 }] };
 }
 
+// Parts that already have connectors (DESIGN §8.3, §11.1): plain boxes on `slab`'s −Y face, modelled here and not by
+// src/systems, so what removes them is not tested against our own hook.
+
+/** The old connectors' boxes: two pegs 4.6 (X) × 12 (Z) at (±40, +20) reaching 10.6 past the −Y face (y = −10), and two
+ *  tabs 4.6 × 8 at (±40, −20) reaching 5, each fused 0.6 into the slab. */
+function oldHookBoxes(top: ManifoldToplevel, keep: (m: Manifold) => Manifold): Manifold[] {
+  const piece = (x: number, z: number, h: number, reach: number): Manifold => boxAt(top, keep, [4.6, reach + 0.6, h], [x - 2.3, -10 - reach, z - h / 2]);
+  return [piece(-40, 20, 12, 10.6), piece(40, 20, 12, 10.6), piece(-40, -20, 8, 5), piece(40, -20, 8, 5)];
+}
+
+/**
+ * `slab` with old connectors on its back (`oldHookBoxes`), one solid: 76 triangles, bbox (−50, −20.6, −30)–(50, 10, 30),
+ * volume 121 538.24. Past the wall (n = −Y, d = 10) stand 1 538.24 mm³ in four pieces on roots of 184 mm² together, so
+ * the flat wall is 5 816 mm². Rotated by `rotateDeg` (manifold's rotate).
+ */
+export function withOldHooks(rotateDeg: Vec3 = [0, 0, 0]): Promise<TriMesh> {
+  return meshOf((top, keep) => keep(oldHookBoxes(top, keep).reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([100, 20, 60], true))).rotate(rotateDeg)));
+}
+
+/**
+ * `withOldHooks` and a lip 100 (X) × 6 (Z) along the back's bottom edge (z ∈ [−30, −24]) reaching 8 past the wall: a
+ * real feature a plane cut takes with the connectors. The tabs stand on the lip's top face, so past the wall there are
+ * three pieces (the two pegs; the lip with both tabs), 6 338.24 mm³.
+ */
+export function withOldHooksLip(): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    [...oldHookBoxes(top, keep), boxAt(top, keep, [100, 8.6, 6], [-50, -18, -30])].reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/**
+ * Two 40 × 20 × 60 blocks 20 apart (x ∈ [−50, −10] and [10, 50]; their common back n = −Y, d = 10) joined only by a bar
+ * standing past that back: a span x ∈ [−30, 30], y ∈ [−16, −11], z ∈ [−5, 5] on two feet (y ∈ [−12, −9.4]) fused 0.6
+ * into the blocks. One solid; without what stands past the back it is two.
+ */
+export function oldHooksBridging(): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    [
+      boxAt(top, keep, [40, 20, 60], [-50, -10, -30]),
+      boxAt(top, keep, [40, 20, 60], [10, -10, -30]),
+      boxAt(top, keep, [60, 5, 10], [-30, -16, -5]),
+      boxAt(top, keep, [18, 2.6, 10], [-30, -12, -5]),
+      boxAt(top, keep, [18, 2.6, 10], [12, -12, -5]),
+    ].reduce((a, b) => keep(a.add(b))),
+  );
+}
+
+/** `oldHooksBridging` and, in the same body, a loose 10 mm cube wholly past the back (y ∈ [−40, −30]): two components,
+ *  one with nothing on the kept side. */
+export async function oldHooksBridgingLoose(): Promise<TriMesh> {
+  return join(await oldHooksBridging(), translated(gridCube(1, 10), [0, -35, 0]));
+}
+
+/**
+ * `withOldHooks`'s 76 triangles, then a 20 mm cube `gap` mm beside the slab's +X face (centred at (60 + gap, 0, 0); at
+ * the default 30 it is `twoBodies`' cube at x = 90), as bodies `Slab` and `Box` (`bodies`, for objFile). At 0.01 the
+ * cube is a neighbour closer to the slab than any seam a repair after the cut could close.
+ */
+export async function withOldHooksTwoBodies(gap = 30): Promise<{ mesh: TriMesh; bodies: Pick<Body, 'name' | 'triStart' | 'triCount'>[] }> {
+  const a = await withOldHooks();
+  const b = await meshOf(({ Manifold }, keep) => keep(keep(Manifold.cube([20, 20, 20], true)).translate([60 + gap, 0, 0])));
+  const n = a.indices.length / 3;
+  return { mesh: join(a, b), bodies: [{ name: 'Slab', triStart: 0, triCount: n }, { name: 'Box', triStart: n, triCount: b.indices.length / 3 }] };
+}
+
+/** `withOldHooks`'s five boxes concatenated, not unioned: one body of five closed shells, the connectors' overlapping
+ *  the slab by their 0.6 (60 triangles; apply.ts's D5 case). */
+export async function withOldHooksShells(): Promise<TriMesh> {
+  const shells: TriMesh[] = [await slab()];
+  for (const k of [0, 1, 2, 3]) shells.push(await meshOf((top, keep) => oldHookBoxes(top, keep)[k] as Manifold));
+  return shells.reduce(join);
+}
+
+/**
+ * `withOldHooks` with a wall that is flat only to tolerance, built by hand (no manifold-3d, so the wall's triangles
+ * are these): the −Y wall is a grid on the lines x = ±50, ±42.3, ±37.7, ±30, ±20, ±10, 0 and z = −30, −24, −16, 0, 14,
+ * 26, 30 (the connectors' edges among them), and each grid vertex is moved along Y by ±0.03 in a fixed pattern,
+ * sign(x line) · sign(z line), which changes sign only across cells 7.7 mm or wider. The connectors stand on their
+ * four grid vertices: the left peg and tab on the wall's highest (y = −10.03), the right ones on a low spot (y =
+ * −9.97), so a cut through the wall's highest vertices leaves a 0.06 stub of each of those two. One closed solid, 218
+ * triangles, volume 121 524.38; every wall triangle is within 0.7° of −Y (0.51° at most), and the wall's mean normal
+ * is −Y exactly: the pattern is the same along both edges of each pair of opposite edges and around each connector.
+ */
+export function withOldHooksRough(): TriMesh {
+  const X = [-50, -42.3, -37.7, -30, -20, -10, 0, 10, 20, 30, 37.7, 42.3, 50];
+  const Z = [-30, -24, -16, 0, 14, 26, 30];
+  const SX = [1, -1, -1, 1, -1, 1, -1, 1, -1, 1, 1, 1, 1];
+  const SZ = [1, 1, 1, -1, 1, 1, 1];
+  const [nx, nz] = [X.length - 1, Z.length - 1];
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const vertex = (x: number, y: number, z: number): number => positions.push(x, y, z) / 3 - 1;
+  const wall = X.map((x, i) => Z.map((z, j) => vertex(x, -10 + 0.03 * (SX[i] ?? 0) * (SZ[j] ?? 0), z)));
+  const w = (i: number, j: number): number => wall[i]?.[j] ?? 0;
+  const tri = (a: number, b: number, c: number): void => void indices.push(a, b, c);
+  const quad = (a: number, b: number, c: number, d: number): void => (tri(a, b, c), tri(a, c, d));
+  // [x cell, z cell, reach]: the pegs in z ∈ [14, 26], the tabs in z ∈ [−24, −16], at x ∈ ±[37.7, 42.3].
+  const pieces = [[1, 4, 10.6], [10, 4, 10.6], [1, 1, 5], [10, 1, 5]] as const;
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) if (!pieces.some(([pi, pj]) => pi === i && pj === j)) quad(w(i, j), w(i + 1, j), w(i + 1, j + 1), w(i, j + 1));
+  }
+  for (const [i, j, reach] of pieces) {
+    const [r00, r10, r11, r01] = [w(i, j), w(i + 1, j), w(i + 1, j + 1), w(i, j + 1)];
+    const tip = (ii: number, jj: number): number => vertex(X[ii] ?? 0, -10 - reach, Z[jj] ?? 0);
+    const [t00, t10, t11, t01] = [tip(i, j), tip(i + 1, j), tip(i + 1, j + 1), tip(i, j + 1)];
+    quad(t00, t10, t11, t01); // the tip, −Y
+    quad(r00, r10, t10, t00); // −Z
+    quad(r01, t01, t11, r11); // +Z
+    quad(r00, t00, t01, r01); // −X
+    quad(r10, r11, t11, t10); // +X
+  }
+  // The front, and the four sides as fans from a front corner over the wall's edge vertices.
+  const [f00, f10, f11, f01] = [vertex(-50, 10, -30), vertex(50, 10, -30), vertex(50, 10, 30), vertex(-50, 10, 30)];
+  quad(f00, f01, f11, f10);
+  tri(f00, f10, w(nx, 0));
+  for (let i = nx - 1; i >= 0; i--) tri(f00, w(i + 1, 0), w(i, 0));
+  tri(f01, w(nx, nz), f11);
+  for (let i = 0; i < nx; i++) tri(f01, w(i, nz), w(i + 1, nz));
+  tri(f00, w(0, nz), f01);
+  for (let j = 0; j < nz; j++) tri(f00, w(0, j), w(0, j + 1));
+  tri(f10, f11, w(nx, nz));
+  for (let j = 0; j < nz; j++) tri(f10, w(nx, j + 1), w(nx, j));
+  return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+}
+
 /** The mesh moved by `d` (float32). */
 export function translated({ positions, indices }: TriMesh, d: Vec3): TriMesh {
   return { positions: positions.map((x, i) => x + (d[i % 3] ?? 0)), indices };

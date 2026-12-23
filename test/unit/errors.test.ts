@@ -8,7 +8,7 @@ import { AppError } from '../../src/rpc/protocol';
 describe('app/errors', () => {
   it('has a message and an action for every code', () => {
     const entries = Object.entries(ERROR_TEXT);
-    expect(entries).toHaveLength(17);
+    expect(entries).toHaveLength(18);
     for (const [code, { message, action }] of entries) {
       expect(message, code).not.toBe('');
       expect(action, code).not.toBe('');

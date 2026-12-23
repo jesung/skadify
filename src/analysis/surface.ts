@@ -1,0 +1,267 @@
+// The flat surface a part's old connectors stand on (DESIGN §8.3): the wall under a picked triangle, fitted so that a
+// cut on its plane shaves none of it, and the card's list of walls with something sticking out of them. Pure and
+// paced, no manifold-3d. Not detection (§8.1): nothing here runs unasked, and every answer is previewed before a cut.
+import { adjacency } from '../geom/adjacency';
+import { triNormal } from '../geom/contact';
+import { PACE_EVERY, type Pace } from '../geom/pace';
+import { BEHIND_DIST, MIN_WALL_AREA, SURFACE_LEVEL, SURFACE_MIN_DEPTH, SURFACE_NORMALS, SURFACES, WALL_DEG, WALL_DIST } from '../geom/tolerances';
+import { triData, type TriData } from '../geom/triData';
+import type { MarkedSurface, TriMesh, Vec3 } from '../geom/types';
+
+type Soup = Pick<TriMesh, 'positions' | 'indices' | 'bodyOfTri'>;
+
+const DEG = Math.PI / 180;
+const WALL_COS = Math.cos(WALL_DEG * DEG);
+/** §8.3 the list's repeats: two fits are one surface when their normals are within this (degrees) and their offsets
+ *  within WALL_DIST. */
+const SAME_DEG = 1;
+/** §8.3 the list: a surface with more than this share of the included area beyond it is a section through the part. */
+const MAX_BEYOND = 0.5;
+/** §8.3 the list's normal cells: 1° wide on each face of the cube map, −45° to 45°. */
+const CELLS = 91;
+
+/** What every fit on one model state shares: the triangles' normals and areas, their edge neighbours, and which are included. */
+interface Basis {
+  mesh: Soup;
+  tris: Uint32Array;
+  data: TriData;
+  neighbors: Int32Array;
+  included: Uint8Array;
+}
+
+async function basisOf(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<Basis> {
+  const data = await triData(mesh, pace);
+  const { neighbors } = await adjacency(mesh.indices, mesh.positions.length / 3, mesh.bodyOfTri ?? null, pace);
+  const included = new Uint8Array(mesh.indices.length / 3);
+  for (let k = 0; k < tris.length; k++) included[tris[k] ?? 0] = 1;
+  return { mesh, tris, data, neighbors, included };
+}
+
+/** Sums of triangles in float64: Σ area · normal (the vector area), Σ area · centroid, Σ area. */
+class Sums {
+  readonly normal: Vec3 = [0, 0, 0];
+  readonly centre: Vec3 = [0, 0, 0];
+  area = 0;
+
+  add({ positions: P, indices: I }: Soup, t: number): void {
+    const [a, b, c] = [3 * (I[3 * t] ?? 0), 3 * (I[3 * t + 1] ?? 0), 3 * (I[3 * t + 2] ?? 0)];
+    const [ax, ay, az] = [P[a] ?? 0, P[a + 1] ?? 0, P[a + 2] ?? 0];
+    const [bx, by, bz] = [P[b] ?? 0, P[b + 1] ?? 0, P[b + 2] ?? 0];
+    const [cx, cy, cz] = [P[c] ?? 0, P[c + 1] ?? 0, P[c + 2] ?? 0];
+    const [ux, uy, uz, vx, vy, vz] = [bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az];
+    const [x, y, z] = [(uy * vz - uz * vy) / 2, (uz * vx - ux * vz) / 2, (ux * vy - uy * vx) / 2];
+    const area = Math.hypot(x, y, z);
+    this.normal[0] += x;
+    this.normal[1] += y;
+    this.normal[2] += z;
+    this.centre[0] += (area * (ax + bx + cx)) / 3;
+    this.centre[1] += (area * (ay + by + cy)) / 3;
+    this.centre[2] += (area * (az + bz + cz)) / 3;
+    this.area += area;
+  }
+
+  /** The area-weighted mean normal, unit; null when the sum has no direction. */
+  mean(): Vec3 | null {
+    const len = Math.hypot(...this.normal);
+    // + 0: a −0 component reads as 0, so a wall square to an axis gives that axis exactly.
+    return len > 0 ? [this.normal[0] / len + 0, this.normal[1] / len + 0, this.normal[2] / len + 0] : null;
+  }
+}
+
+/**
+ * §8.3's fit from triangle `seed`. Grow: from the seed over edge neighbours whose normal is within WALL_DEG of the
+ * running area-weighted mean normal (one triangle's plane does not span a wall that is flat only to tolerance).
+ * Gather: every included triangle, adjacent or not, within WALL_DEG of the grown region's normal and with its three
+ * vertices within WALL_DIST of its mean plane (a wall the connectors cut in two is one wall). Refit: the normal is the
+ * group's area-weighted mean and d the largest n·v over the group's vertices, so the wall lies wholly on the kept side
+ * of the plane and a cut there shaves none of it. Null when the seed has no area or the group is under MIN_WALL_AREA.
+ */
+async function fit({ mesh, tris, data: N, neighbors, included }: Basis, seed: number, pace: Pace): Promise<MarkedSurface | null> {
+  const { positions: P, indices: I } = mesh;
+  if ((N[4 * seed + 3] ?? 0) === 0) return null;
+  const within = (t: number, n: Vec3, len: number): boolean => (N[4 * t] ?? 0) * n[0] + (N[4 * t + 1] ?? 0) * n[1] + (N[4 * t + 2] ?? 0) * n[2] >= WALL_COS * len;
+
+  const grown = new Sums();
+  const seen = new Uint8Array(I.length / 3);
+  const queue = [seed];
+  seen[seed] = 1;
+  grown.add(mesh, seed);
+  for (let head = 0; head < queue.length; head++) {
+    if ((head & (PACE_EVERY - 1)) === 0) await pace();
+    const t = queue[head] ?? 0;
+    for (let k = 0; k < 3; k++) {
+      const u = neighbors[3 * t + k] ?? -1;
+      // A triangle refused now stays unseen: the mean it is tried against again, from another edge, has moved on.
+      if (u < 0 || seen[u] || !included[u] || !within(u, grown.normal, Math.hypot(...grown.normal))) continue;
+      seen[u] = 1;
+      grown.add(mesh, u);
+      queue.push(u);
+    }
+  }
+  const n0 = grown.mean();
+  if (!n0) return null;
+  const dMean = (n0[0] * grown.centre[0] + n0[1] * grown.centre[1] + n0[2] * grown.centre[2]) / grown.area;
+
+  const off = (q: number, n: Vec3): number => n[0] * (P[3 * q] ?? 0) + n[1] * (P[3 * q + 1] ?? 0) + n[2] * (P[3 * q + 2] ?? 0);
+  const group = new Sums();
+  const members: number[] = [];
+  for (let k = 0; k < tris.length; k++) {
+    if ((k & (PACE_EVERY - 1)) === 0) await pace();
+    const t = tris[k] ?? 0;
+    if ((N[4 * t + 3] ?? 0) === 0 || !within(t, n0, 1)) continue;
+    if (Math.abs(off(I[3 * t] ?? 0, n0) - dMean) > WALL_DIST || Math.abs(off(I[3 * t + 1] ?? 0, n0) - dMean) > WALL_DIST) continue;
+    if (Math.abs(off(I[3 * t + 2] ?? 0, n0) - dMean) > WALL_DIST) continue;
+    group.add(mesh, t);
+    members.push(t);
+  }
+  const n = group.mean();
+  if (!n || group.area < MIN_WALL_AREA) return null;
+  let d = -Infinity;
+  for (let k = 0; k < members.length; k++) {
+    if ((k & (PACE_EVERY - 1)) === 0) await pace();
+    const t = members[k] ?? 0;
+    d = Math.max(d, off(I[3 * t] ?? 0, n), off(I[3 * t + 1] ?? 0, n), off(I[3 * t + 2] ?? 0, n));
+  }
+  let top = d;
+  for (let k = 0; k < tris.length; k++) {
+    if ((k & (PACE_EVERY - 1)) === 0) await pace();
+    const t = tris[k] ?? 0;
+    top = Math.max(top, off(I[3 * t] ?? 0, n), off(I[3 * t + 1] ?? 0, n), off(I[3 * t + 2] ?? 0, n));
+  }
+  return { plane: { n, d }, area: group.area, depth: top - d };
+}
+
+/**
+ * The flat surface picked triangle `tri` (one of the included triangles `tris`) lies on, for a cut that takes off what
+ * stands out of it (§8.3): not the triangle's own plane and not its normal's support plane (analyze.planeAt's answer,
+ * the connectors' tips). Null when the triangle has no area or its wall is under MIN_WALL_AREA: the spot is not on a
+ * flat surface.
+ */
+export async function surfaceAt(mesh: Soup, tris: Uint32Array, tri: number, pace: Pace): Promise<MarkedSurface | null> {
+  if (!triNormal(mesh, tri)) return null;
+  return fit(await basisOf(mesh, tris, pace), tri, pace);
+}
+
+/** The cell of a unit normal: the cube-map face of its largest component and, on it, the two other components' angles
+ *  in whole degrees, so an axis direction is the centre of its cell and no cell has a pole. */
+function cellOf(x: number, y: number, z: number): number {
+  const [ax, ay, az] = [Math.abs(x), Math.abs(y), Math.abs(z)];
+  let face: number;
+  let [m, a, b] = [ax, y, z];
+  if (ax >= ay && ax >= az) face = x > 0 ? 0 : 1;
+  else if (ay >= az) [face, m, a, b] = [y > 0 ? 2 : 3, ay, z, x];
+  else [face, m, a, b] = [z > 0 ? 4 : 5, az, x, y];
+  const i = Math.round(Math.atan2(a, m) / DEG) + (CELLS - 1) / 2;
+  const j = Math.round(Math.atan2(b, m) / DEG) + (CELLS - 1) / 2;
+  return (face * CELLS + i) * CELLS + j;
+}
+
+interface Level {
+  area: number;
+  /** The level's largest triangle, the lowest id among equals. */
+  tri: number;
+  triArea: number;
+}
+
+/**
+ * The card's list (§8.3): the flat surfaces of the included triangles `tris` with something sticking out of them, the
+ * likeliest first, at most SURFACES. The included area is binned by normal; in each of the SURFACE_NORMALS heaviest
+ * cells the triangles are levelled by their offset along the cell's mean normal, and the two heaviest levels are
+ * fitted as `surfaceAt` fits a pick. A fit is listed when the part stands at least SURFACE_MIN_DEPTH out of it, at
+ * most half of the included area lies beyond it, and its own area is at least that of the triangles standing wholly
+ * beyond it: a connector's side face has the part's bulk beyond it, a wall only its connectors' skin. A wall smaller
+ * than its connectors' skin is not listed; the user clicks it. Ordered by the smallest share of area beyond, then the
+ * largest area. A convenience, run only when the card opens; its rule is the seed R1b's detection starts from.
+ */
+export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<MarkedSurface[]> {
+  const basis = await basisOf(mesh, tris, pace);
+  const { data: N } = basis;
+  const { positions: P, indices: I } = mesh;
+  const cells = new Map<number, { key: number; area: number; sum: Vec3; levels: Map<number, Level> }>();
+  const cellOfTri = new Uint32Array(tris.length);
+  let total = 0;
+  for (let k = 0; k < tris.length; k++) {
+    if ((k & (PACE_EVERY - 1)) === 0) await pace();
+    const t = tris[k] ?? 0;
+    const area = N[4 * t + 3] ?? 0;
+    if (area === 0) continue;
+    const [x, y, z] = [N[4 * t] ?? 0, N[4 * t + 1] ?? 0, N[4 * t + 2] ?? 0];
+    const key = cellOf(x, y, z);
+    cellOfTri[k] = key + 1; // 0: a triangle of no area
+    let cell = cells.get(key);
+    if (!cell) cells.set(key, (cell = { key, area: 0, sum: [0, 0, 0], levels: new Map() }));
+    cell.area += area;
+    cell.sum[0] += area * x;
+    cell.sum[1] += area * y;
+    cell.sum[2] += area * z;
+    total += area;
+  }
+  // At most 6 · 91² cells, whatever the mesh: a plain sort.
+  const heaviest = [...cells.values()].sort((a, b) => b.area - a.area || a.key - b.key).slice(0, SURFACE_NORMALS);
+  const chosen = new Map(heaviest.map((cell) => [cell.key, cell]));
+  for (const cell of heaviest) {
+    const len = Math.hypot(...cell.sum);
+    cell.sum = [cell.sum[0] / len, cell.sum[1] / len, cell.sum[2] / len];
+  }
+  for (let k = 0; k < tris.length; k++) {
+    if ((k & (PACE_EVERY - 1)) === 0) await pace();
+    const cell = chosen.get((cellOfTri[k] ?? 0) - 1);
+    if (!cell) continue;
+    const t = tris[k] ?? 0;
+    const [nx, ny, nz] = cell.sum;
+    let offset = 0;
+    for (let j = 0; j < 3; j++) {
+      const q = 3 * (I[3 * t + j] ?? 0);
+      offset += (nx * (P[q] ?? 0) + ny * (P[q + 1] ?? 0) + nz * (P[q + 2] ?? 0)) / 3;
+    }
+    const at = Math.round(offset / SURFACE_LEVEL);
+    const area = N[4 * t + 3] ?? 0;
+    const level = cell.levels.get(at);
+    if (!level) cell.levels.set(at, { area, tri: t, triArea: area });
+    else {
+      level.area += area;
+      if (area > level.triArea) [level.tri, level.triArea] = [t, area];
+    }
+  }
+
+  const sameCos = Math.cos(SAME_DEG * DEG);
+  const fits: MarkedSurface[] = [];
+  for (const cell of heaviest) {
+    const levels = [...cell.levels.entries()].sort((a, b) => b[1].area - a[1].area || a[0] - b[0]).slice(0, 2);
+    for (const [, level] of levels) {
+      const found = await fit(basis, level.tri, pace);
+      if (!found || found.depth < SURFACE_MIN_DEPTH) continue;
+      const { n, d } = found.plane;
+      const repeat = fits.some(({ plane: p }) => p.n[0] * n[0] + p.n[1] * n[1] + p.n[2] * n[2] >= sameCos && Math.abs(p.d - d) <= WALL_DIST);
+      if (!repeat) fits.push(found);
+    }
+  }
+
+  const listed: { surface: MarkedSurface; share: number }[] = [];
+  for (const surface of fits) {
+    const { n, d } = surface.plane;
+    let beyond = 0;
+    let standing = 0;
+    for (let k = 0; k < tris.length; k++) {
+      if ((k & (PACE_EVERY - 1)) === 0) await pace();
+      const t = tris[k] ?? 0;
+      const area = N[4 * t + 3] ?? 0;
+      if (area === 0) continue;
+      let [lo, hi, sum] = [Infinity, -Infinity, 0];
+      for (let j = 0; j < 3; j++) {
+        const q = 3 * (I[3 * t + j] ?? 0);
+        const s = n[0] * (P[q] ?? 0) + n[1] * (P[q + 1] ?? 0) + n[2] * (P[q + 2] ?? 0) - d;
+        [lo, hi, sum] = [Math.min(lo, s), Math.max(hi, s), sum + s];
+      }
+      // Beyond as §6.6's b counts it, by the centroid; standing wholly beyond: no vertex on the kept side of the wall
+      // (whose own vertices reach 2 · WALL_DIST under the plane), and not the wall itself.
+      if (sum > 3 * BEHIND_DIST) beyond += area;
+      if (lo >= -2 * WALL_DIST && hi > BEHIND_DIST) standing += area;
+    }
+    if (beyond <= MAX_BEYOND * total && surface.area >= standing) listed.push({ surface, share: beyond / total });
+  }
+  return listed
+    .sort((a, b) => a.share - b.share || b.surface.area - a.surface.area)
+    .slice(0, SURFACES)
+    .map(({ surface }) => surface);
+}

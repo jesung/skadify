@@ -58,12 +58,24 @@ export interface ModelData {
   report: RepairReport;
   /** Null at or below PROXY_ABOVE triangles. */
   proxy: Proxy | null;
+  /** Set once session.removeMount has cut old connectors off (§8.3): the indices of the bodies that were cut. */
+  removed?: { bodies: number[] };
 }
 
 /** n unit, outward from the part; points on the plane satisfy n·p = d. */
 export interface Plane {
   n: Vec3;
   d: number;
+}
+
+/**
+ * A flat surface the user marks as carrying the part's old connectors (§8.3): its plane through the wall's highest
+ * point, the wall's area (mm²) and how far the included bodies stand out of it (mm).
+ */
+export interface MarkedSurface {
+  plane: Plane;
+  area: number;
+  depth: number;
 }
 
 /** The mount frame W and the model frame M of §5: p_W = T_WM · p_M. */

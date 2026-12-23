@@ -250,6 +250,32 @@ export const SUPPORT_MARGIN = 0.4;
 export const BACK_UPRIGHT = 1e-4;
 /** §6.12 supports (P2): material reaching this far behind the back plane (mm) may stand under a lip. */
 export const BEHIND_BACK = 0.2;
+/** §6.11's ± 0.1 % on the volume check, D5's threshold for reporting a union of shells, and §8.3's on the two halves
+ *  of a cut: a share of the volume, not a length. */
+export const VOLUME_TOL = 1e-3;
 /** §5 on-side: a triangle touches the bed when its three vertices are within this of min z and it faces down within 1°. */
 export const BED_EPS = 0.05;
 export const BED_FACING = Math.cos((1 * Math.PI) / 180);
+
+// Removing the connectors a part already has (§8.3). Lengths are mm of the positions as they are now.
+
+/** §8.3 the marked wall: a triangle belongs to it when its normal is within this of the wall's (degrees)… */
+export const WALL_DEG = 2;
+/** …and its three vertices are within this of the wall's fitted plane (mm). A connector's stub left by the cut is at
+ *  most twice this, under BEHIND_DIST. */
+export const WALL_DIST = 0.05;
+/** §8.3: a marked wall smaller than this (mm²) is no surface: the spot is not on a flat one. */
+export const MIN_WALL_AREA = 9;
+/** §8.3 the card's list: triangles of one normal are levelled by their offset in steps of this (mm). */
+export const SURFACE_LEVEL = 0.1;
+/** §8.3 the card's list: the heaviest normal directions tried; the surfaces returned. */
+export const SURFACE_NORMALS = 12;
+export const SURFACES = 4;
+/** §8.3 the card's list: a surface is listed when something stands at least this far out of it (mm; §8.1's `unknown`). */
+export const SURFACE_MIN_DEPTH = 2;
+/** §8.3: a cut that takes less than this (mm³) removes nothing. */
+export const REMOVE_MIN_VOLUME = 1;
+/** §8.3 too-much: a cut that takes more than this share of the included volume goes through the part itself. */
+export const MAX_REMOVED_FRACTION = 0.5;
+/** §8.3: a vertex within this of the cut plane (mm) lies on it: the cut's cap, and the kept half's highest point. */
+export const FLAT_EPS = 1e-3;
