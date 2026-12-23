@@ -3,7 +3,7 @@
 // followed.
 import { readFileSync } from 'node:fs';
 import { expect, type Download, type Page } from '@playwright/test';
-import { built, download, modelOf, type FlowA } from './context.ts';
+import { built, download, inDrawer, modelOf, relaid, type FlowA } from './context.ts';
 
 /** The download card's format: its Download button names it, and the card's link turns to the other. */
 async function format(page: Page, name: '3MF' | 'STL'): Promise<void> {
@@ -32,6 +32,36 @@ export async function pass(a: FlowA): Promise<void> {
   switch (a.visit) {
     case 'skadis': {
       await built(page);
+      // The board thickness set in Fit (L4c1, owner decision 20): the card names what the file is built for, and the
+      // feedback text carries the number the user typed. After Reset both are gone. No request.
+      {
+        const before = a.requests();
+        const preview = page.getByTestId('feedback-preview');
+        await expect(page.getByTestId('g-board-t')).toHaveText('Built for a board 4 mm thick.');
+        await page.getByTestId('header-feedback').click();
+        await expect(preview).toHaveValue(/\nSpacing: \+0\.3%\nBoard thickness: 4 mm\n/);
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('header-feedback-dialog')).toBeHidden();
+        await page.getByTestId('g-fit').click();
+        await inDrawer(page, 'fit');
+        await expect(page.getByTestId('board-t-box')).toBeVisible();
+        await page.getByTestId('board-t-reset').click();
+        await expect(page.getByTestId('board-t-box')).toHaveValue('5');
+        await expect(page.getByTestId('board-t-reset')).toHaveCount(0);
+        await expect(page.getByTestId('board-t-range')).toBeFocused();
+        await relaid(page);
+        await inDrawer(page, 'fit');
+        await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
+        await page.getByTestId('fit-primary').click();
+        await built(page);
+        await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+        await page.getByTestId('header-feedback').click();
+        await expect(preview).toHaveValue(/\nSpacing: \+0\.3%\n/);
+        await expect(preview).not.toHaveValue(/Board thickness/);
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('header-feedback-dialog')).toBeHidden();
+        expect(a.requests(), 'the board thickness on the card and in the feedback text makes no request').toBe(before);
+      }
       // Owner decision 37: the part is downloaded as it lies in the file; the card offers no position.
       await expect(page.getByTestId('g-download')).toContainText('The part lies as it does in your file.');
       for (const [kind, name] of [

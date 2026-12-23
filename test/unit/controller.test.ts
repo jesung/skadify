@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Controller, FRAME_CHANGED, type GeomClient } from '../../src/app/controller';
-import { createStore, initialState, type AppState, type Phase, type Store } from '../../src/app/store';
+import { createStore, initialState, selectedSuggestion, type AppState, type Phase, type Store } from '../../src/app/store';
 import { frameOf } from '../../src/analysis/mountFrame';
 import type { BackCandidate, ModelData, MountContext, Unit, UpCandidate, Vec2, Vec3 } from '../../src/geom/types';
 import type { Suggestion, SuggestResult } from '../../src/systems/types';
@@ -1956,6 +1956,207 @@ describe('app/controller: a chosen card left undrawn (L4b-lite check 2)', () => 
     await update;
     expect(s.store.get()).toMatchObject({ phase: 'ready', busy: null, place: null, back: { confirmed: true } });
     await placesCard2Again(s, 4);
+  });
+
+  // L4c1: the SKADIS board's thickness. chose2: calls 0–2; the layouts found again are calls 3 (place.suggest) and 4.
+  const suggestParams = (call: { args: unknown }): Record<string, number> => (call.args as { params: Record<string, number> }).params;
+  /** Answers the re-run at call `at`: three layouts again, the chosen card drawn. */
+  async function found(s: Awaited<ReturnType<typeof chose2>>, at: number, done: Promise<void>) {
+    await flush();
+    expect(s.client.nth(at).op).toBe('place.suggest');
+    s.client.nth(at).resolve(suggestResultOf(3));
+    await flush();
+    expect(s.client.nth(at + 1)).toMatchObject({ op: 'build.preview', args: { placement: { t: [2, 0] } } });
+    s.client.nth(at + 1).resolve(previewOf(3));
+    await done;
+    await flush();
+  }
+
+  it('board thickness (L4c1): place.suggest carries boardT; the picked layout is chosen again by its key and Hooks stays answered; 5 sends none', async () => {
+    const s = await chose2();
+    const { store, client, controller } = s;
+    expect(suggestParams(client.nth(0))).not.toHaveProperty('boardT');
+    const set = controller.setBoardThickness(4);
+    // Found again, as on a fit change: the layouts go until the answer, the answers stand.
+    expect(store.get()).toMatchObject({ boardT: 4, place: null, busy: { stage: 'place' }, flow: { answered: { hooks: true } } });
+    await flush();
+    expect(client.nth(3)).toMatchObject({ op: 'place.suggest', args: { systemId: 'skadis' } });
+    expect(suggestParams(client.nth(3)).boardT).toBe(4);
+    await found(s, 3, set);
+    expect(store.get()).toMatchObject({ boardT: 4, busy: null, place: { selected: 2, preview: { id: 's2' } }, flow: { answered: { hooks: true } } });
+    expect(selectedSuggestion(store.get().place)?.key).toBe('k2');
+    // A value off the step is snapped, out of range clamped: what is stored is what is sent.
+    const snapped = controller.setBoardThickness(4.83);
+    await flush();
+    expect(store.get().boardT).toBe(4.85);
+    expect(suggestParams(client.nth(5)).boardT).toBe(4.85);
+    await found(s, 5, snapped);
+    // Back to the usual board: no boardT is sent, the engine's default builds.
+    const usual = controller.setBoardThickness(5);
+    expect(store.get()).toMatchObject({ boardT: null, place: null });
+    await flush();
+    expect(client.nth(7).op).toBe('place.suggest');
+    expect(suggestParams(client.nth(7))).not.toHaveProperty('boardT');
+    await found(s, 7, usual);
+    expect(store.get()).toMatchObject({ boardT: null, place: { selected: 2 }, flow: { answered: { hooks: true } } });
+  });
+
+  it('board thickness under the frame’s reconcile, as App wires the store: Hooks and Fit keep their answers', async () => {
+    const store = createStore(analysed(), reconcile);
+    const client = new FakeClient();
+    const controller = new Controller(store, () => client, () => {});
+    const done = controller.retry();
+    await flush();
+    client.nth(0).resolve(suggestResultOf(3));
+    await flush();
+    client.nth(1).resolve(previewOf(1));
+    await done;
+    await flush();
+    const two = controller.pickLayout(2);
+    await flush();
+    client.nth(2).resolve(previewOf(3));
+    await two;
+    await flush();
+    controller.confirmHooks();
+    controller.confirmFit();
+    const answered = store.get().flow.answered;
+    expect(answered).toMatchObject({ hooks: true, fit: true });
+    const fit = store.get().fit;
+    const set = controller.setBoardThickness(6);
+    expect(store.get().flow.answered).toEqual(answered);
+    await flush();
+    client.nth(3).resolve(suggestResultOf(3));
+    await flush();
+    client.nth(4).resolve(previewOf(3));
+    await set;
+    await flush();
+    expect(store.get()).toMatchObject({ boardT: 6, place: { selected: 2 }, layoutKind: 'k2' });
+    expect(store.get().flow.answered).toEqual(answered);
+    expect(store.get().fit).toBe(fit);
+    expect(store.get().kept).toBeNull();
+  });
+
+  it('board thickness: the same value twice makes no call, nor does the usual thickness while none is set', async () => {
+    const s = await chose2();
+    const { store, client, controller } = s;
+    const place = store.get().place;
+    await controller.setBoardThickness(5);
+    await controller.setBoardThickness(5.01);
+    await controller.setBoardThickness(NaN);
+    expect(client.calls).toHaveLength(3);
+    expect(store.get().place).toBe(place);
+    await found(s, 3, controller.setBoardThickness(4));
+    const calls = client.calls.length;
+    const placed4 = store.get().place;
+    await controller.setBoardThickness(4);
+    await controller.setBoardThickness(4.01);
+    // A non-number is not the usual board: a set thickness stays.
+    for (const v of [NaN, Infinity, -Infinity]) await controller.setBoardThickness(v);
+    await flush();
+    expect(client.calls).toHaveLength(calls);
+    expect(store.get().place).toBe(placed4);
+    expect(store.get().boardT).toBe(4);
+  });
+
+  it('board thickness changed twice before the layouts answer: the chosen layout is kept by its key', async () => {
+    const s = await chose2();
+    void s.controller.setBoardThickness(4);
+    const again = s.controller.setBoardThickness(3);
+    await flush();
+    const last = s.client.calls.length - 1;
+    expect(suggestParams(s.client.nth(last)).boardT).toBe(3);
+    await found(s, last, again);
+    expect(s.store.get()).toMatchObject({ boardT: 3, place: { selected: 2 }, flow: { answered: { hooks: true } } });
+  });
+
+  it('board thickness on a slot board: kept for Skadis, nothing laid out again, and never sent with a slot board’s params', async () => {
+    const { store, client, controller } = setup(analysed());
+    const first = controller.setChoice({ system: 'multiboard' });
+    await flush();
+    client.nth(0).resolve(suggestResultOf(2));
+    await flush();
+    client.nth(1).resolve(previewOf(1));
+    await first;
+    await flush();
+    const place = store.get().place;
+    expect(place).not.toBeNull();
+    await controller.setBoardThickness(4);
+    await flush();
+    expect(client.calls).toHaveLength(2);
+    expect(store.get().boardT).toBe(4);
+    expect(store.get().place).toBe(place);
+    // Back on Skadis the kept thickness is the one built.
+    const back = controller.setChoice({ system: 'skadis' });
+    await flush();
+    expect(client.nth(2)).toMatchObject({ op: 'place.suggest', args: { systemId: 'skadis' } });
+    expect(suggestParams(client.nth(2)).boardT).toBe(4);
+    client.nth(2).resolve(suggestResultOf(2));
+    await flush();
+    client.nth(3).resolve(previewOf(1));
+    await back;
+    // And a slot board's search never carries it.
+    const slots = controller.setChoice({ system: 'opengrid' });
+    await flush();
+    expect(client.nth(4)).toMatchObject({ op: 'place.suggest', args: { systemId: 'opengrid' } });
+    expect(suggestParams(client.nth(4))).not.toHaveProperty('boardT');
+    client.nth(4).resolve(suggestResultOf(2));
+    await flush();
+    client.nth(5).resolve(previewOf(1));
+    await slots;
+  });
+
+  it('board thickness without a confirmed side: stored, nothing sent', async () => {
+    const { store, client, controller } = setup({ ...analysed(), back: { candidates: [candidateOf(6000)], confidence: 1, chosen: 0, picked: null, confirmed: false } });
+    await controller.setBoardThickness(4);
+    await flush();
+    expect(store.get()).toMatchObject({ boardT: 4, place: null, busy: null });
+    expect(client.calls).toHaveLength(0);
+  });
+
+  it('a load cancelled after a thickness change does not put the old layouts back: they are found again for it (owner decision 61)', async () => {
+    const s = await chose2();
+    const { store, client, controller } = s;
+    const before = store.get().place;
+    const load = controller.loadFile(fakeFile('next.stl'));
+    await flush();
+    expect(client.nth(3).op).toBe('session.load');
+    expect(store.get().place).toBeNull();
+    // Set during the load: stored, and nothing is laid out while the file loads.
+    await controller.setBoardThickness(4);
+    await flush();
+    expect(client.calls).toHaveLength(4);
+    controller.cancel();
+    client.nth(3).reject(cancelled());
+    await load;
+    expect(store.get()).toMatchObject({ phase: 'ready', boardT: 4 });
+    expect(store.get().place).not.toBe(before);
+    expect(store.get().place).toBeNull();
+    await flush();
+    const at = client.calls.findIndex((c, k) => k > 3 && c.op === 'place.suggest');
+    expect(at).toBeGreaterThan(3);
+    expect(suggestParams(client.nth(at)).boardT).toBe(4);
+    client.nth(at).resolve(suggestResultOf(3));
+    await flush();
+    client.nth(at + 1).resolve(previewOf(3));
+    await flush();
+    await flush();
+    expect(store.get()).toMatchObject({ busy: null, place: { selected: 2, preview: { id: 's2' } }, flow: { answered: { hooks: true } } });
+    expect(store.get().place?.result).not.toBe(before?.result);
+  });
+
+  it('a load cancelled with the thickness unchanged puts the layouts back as they were', async () => {
+    const s = await chose2();
+    await found(s, 3, s.controller.setBoardThickness(4));
+    const before = s.store.get().place;
+    const calls = s.client.calls.length;
+    const load = s.controller.loadFile(fakeFile('next.stl'));
+    await flush();
+    s.controller.cancel();
+    s.client.nth(calls).reject(cancelled());
+    await load;
+    await flush();
+    expect(s.store.get().place).toBe(before);
+    expect(s.client.calls.filter((c) => c.op === 'place.suggest')).toHaveLength(2);
   });
 
   it("a superseded preview's failure is not shown", async () => {

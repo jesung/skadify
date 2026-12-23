@@ -33,6 +33,7 @@ describe('app/store', () => {
       exportFormat: '3mf-merged',
       orientation: 'auto',
       spacing: 0,
+      boardT: null,
       flow: { answered: {}, open: null, returnTo: null },
       use: null,
       fit: null,

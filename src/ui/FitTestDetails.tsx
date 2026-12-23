@@ -16,11 +16,13 @@ import type { CouponState } from './CouponButton';
 function FitTestDetailsDialog({
   board,
   coupons,
+  built,
   onDownload,
   onClose,
 }: {
   board: string;
   coupons: CouponState;
+  built: string | null;
   onDownload: () => void;
   onClose: () => void;
 }) {
@@ -46,6 +48,7 @@ function FitTestDetailsDialog({
       <p data-testid="fit-test-file" data-pieces={letters.length}>
         {fitTestFile(letters, slots)}
       </p>
+      {built !== null && <p data-testid="fit-test-built">{built}</p>}
       <button type="button" class="button button-primary fit-button" data-testid="fit-test-download" disabled={coupons.busy} onClick={onDownload}>
         {coupons.busy ? FIT_TEST_BUILDING : FIT_TEST_DOWNLOAD}
       </button>
@@ -68,18 +71,21 @@ function FitTestDetailsDialog({
  * The fit test wherever it is offered: one sentence that says what it is, then one button, which opens the pop-up
  * with the details and the download. `what` false leaves the sentence out where the screen has just said it.
  * `opened`: the pop-up is open from the start (the Fit step's own button was the press that asked for it).
+ * `built`: a line of the pop-up, by the download, on what the pieces are built for when it is not the usual (L4c1).
  */
 export function FitTestOffer({
   board,
   coupons,
   what = true,
   opened = false,
+  built = null,
   onDownload,
 }: {
   board: string;
   coupons: CouponState;
   what?: boolean;
   opened?: boolean;
+  built?: string | null;
   onDownload: () => void;
 }) {
   const [open, setOpen] = useState(opened);
@@ -94,6 +100,7 @@ export function FitTestOffer({
         <FitTestDetailsDialog
           board={board}
           coupons={coupons}
+          built={built}
           onDownload={onDownload}
           onClose={() => {
             setOpen(false);

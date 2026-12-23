@@ -4,6 +4,11 @@
 
 - **Your part**: reads PLY and GLB files too, next to STL, 3MF and OBJ. A GLB compressed with Draco or meshopt is not
   read: export it again without compression.
+- **Board thickness** (SKÅDIS): for a board that is not the usual 5 mm, set its thickness, from 3 to 6 mm, under
+  "Hooks too tight or loose" on the download card, below Spacing. The hooks are built to reach that far behind the
+  board, the fit test downloaded there is built for it too, and the download card says so. It is not remembered: a
+  reload goes back to 5 mm, and the fit test on the fit-test page is still for a 5 mm board. Checked by geometry only;
+  no hook has been printed for a board that is not 5 mm.
 
 ## 1.0.0
 

@@ -12,6 +12,7 @@ import { supportMargin } from '../build/margin';
 import { connectorOf, systemOf } from '../systems/registry';
 import { setEmptyBoard } from './board';
 import { download } from './download';
+import { boardTParams, clampBoardT } from './boardThickness';
 import { choiceParams } from './slotFit';
 import { withSpacing } from './spacing';
 import { clampSpacingPct } from '../systems/spacing';
@@ -90,7 +91,7 @@ type Send = (options: CallOptions) => Promise<(model: ModelData) => ModelData>;
  * The layouts on screen when a new file's load starts, with what they were found and built for and the layout kept
  * across a re-placement (`keepKey`): put back if the load is cancelled with none of it changed (owner decision 61).
  */
-type PlaceBefore = Pick<AppState, 'mount' | 'choice' | 'fit' | 'spacing' | 'orientation'> & {
+type PlaceBefore = Pick<AppState, 'mount' | 'choice' | 'fit' | 'spacing' | 'boardT' | 'orientation'> & {
   place: NonNullable<AppState['place']>;
   keepKey: string | null;
 };
@@ -181,8 +182,8 @@ export class Controller {
     this.placeBusy = false;
     // The layouts of the part on screen and what they were found and built for, put back if this load is cancelled
     // and none of it changed meanwhile (owner decision 61).
-    const { place, mount, choice, fit, spacing, orientation } = this.store.get();
-    const before: PlaceBefore | null = place ? { place, keepKey: this.keepKey, mount, choice, fit, spacing, orientation } : null;
+    const { place, mount, choice, fit, spacing, boardT, orientation } = this.store.get();
+    const before: PlaceBefore | null = place ? { place, keepKey: this.keepKey, mount, choice, fit, spacing, boardT, orientation } : null;
     this.store.set({ phase: 'loading', busy: { stage: 'read', frac: null }, error: null, ...this.clearPlace() });
     this.previous = this.load(id, file, abort.signal, this.previous, before);
     return this.previous;
@@ -644,7 +645,7 @@ export class Controller {
         let lost = false;
         let preview: PlaceState['preview'] = null;
         try {
-          result = await geom.call('place.suggest', { systemId: choice.system, connectorId: choice.connector, attach: choice.attach, params: { ...choiceParams(choice), ...fitParams(choice.system, this.store.get().fit) }, frame }, { signal });
+          result = await geom.call('place.suggest', { systemId: choice.system, connectorId: choice.connector, attach: choice.attach, params: { ...choiceParams(choice), ...fitParams(choice.system, this.store.get().fit), ...boardTParams(choice.system, this.store.get().boardT) }, frame }, { signal });
           const kept = this.keepKey === null ? 0 : result.suggestions.findIndex((sg) => sg.key === this.keepKey);
           lost = kept < 0;
           // B6: the layout kind the user picked is kept (fable-review change 9): after another side, turn or board, or
@@ -1039,7 +1040,7 @@ export class Controller {
       if (e instanceof AppError && e.code === 'cancelled' && signal.aborted) {
         // The part before it stays as it was, its layouts too (owner decision 61: cancelling returns to where you
         // were): they were cleared only for the file that did not load. Put back only if nothing they were found or
-        // built for changed during the load (a board, fit, spacing or print position set meanwhile left them null
+        // built for changed during the load (a board, fit, spacing, thickness or print position set meanwhile left them null
         // too); else they are found again. A placement or build the load stopped starts again (retry), as Find
         // layouts or Build again would; the analysis of a part with no side yet does not.
         const s = this.store.get();
@@ -1051,6 +1052,7 @@ export class Controller {
           s.choice === before.choice &&
           s.fit === before.fit &&
           s.spacing === before.spacing &&
+          s.boardT === before.boardT &&
           s.orientation === before.orientation;
         if (same) this.keepKey = before.keepKey;
         this.store.set({ phase: s.model ? 'ready' : 'empty', busy: null, error: null, ...(same ? { place: before.place } : {}) });
@@ -1713,6 +1715,28 @@ export class Controller {
     if (this.store.get().spacing === spacing) return Promise.resolve();
     this.store.set({ spacing });
     return this.redraw();
+  }
+
+  /**
+   * The SKADIS board's thickness (L4c1), mm: the user's value, never set by the app. The hooks reach that far behind
+   * the board, so the layouts are found again with it, as on a fit change, and the picked one is chosen again by its
+   * key; Hooks and Fit keep their answers. On a slot board the value is kept for Skadis and nothing is laid out. No
+   * effect when nothing changes, or for a non-number. Never rejects.
+   */
+  setBoardThickness(mm: number): Promise<void> {
+    const boardT = clampBoardT(mm);
+    const s = this.store.get();
+    if (s.boardT === boardT || !Number.isFinite(mm)) return Promise.resolve();
+    if (s.choice.system !== 'skadis') {
+      this.store.set({ boardT });
+      return Promise.resolve();
+    }
+    this.stopPlacing();
+    // A second change while the first re-run is out (place null) keeps the key the first one saved.
+    this.keepKey = selectedSuggestion(s.place)?.key ?? this.keepKey;
+    this.store.set({ boardT, place: null });
+    const { phase, mount, back } = this.store.get();
+    return phase === 'ready' && mount && back?.confirmed ? this.place() : Promise.resolve();
   }
 
   /** The chosen card drawn and built again (Spacing moved): no effect without layouts. */

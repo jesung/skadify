@@ -1,6 +1,7 @@
 // Virtual fit tests for the Skadis hook (DESIGN §11.2): manifold pieces with their goldens, swept install paths at
 // boardT 4.8, 5.0 and 5.25, the raised seat, retention, every range corner constrained and still installing, and a
-// wall rearSpace behind the board swept at each board × printMargin 0 / 0.1 / 0.2 / 0.4 × slot width 4.8 / 5.0 / 5.3.
+// wall rearSpace behind the board swept at each board × printMargin 0 / 0.1 / 0.2 / 0.4 × slot width 4.8 / 5.0 / 5.3,
+// and the thickness a user can set (L4c1): built for its own board at 3.0 to 6.0, single pieces and the plates.
 import type { Manifold } from 'manifold-3d';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { manifold } from '../../../src/geom/manifoldBridge';
@@ -231,6 +232,36 @@ describe('Skadis hook, virtual fit (§7.2.1, §11.2)', () => {
     );
   }, 60_000);
 
+  // L4c1: the thickness the user can set, 3.0 to 6.0, each hook built for its own board (the app sends the value the
+  // user measured), with the same wall behind. BOARDS above covers 4.8 to 5.25.
+  const SET = [3.0, 3.5, 4.0, 4.5, 5.5, 6.0];
+
+  it.each(SET)('built for a %s mm board the user set, a wall rearSpace behind: manifold, installs clean, seats, holds', (boardT) => {
+    const { params: q, clamped } = effectiveParams(SKADIS, HOOK, { boardT });
+    expect(clamped).toEqual([]);
+    expect(q.boardT).toBe(boardT);
+    expect(boardT + (q.rearSpace ?? NaN) - HOOK.rearDepth(q)).toBeCloseTo(1.2, 9);
+    withWall(q, (plate) =>
+      withPieces(q, (hook, tab) => {
+        expect(hook.status()).toBe('NoError');
+        expect(tab.status()).toBe('NoError');
+        expect(hook.genus()).toBe(-corePins(q).length);
+        // The lip stands clearT behind this board: the hook's depth follows the thickness.
+        expect(hook.boundingBox().max[1]).toBeCloseTo(boardT + (q.clearT ?? NaN) + (q.lipT ?? NaN), 6);
+        const result = sweep([hook, tab], plate, HOOK.install(q), 20);
+        expect(result.worst, JSON.stringify(result)).toBeLessThan(CLEAN);
+        for (const solid of [hook, tab]) {
+          const raised = posed(solid, { dy: 0, dz: 0.02, tiltDeg: 0, pivot: [0, 0] });
+          expect(interference(raised, plate)).toBeLessThan(CLEAN);
+          raised.delete();
+        }
+        const pulled = posed(hook, { dy: -1, dz: 0, tiltDeg: 0, pivot: [0, 0] });
+        expect(interference(pulled, plate)).toBeGreaterThan(RETAINED);
+        pulled.delete();
+      }),
+    );
+  }, 60_000);
+
   it('the wall is not vacuous: with less room behind the board than clearT + lipT, the seated lip hits it', () => {
     const q: Params = { ...paramsOf({}), rearSpace: 4.5 };
     withWall(q, (plate) =>
@@ -353,7 +384,8 @@ describe('Skadis hooks in several rows, virtual fit (§6.8 step 3)', () => {
       return moved;
     });
 
-  it.each(CASES)('$name at boardT $boardT, fit $fitXy: the swept install is clean, seated + 0.02 clean, every hook held 1 mm out', ({ sites, tabs = [], boardT, fitXy }) => {
+  /** The swept install is clean, seated + 0.02 clean, every hook held 1 mm out. */
+  const plateFits = ({ sites, tabs = [], boardT, fitXy }: (typeof CASES)[number]): void => {
     const q = paramsOf({ boardT, fitXy });
     const board = rowBoard(q, [...sites, ...tabs]);
     const hooks = hooksAt(q, sites);
@@ -377,7 +409,13 @@ describe('Skadis hooks in several rows, virtual fit (§6.8 step 3)', () => {
     } finally {
       for (const h of [...hooks, ...tabPieces]) h.delete();
     }
-  }, 60_000);
+  };
+
+  it.each(CASES)('$name at boardT $boardT, fit $fitXy: the swept install is clean, seated + 0.02 clean, every hook held 1 mm out', plateFits, 60_000);
+
+  // L4c1: the ends of the thickness a user can set, each plate built for its own board.
+  const SET_ENDS = PLATES.flatMap((plate) => [3.0, 6.0].map((boardT) => ({ ...plate, boardT, fitXy: 0 })));
+  it.each(SET_ENDS)('$name at a set boardT $boardT: the swept install is clean, seated + 0.02 clean, every hook held 1 mm out', plateFits, 60_000);
 
   // Row pitch (§6.8 step 3, maxRowSpan). Measured with this harness (0.05 steps): a lifted hook passes its slot from
   // 0.20 below to 0.70 above the nominal lift (its 0.5 top edge chamfers enter the slot's round end), so two rows go

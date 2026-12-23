@@ -6,6 +6,7 @@ import type { Mat4, MountContext, Rect, Vec3 } from '../geom/types';
 import { siteAt, sitesIn, type Points, type Site } from '../systems/lattice';
 import { systemOf } from '../systems/registry';
 import type { BoardOpening, BoardVisual } from '../systems/types';
+import { setBoardT } from './boardThickness';
 import { INCH, sizeAsked } from './sizeRule';
 import { editGround } from './hookGround';
 import { selectedSuggestion, type AppState } from './store';
@@ -131,7 +132,7 @@ export function emptyBoardSpec(systemId: string): BoardSpec | null {
 }
 
 /** What boardSpec reads: the mount, the layouts and the choice; `model`, where given, tells "no model yet" apart. */
-type BoardInput = Pick<AppState, 'mount' | 'place' | 'choice'> & Partial<Pick<AppState, 'model' | 'dismissed' | 'hookEdit' | 'layoutKind' | 'comparePreview'>>;
+type BoardInput = Pick<AppState, 'mount' | 'place' | 'choice'> & Partial<Pick<AppState, 'model' | 'dismissed' | 'hookEdit' | 'layoutKind' | 'comparePreview' | 'boardT'>>;
 
 /** Model's size question is open for `state` (`dismissed` given: the view's state; without it, never). */
 const asksSize = ({ model, dismissed, choice }: BoardInput): boolean => !!model && !!dismissed && sizeAsked({ model, dismissed, choice });
@@ -166,7 +167,7 @@ export function boardSpec(state: BoardInput): BoardSpec | null {
       ? null
       : items.every((item) => sites.some((s) => s.i === item.site[0] && s.j === item.site[1]));
   const small = smallHoles(sites, opening, holes.length > 0);
-  return { T_MW: mount.frame.T_MW, rect, front: chosen?.placement.standoff ?? 0, thickness, holeW, holeH, opening: opening ?? null, holes, small, used, usedInHoles };
+  return { T_MW: mount.frame.T_MW, rect, front: chosen?.placement.standoff ?? 0, thickness: chosen?.placement.params.boardT ?? setBoardT(choice.system, state.boardT ?? null) ?? thickness, holeW, holeH, opening: opening ?? null, holes, small, used, usedInHoles };
 }
 
 /**
@@ -174,7 +175,7 @@ export function boardSpec(state: BoardInput): BoardSpec | null {
  * system returns the same object, so the view rebuilds nothing.
  */
 export function boardMemo(): (state: BoardInput) => BoardSpec | null {
-  let last: { mount: AppState['mount']; result: unknown; selected: number; system: string; empty: string | null | undefined; asks: boolean; edit: unknown; spec: BoardSpec | null } | null = null;
+  let last: { mount: AppState['mount']; result: unknown; selected: number; system: string; empty: string | null | undefined; asks: boolean; edit: unknown; boardT: number | null | undefined; spec: BoardSpec | null } | null = null;
   return (state) => {
     const { mount, place, choice } = state;
     const result = place?.result ?? null;
@@ -183,9 +184,9 @@ export function boardMemo(): (state: BoardInput) => BoardSpec | null {
     const empty = !mount && state.model === null ? emptyBoard : undefined;
     const asks = asksSize(state);
     const edit = editedOf(state)?.placement ?? null;
-    if (last && last.edit === edit && last.mount === mount && last.result === result && last.selected === selected && last.system === choice.system && last.empty === empty && last.asks === asks) return last.spec;
+    if (last && last.edit === edit && last.boardT === state.boardT && last.mount === mount && last.result === result && last.selected === selected && last.system === choice.system && last.empty === empty && last.asks === asks) return last.spec;
     const spec = boardSpec(state);
-    last = { mount, result, selected, system: choice.system, empty, asks, edit, spec };
+    last = { mount, result, selected, system: choice.system, empty, asks, edit, boardT: state.boardT, spec };
     return spec;
   };
 }

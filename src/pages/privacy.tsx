@@ -149,7 +149,8 @@ export function PrivacyPage() {
       <p data-testid="privacy-feedback">
         The Feedback button opens a box that shows the exact text of a new GitHub issue: the app version, the wall
         system, connector, layout name, the export format and print position (once there is a download), the Slot fit
-        and the Spacing you set when they are not 0 %, how much skadify narrowed the hooks when it did, your comment,
+        and the Spacing you set when they are not 0 %, and the board thickness when it is not 5 mm, how much skadify
+        narrowed the hooks when it did, your comment,
         and your file’s name only if you tick the box. Never the model, its sizes or its shape. Nothing is sent by
         skadify: “Open GitHub” is a plain link your browser follows in a new tab, and you choose whether to
         submit the issue there. Opening GitHub sends it this text, and a submitted issue is public under your

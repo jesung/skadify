@@ -3,6 +3,7 @@ import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import { FIT_ADJUST, FIT_HELP, FIT_TEST_FIRST } from '../../src/app/copy/fitPanel';
 import { fitTestWhat } from '../../src/app/copy/fitTestPieces';
+import { BOARD_T_LABEL } from '../../src/app/copy/boardThickness';
 import { G_STEPS } from '../../src/app/copy/guided';
 import { SIDE_REASON_LARGEST, SIDE_REASON_OPENING } from '../../src/app/copy/side';
 import { HelpPage } from '../../src/pages/help';
@@ -55,6 +56,14 @@ describe('the help page', () => {
   it('quotes the Fit panel and the fit test as the app words them', () => {
     const text = textOf(page).replace(/\s+/g, ' ');
     for (const line of [FIT_HELP, `“${FIT_ADJUST}”`, `“${FIT_TEST_FIRST}”`, fitTestWhat(false)]) expect(text).toContain(line);
+  });
+
+  // L4c1: the page names the setting by the label the control shows, and says where it is and what it is for.
+  it('names the board thickness by its label, under Spacing', () => {
+    const text = textOf(page).replace(/\s+/g, ' ');
+    expect(BOARD_T_LABEL).toBe('Board thickness');
+    expect(text).toContain(`${BOARD_T_LABEL}, under it, is for a SKÅDIS board that is not the usual 5 mm.`);
+    expect(text).toMatch(/Spacing spreads connectors that are far apart, for a print that shrank\. Board thickness, under it,/);
   });
 
   it('links only to the site’s own pages', () => {

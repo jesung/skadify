@@ -1,6 +1,6 @@
 // The coupons download on the main thread (DESIGN §7.7): one request, one file saved; a cancel saves nothing quietly.
 import { describe, expect, it, vi } from 'vitest';
-import { downloadCoupons, SKADIS_HOOK_COUPONS } from '../../src/app/coupons';
+import { couponsFor, downloadCoupons, SKADIS_HOOK_COUPONS } from '../../src/app/coupons';
 import { AppError } from '../../src/rpc/protocol';
 
 describe('app/coupons', () => {
@@ -17,6 +17,24 @@ describe('app/coupons', () => {
     expect(name).toBe('skadify-fit-test-skadis.3mf');
     expect(blob.type).toBe('model/3mf');
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+  });
+
+  it('the fit test of a board carries the board thickness the user set, on Skadis only (L4c1)', async () => {
+    // The no-argument form is the shared default itself, as before.
+    expect(couponsFor('skadis')).toBe(SKADIS_HOOK_COUPONS);
+    expect(couponsFor('skadis', {})).toBe(SKADIS_HOOK_COUPONS);
+    expect(couponsFor('skadis', { boardT: 4 })).toEqual({ ...SKADIS_HOOK_COUPONS, params: { boardT: 4 } });
+    // The shared default request is not written to.
+    expect(SKADIS_HOOK_COUPONS.params).toEqual({});
+    for (const board of ['multiboard', 'opengrid']) {
+      const none = { systemId: board, connectorId: `${board}.slot`, attach: 'backer', params: {}, fitXy: 0 };
+      expect(couponsFor(board)).toEqual(none);
+      expect(couponsFor(board, { boardT: 4 })).toEqual(none);
+    }
+    // The request reaches the worker as given.
+    const call = vi.fn(async () => ({ bytes: new Uint8Array(4), fileName: 'skadify-fit-test-skadis.3mf', mime: 'model/3mf' }));
+    await downloadCoupons({ call } as never, vi.fn(), couponsFor('skadis', { boardT: 4 }));
+    expect(call).toHaveBeenCalledWith('coupon.build', { ...SKADIS_HOOK_COUPONS, params: { boardT: 4 } });
   });
 
   it('a cancelled call saves nothing and resolves false; another failure rejects', async () => {

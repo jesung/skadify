@@ -38,7 +38,8 @@ describe('buildFeedback', () => {
     expect(buildFeedback(BASE).title).toBe('Feedback');
   });
 
-  it('has an input with no field for sizes or geometry', () => {
+  // `boardThickness` (L4c1) is the one number about a thing: the user's board, as they typed it, never the model.
+  it('has an input with no field for the model’s sizes or geometry', () => {
     const everything: Required<FeedbackInput> = {
       version: 'v',
       comment: 'c',
@@ -46,15 +47,16 @@ describe('buildFeedback', () => {
       connector: 'k',
       slotFit: 's',
       spacing: 'p',
+      boardThickness: 'b',
       layout: 'l',
       format: 'f',
       orientation: 'o',
       hooks: 'h',
       fileName: 'n',
     };
-    expect(Object.keys(everything).sort()).toEqual(['comment', 'connector', 'fileName', 'format', 'hooks', 'layout', 'orientation', 'slotFit', 'spacing', 'version', 'wallSystem']);
+    expect(Object.keys(everything).sort()).toEqual(['boardThickness', 'comment', 'connector', 'fileName', 'format', 'hooks', 'layout', 'orientation', 'slotFit', 'spacing', 'version', 'wallSystem']);
     const lines = buildFeedback(everything).body.split('\n---\n')[1]?.split('\n') ?? [];
-    expect(lines).toHaveLength(10);
+    expect(lines).toHaveLength(11);
   });
 
   it('shortens a long comment by code point, keeps the link short and says so', () => {
@@ -111,6 +113,19 @@ describe('feedbackContext', () => {
     expect(feedbackContext(state({ spacing: 0.3 })).spacing).toBe('+0.3%');
     expect(feedbackContext(state({ spacing: -0.2, choice: { system: 'multiboard', connector: 'auto', attach: 'auto', slotPct: 0 } })).spacing).toBe('−0.2%');
     expect(buildFeedback({ version: 'v', comment: '', ...feedbackContext(state({ spacing: 0.3 })) }).body).toContain('\nSpacing: +0.3%');
+  });
+
+  it('reports the board thickness the user set on Skadis when it is not 5 mm (L4c1), after Spacing; never on a slot board', () => {
+    expect('boardThickness' in feedbackContext(state())).toBe(false);
+    expect('boardThickness' in feedbackContext(state({ boardT: null }))).toBe(false);
+    expect(feedbackContext(state({ boardT: 4 })).boardThickness).toBe('4 mm');
+    expect(feedbackContext(state({ boardT: 4.85 })).boardThickness).toBe('4.85 mm');
+    for (const system of ['multiboard', 'opengrid']) {
+      expect('boardThickness' in feedbackContext(state({ boardT: 4, choice: { system, connector: 'auto', attach: 'auto', slotPct: 0 } }))).toBe(false);
+    }
+    const body = buildFeedback({ version: 'v', comment: '', ...feedbackContext(state({ boardT: 4, spacing: 0.3 })) }).body;
+    expect(body).toContain('\nSpacing: +0.3%\nBoard thickness: 4 mm');
+    expect(buildFeedback({ version: 'v', comment: '', ...feedbackContext(state()) }).body).not.toContain('Board thickness');
   });
 
   it('gives a layout the pattern name, with no span, and the orientation as chosen', () => {

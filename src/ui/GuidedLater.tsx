@@ -3,6 +3,8 @@
 import type { ComponentChildren } from 'preact';
 import type { Controller } from '../app/controller';
 import type { FlowView } from '../app/flow';
+import { setBoardT } from '../app/boardThickness';
+import { boardTBuilt } from '../app/copy/boardThickness';
 import { autoPick, setGuidedFlags, type GuidedScreen } from '../app/guided';
 import { autoReason, layoutThumb, type LayoutThumb } from '../app/guidedLater';
 import { editView, lockLineNow } from '../app/hookEdit';
@@ -201,10 +203,19 @@ export function GuidedLater({
       body = <Stopped onRetry={() => void controller.retry()} />;
     } else {
       const summary = build?.ok ? build.summary : null;
+      // Owner decision 20: a board thickness that is not the usual is named where the file is offered.
+      const thick = setBoardT(state.choice.system, state.boardT);
       body = (
         <Card
           title={summary ? G.G_READY : G.G_JOINING}
           help={`${G.G_AS_FILED} ${WEIGHT_UNTESTED}`}
+          notes={
+            thick !== null && (
+              <p class="g-help" data-testid="g-board-t">
+                {boardTBuilt(thick)}
+              </p>
+            )
+          }
           testId="g-download"
           back={() => controller.openStep('hooks')}
           primary={

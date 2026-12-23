@@ -3,6 +3,7 @@
 import type { CouponRequest } from '../build/coupon';
 import { USER_SKADIS_PIECES } from '../build/couponLetters';
 import { AppError, type GeomOps } from '../rpc/protocol';
+import type { Params } from '../systems/types';
 import type { RpcClient } from '../rpc/client';
 import { download } from './download';
 
@@ -12,12 +13,16 @@ import { download } from './download';
  */
 export const SKADIS_HOOK_COUPONS: CouponRequest = { systemId: 'skadis', connectorId: 'skadis.hook', attach: 'fused', params: {}, fitXy: 0, pieces: USER_SKADIS_PIECES };
 
-/** The fit test of a board (§7.7): the Multiconnect slot's three pieces per slot board, else Skadis's A to C. */
-export function couponsFor(systemId: string): CouponRequest {
+/**
+ * The fit test of a board (§7.7): the Multiconnect slot's three pieces per slot board, else Skadis's A to C, built with
+ * `params` (the board thickness the user set, L4c1).
+ */
+export function couponsFor(systemId: string, params: Params = {}): CouponRequest {
   if (systemId === 'multiboard' || systemId === 'opengrid') {
     return { systemId, connectorId: `${systemId}.slot`, attach: 'backer', params: {}, fitXy: 0 };
   }
-  return SKADIS_HOOK_COUPONS;
+  // Without params it is the shared default itself, as before the thickness could be set.
+  return Object.keys(params).length > 0 ? { ...SKADIS_HOOK_COUPONS, params } : SKADIS_HOOK_COUPONS;
 }
 
 /**

@@ -12,7 +12,7 @@ const mount = {
 } as unknown as MountContext;
 
 const suggestion = (id: string, t: Vec2, sites: Vec2[]): Suggestion =>
-  ({ id, placement: { t, items: sites.map((site) => ({ site, role: 'primary' })) } }) as unknown as Suggestion;
+  ({ id, placement: { t, params: {}, items: sites.map((site) => ({ site, role: 'primary' })) } }) as unknown as Suggestion;
 const placeOf = (suggestions: Suggestion[], selected = 0): PlaceState => ({
   result: { connectorId: 'skadis.hook', attach: 'fused', suggestions, failure: null },
   selected,
@@ -47,6 +47,29 @@ describe('app/board', () => {
     expect(spec?.usedInHoles).toBe(true);
     // A site past the board's edge is not among the drawn holes.
     expect(boardSpec(state({ place: placeOf([suggestion('c', [0, 0], [[5, 0]])]) }))?.usedInHoles).toBe(false);
+  });
+
+  it('the slab is as thick as the board the chosen layout is built for (L4c1); a slot board keeps its own', () => {
+    const built = (boardT?: number): Suggestion =>
+      ({ id: 'a', placement: { t: [0, 0], params: boardT === undefined ? {} : { boardT }, items: [{ site: [0, 0], role: 'primary' }] } }) as unknown as Suggestion;
+    expect(boardSpec(state({ place: placeOf([built()]) }))?.thickness).toBe(5);
+    expect(boardSpec(state({ place: placeOf([built(3)]) }))?.thickness).toBe(3);
+    expect(boardSpec(state({ place: placeOf([built(6)]) }))?.thickness).toBe(6);
+    // The chosen card's, not another's.
+    expect(boardSpec(state({ place: placeOf([built(3), built()], 1) }))?.thickness).toBe(5);
+    // While the layouts are found again (place null) the slab is at the set thickness: no flicker to 5 and back.
+    expect(boardSpec(state({ boardT: 4 }))?.thickness).toBe(4);
+    expect(boardSpec(state({ boardT: null }))?.thickness).toBe(5);
+    // A thickness kept from Skadis is not a slot board's.
+    for (const system of ['multiboard', 'opengrid']) {
+      const own = boardSpec(state({ choice: { system, connector: 'auto', attach: 'auto', slotPct: 0 } }))?.thickness;
+      expect(boardSpec(state({ boardT: 4, choice: { system, connector: 'auto', attach: 'auto', slotPct: 0 } }))?.thickness).toBe(own);
+    }
+    // The memo follows the set thickness.
+    const memo = boardMemo();
+    const at5 = memo(state({}));
+    expect(memo(state({}))).toBe(at5);
+    expect(memo(state({ boardT: 4 }))?.thickness).toBe(4);
   });
 
   it('carries each board’s own opening (owner decision 43): Multiboard’s octagons and small holes, openGrid’s squares, none on Skadis', () => {

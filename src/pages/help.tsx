@@ -66,8 +66,8 @@ export function HelpPage() {
         board. {q(fitLink(false))} on the download card ({q(fitLink(true))} on
         Multiboard and openGrid) opens it: {fitWords}. Printers differ a little. Too tight
         scrapes the board. Too loose wobbles. {q('Adjust…')} sets the number behind the word. Spacing spreads
-        connectors that are far apart, for a print that shrank; on Multiboard and openGrid, Slot fit sets how tight the
-        slots are.
+        connectors that are far apart, for a print that shrank. Board thickness, under it, is for a SKÅDIS board that
+        is not the usual 5 mm. On Multiboard and openGrid, Slot fit sets how tight the slots are.
       </p>
       <p>
         After the download: {G_AFTER_HELP} To hang it on Skadis: {AFTER_HANG} On Multiboard and openGrid:{' '}

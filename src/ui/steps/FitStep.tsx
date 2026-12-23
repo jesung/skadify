@@ -22,12 +22,15 @@ import {
   slotLine,
 } from '../../app/copy/fitPanel';
 import { FIT_NONE_HELP, fitTestWhat } from '../../app/copy/fitTestPieces';
+import { setBoardT } from '../../app/boardThickness';
+import { boardTBuilt, boardTBuiltBelow } from '../../app/copy/boardThickness';
 import { spacingValue } from '../../app/copy/spacing';
 import { dayText, FIT_WORDS, fitLetters, fitValue, valueOfWord, wordOfValue, type FitName } from '../../app/fit';
 import { holeWidth } from '../../app/fitHole';
 import type { Mark as MarkKind } from '../../app/flow';
 import { selectedSuggestion, type FitState, type PlaceState } from '../../app/store';
 import type { CouponState } from '../CouponButton';
+import { BoardThickness } from '../BoardThickness';
 import { SlotFit } from '../controls/SlotFit';
 import { FitAdjust } from '../FitAdjust';
 import { FitResultLine, FitTest, type FitResult } from '../FitTest';
@@ -44,8 +47,8 @@ import '../styles/fitAdjust.css';
 /**
  * Fit (step 7; B4; combined spec §8): three words for how tight, with the one number behind them under Adjust, the
  * untested state in words, one sentence on what a fit test is, the lettered fit test, and Spacing (owner decision 19; ui/SpacingFit.tsx). The panel says
- * what is built (owner decision 20): the fit's number, the hooks narrowed for the print position (owner decision 32)
- * and a Spacing, each where it applies.
+ * what is built (owner decision 20): the fit's number, the hooks narrowed for the print position (owner decision 32),
+ * a Spacing and a board thickness that is not the usual (L4c1; ui/BoardThickness.tsx), each where it applies.
  *
  * The step waits for a press of its own (owner decision 17), and nothing here answers it but its buttons. Untested,
  * the panel's primary opens the fit test with its pop-up (the details and the download) by the same press; it answers
@@ -65,6 +68,8 @@ export function FitStep({
   answered,
   narrowed,
   spacing,
+  boardT,
+  onBoardT,
   place,
   coupons,
   onCoupons,
@@ -86,6 +91,9 @@ export function FitStep({
   narrowed: { built: number; set: number } | null;
   /** Fit's Spacing, percent: the part is built with it, and the panel says so. */
   spacing: number;
+  /** The SKADIS board's thickness the user set, mm; null: the usual board. The hooks are built for it, and the panel says so. */
+  boardT: number | null;
+  onBoardT: (mm: number) => void;
   place: PlaceState | null;
   coupons: CouponState;
   /** The fit test's download. */
@@ -133,14 +141,22 @@ export function FitStep({
   const resultShown = result !== null && piece !== undefined && piece !== null && tested !== null && piece.value === value;
   const connectors = selectedSuggestion(place)?.placement.items.filter((i) => i.role === 'primary').length ?? null;
   const spaced = spacing !== 0;
+  const thick = setBoardT(board, boardT);
 
   if (testing) {
     return (
       <Panel step="fit" shown={shown} question={fitQuestion(slots)} help={FIT_HELP} primary={null}>
+        {/* The test pieces are built for the set board too (L4c1): said here and by the download in the pop-up. */}
+        {thick !== null && (
+          <p class="step-note" data-testid="fit-board-t">
+            {boardTBuilt(thick)}
+          </p>
+        )}
         <FitTest
           board={board}
           verb={verb}
           coupons={coupons}
+          built={thick === null ? null : boardTBuilt(thick)}
           // The step's own view said what a fit test is, by the button that opened this.
           what={false}
           // That button asked for the fit test: its pop-up is open by the same press.
@@ -211,6 +227,11 @@ export function FitStep({
           {fitSpacingLine(spacingValue(spacing))}
         </p>
       )}
+      {thick !== null && (
+        <p class="step-note" data-testid="fit-board-t">
+          {boardTBuiltBelow(thick)}
+        </p>
+      )}
       {shown && adjusting && !slots && <FitAdjust board={board} value={value} note={none ? FIT_NONE_HELP : null} onCommit={onValue} />}
       {/* Today's Slot fit control stays mounted, hidden until Adjust opens: it settles its own state after mounting. */}
       {slots && (
@@ -221,6 +242,8 @@ export function FitStep({
       )}
       {/* Spacing (owner decision 19), behind its fold: the setting and its warning for the chosen layout. */}
       <SpacingFit place={place} slots={slots} />
+      {/* The board's thickness (L4c1), behind its fold: Skadis only, the slot boards have none to set. */}
+      {!slots && <BoardThickness value={boardT} onCommit={onBoardT} />}
       {/* What a fit test is, once, where it is offered (owner, 2026-12-17 evening); its details are in the test's pop-up. */}
       <p class="fit-test-what" data-testid="fit-test-what">
         {fitTestWhat(slots)}

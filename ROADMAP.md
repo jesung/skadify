@@ -18,8 +18,9 @@ Ideas and votes are welcome in the repository's issues.
 - **Backing plate for irregular shapes.** A part with no flat side to mount by (a curved,
   sculpted or uneven back) gets a flat plate added behind it, and the connectors go on the
   plate.
-- **More connector settings.** A connector's depth, for a board thicker or thinner than
-  the standard one. Today you can change the hook width or slot fit, and the spacing.
+- **More connector settings.** The hook's other sizes, and remembering them. Today you can
+  change the hook width or slot fit, the spacing, and the thickness of a SKÅDIS board that
+  is not the usual 5 mm (for the visit; it is not remembered yet).
 - **French cleat.** A wall rail, next to SKÅDIS, Multiboard and openGrid.
 - **Skadis push-in clip.** A second way to hold on to a SKÅDIS board, once it has passed
   its print test.

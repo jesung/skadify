@@ -12,6 +12,7 @@ import type { PointerVerb } from '../../app/copy/pointer';
 import { editSummary, editView, holeMarks, lockLineNow, pointedHook, type HoleMarks } from '../../app/hookEdit';
 // The editing itself: this import brings it into the chunk, and it provides itself to the controller as it loads.
 import { hookEditorOf } from '../../app/hookEditing';
+import { boardTParams } from '../../app/boardThickness';
 import { fitTestFailed } from '../../app/copy/fitTestPieces';
 import { couponsFor, downloadCoupons } from '../../app/coupons';
 import type { FlowView } from '../../app/flow';
@@ -92,7 +93,7 @@ export function LaterSteps({
   // The fit test's download: the fit question's own test pieces for the board (owner decision 33).
   const saveCoupons = (): void => {
     setCoupons({ busy: true, error: null });
-    downloadCoupons(controller.geom(), undefined, couponsFor(choice.system)).then(
+    downloadCoupons(controller.geom(), undefined, couponsFor(choice.system, boardTParams(choice.system, state.boardT))).then(
       () => setCoupons({ busy: false, error: null }),
       (e: unknown) => setCoupons({ busy: false, error: fitTestFailed(messageOf(e)) }),
     );
@@ -151,6 +152,8 @@ export function LaterSteps({
         answered={state.flow.answered.fit === true}
         narrowed={place?.build?.ok ? builtNarrower(place.build.summary, orientation) : null}
         spacing={state.spacing}
+        boardT={state.boardT}
+        onBoardT={(mm) => void controller.setBoardThickness(mm)}
         place={place}
         coupons={coupons}
         onCoupons={saveCoupons}

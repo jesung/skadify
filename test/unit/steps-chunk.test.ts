@@ -18,6 +18,9 @@ const LATER = [
   'ui/steps/LockNotes.tsx',
   'ui/steps/FitStep.tsx',
   'ui/SpacingFit.tsx',
+  // The board thickness (L4c1): its control and its words; app/boardThickness.ts (the value) is in the first load.
+  'ui/BoardThickness.tsx',
+  'app/copy/boardThickness.ts',
   'ui/FitTest.tsx',
   'ui/FitAdjust.tsx',
   'ui/controls/SlotFit.tsx',

@@ -4,6 +4,7 @@
 import { ISSUES_URL } from './site';
 import { EXPORT_FORMAT_LABEL, FEEDBACK_LINES, feedbackNarrowed, FEEDBACK_TITLE_EMPTY, FEEDBACK_TITLE_PREFIX, ORIENTATION_LABEL, slotPctLabel } from './strings';
 import { hasSlotFit } from './slotFit';
+import { BOARD_T, setBoardT } from './boardThickness';
 import { SPACING_LABEL } from './copy/spacing';
 import { spacingLabel } from '../systems/spacing';
 import type { AppState } from './store';
@@ -17,6 +18,8 @@ export interface FeedbackContext {
   slotFit?: string;
   /** Fit's Spacing, set only when it is not 0 % (owner decisions 19, 20). */
   spacing?: string;
+  /** The SKADIS board thickness the user set, when it is not the usual (L4c1): a number they typed, not one measured. */
+  boardThickness?: string;
   layout?: string;
   format?: string;
   orientation?: string;
@@ -56,6 +59,7 @@ const detailLines = (input: FeedbackInput): string[] => {
     [FEEDBACK_LINES.connector, input.connector],
     [FEEDBACK_LINES.slotFit, input.slotFit],
     [SPACING_LABEL, input.spacing],
+    [BOARD_T.label, input.boardThickness],
     [FEEDBACK_LINES.layout, input.layout],
     [FEEDBACK_LINES.format, input.format],
     [FEEDBACK_LINES.orientation, input.orientation],
@@ -89,8 +93,9 @@ export function buildFeedback(input: FeedbackInput): Feedback {
 }
 
 /** What the dialog shows for the current state: the names the user chose, once they exist. */
-export function feedbackContext(state: Pick<AppState, 'choice' | 'place' | 'exportFormat' | 'orientation'> & Partial<Pick<AppState, 'spacing'>>): FeedbackContext {
+export function feedbackContext(state: Pick<AppState, 'choice' | 'place' | 'exportFormat' | 'orientation'> & Partial<Pick<AppState, 'spacing' | 'boardT'>>): FeedbackContext {
   const { choice, place, spacing = 0 } = state;
+  const thick = setBoardT(choice.system, state.boardT ?? null);
   const system = systemOf(choice.system);
   const suggestion = place?.result.suggestions[place.selected];
   const connectorId = choice.connector !== 'auto' ? choice.connector : (suggestion?.placement.connectorId ?? null);
@@ -102,6 +107,7 @@ export function feedbackContext(state: Pick<AppState, 'choice' | 'place' | 'expo
     connector: connector?.name,
     ...(hasSlotFit(choice.system) && choice.slotPct !== 0 ? { slotFit: slotPctLabel(choice.slotPct) } : {}),
     ...(spacing !== 0 ? { spacing: spacingLabel(spacing) } : {}),
+    ...(thick !== null ? { boardThickness: `${thick} mm` } : {}),
     layout: pattern?.label,
     format: built ? EXPORT_FORMAT_LABEL[state.exportFormat] : undefined,
     // The user's choice: what Auto resolves to is worked out from the model and stays out.

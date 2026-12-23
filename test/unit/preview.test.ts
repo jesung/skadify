@@ -89,6 +89,22 @@ describe('build/preview', () => {
     expect(seatedInUsed(boardFor([23, 0]), mesh)).toBe(false);
   });
 
+  // L4c1: hooks and tabs built for a 3.0 mm board cross the slab drawn at 3.0 in its used slots.
+  it('a hook-and-tab layout built for a 3.0 mm board is seated in the board drawn for it', async () => {
+    const m = await bridge.manifold();
+    const thin: Placement = { ...GOLDEN, params: { boardT: 3 } };
+    const mesh = preview.previewMesh(m, thin, mount);
+    // The lip stands behind a thinner board: 3.0 + clearT 0.3 + lipT 4.5 = 7.8 behind the front, where 5.0 gives 9.8.
+    const ys = mesh.positions.filter((_, k) => k % 3 === 1);
+    expect(Math.min(...ys)).toBeCloseTo(-17.8, 4);
+    const suggestion = { id: 'g', placement: thin } as unknown as Suggestion;
+    const place: PlaceState = { result: { connectorId: 'skadis.hook', attach: 'fused', suggestions: [suggestion], failure: null }, selected: 0, preview: null, build: null };
+    const spec = boardSpec({ mount, place, choice: initialState.choice });
+    expect(spec?.thickness).toBe(3);
+    expect(spec?.used.length).toBe(8);
+    expect(seatedInUsed(spec, mesh)).toBe(true);
+  });
+
   it('leaves the WASM heap where the second preview left it', async () => {
     const m = await bridge.manifold();
     const sizes: number[] = [];

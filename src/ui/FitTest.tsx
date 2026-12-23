@@ -48,6 +48,7 @@ export function FitTest({
   picked = null,
   what = true,
   opened = false,
+  built = null,
   tip = null,
   onDownload,
   onLetter,
@@ -62,6 +63,8 @@ export function FitTest({
   what?: boolean;
   /** The pop-up with the details and the download is open from the start (ui/FitTestDetails.tsx). */
   opened?: boolean;
+  /** In the pop-up, by the download: what the pieces are built for when it is not the usual (L4c1). */
+  built?: string | null;
   /** Under the reading help. */
   tip?: ComponentChildren;
   onDownload: () => void;
@@ -74,7 +77,7 @@ export function FitTest({
     <div class="fit-test" data-testid="fit-test" data-board={board}>
       <ol class="fit-test-steps">
         <li>
-          <FitTestOffer board={board} coupons={coupons} what={what} opened={opened} onDownload={onDownload} />
+          <FitTestOffer board={board} coupons={coupons} what={what} opened={opened} built={built} onDownload={onDownload} />
         </li>
         <li>
           <p data-testid="fit-test-try">{fitTestTry(letters.map((l) => l.letter), slots)}</p>

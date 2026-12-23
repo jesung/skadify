@@ -199,6 +199,11 @@ export interface AppState {
    * shrinkage (systems/spacing.ts). Only the user changes it; kept across models and boards.
    */
   spacing: number;
+  /**
+   * The SKADIS board's thickness as the user set it, mm (L4c1; app/boardThickness.ts); null is the standard board.
+   * Only the user changes it; kept across models and boards, for the visit.
+   */
+  boardT: number | null;
   // ── The revamp's fields (L1 adds every planned field at once; fable-review §3). Only `flow` and `use` are read in L1.
   /** The flow's answers and the reopened step (L1). */
   flow: FlowState;
@@ -246,6 +251,7 @@ export const initialState: AppState = {
   exportFormat: '3mf-merged',
   orientation: 'auto',
   spacing: 0,
+  boardT: null,
   flow: { answered: {}, open: null, returnTo: null },
   use: null,
   fit: null,
