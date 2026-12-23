@@ -9,7 +9,3 @@ coverage/
 # mergereceipt plan file: scratch, one item at a time; the check record keeps it verbatim
 PLAN.md
 .wrangler/
-# mergereceipt's check records and receipts: the working history, kept out of the public repository
-# (docs/HOSTING.md, Settled). `.mergereceipt/config.json` stays tracked.
-.mergereceipt/checks/
-.mergereceipt/receipts/
