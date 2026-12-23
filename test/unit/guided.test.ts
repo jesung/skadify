@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { answer, flowView } from '../../src/app/flow';
 import { autoLayout, autoPick, autoStep, guidedDrawer, guidedScreen } from '../../src/app/guided';
 import { autoReason } from '../../src/app/guidedLater';
-import { initialState, type AppState, type BackState, type PlaceState, type UpState } from '../../src/app/store';
+import { initialState, type AppState, type BackState, type PlaceState, type RemovalState, type UpState } from '../../src/app/store';
 import type { BackCandidate, ModelData, MountContext } from '../../src/geom/types';
 import type { Suggestion } from '../../src/systems/types';
 
@@ -101,6 +101,36 @@ describe('app/guided', () => {
     const none = with_(base, { back: back({ candidates: [] }) });
     expect(guidedDrawer(none, flowView(none), flags)).toBe('side');
     expect(screen(none)).toBe('drawer');
+  });
+
+  it('the card that removes old connectors covers Side and Hangs while `removal` is set, and no other screen (§8.2)', () => {
+    const removal: RemovalState = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null };
+    const atSide = answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board', 'model');
+    const atHangs = answered(atSide, 'side');
+    for (const base of [atSide, atHangs]) {
+      const open = with_(base, { removal });
+      // Whatever the detour and the list say: the card is neither's.
+      for (const f of [flags, { fixing: true, manual: false }, { fixing: true, manual: false, list: true }, { fixing: false, manual: false, list: true }]) {
+        expect(guidedScreen(open, flowView(open), f)).toBe('old-mount');
+        expect(guidedDrawer(open, flowView(open), f)).toBeNull();
+      }
+      // Not while a file loads or in the error phase; cleared, the card underneath returns.
+      expect(screen(with_(open, { phase: 'loading' }))).toBe('reading');
+      expect(screen(with_(open, { phase: 'error' }))).toBe('seat');
+      expect(screen(with_(open, { removal: null }))).toBe('seat');
+    }
+    // The pick-side card (no side selected) is covered and returns the same way; Side's list is its drawer again.
+    const unpicked = with_(atSide, { back: back({ chosen: 'picked', picked: null }), removal });
+    expect(screen(unpicked)).toBe('old-mount');
+    expect(screen(with_(unpicked, { removal: null }))).toBe('pick-side');
+    expect(guidedDrawer(with_(unpicked, { removal: null }), flowView(unpicked), { fixing: false, manual: false, list: true })).toBe('side');
+    // Not on Model: a model replaced under the card passes its drawer or its wait.
+    const atModel = with_(answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board'), { removal });
+    expect(screen(atModel)).toBe('wait');
+    // The flow still answers a Side with a selected side under the open card; the card is then on Hangs.
+    const open = with_(atSide, { removal });
+    expect(auto(open)).toEqual({ do: 'side' });
+    expect(screen(answered(open, 'side'))).toBe('old-mount');
   });
 
   it('picks the hooks for the Use answer, then answers Fit and Print itself', () => {

@@ -1,6 +1,7 @@
 // The `steps` chunk's entry (DESIGN §3.4): what no visitor reaches before a model is loaded and Side is answered (the
 // guided cards of Use, Hooks, Download and after it, and the drawers of Hooks and Fit), with their copy, styles and
-// step-only logic. Nothing in the first load imports this file or what only it imports, except `ui/LaterSteps.tsx` by
+// step-only logic; and the card that removes the connectors a part already has, reached on Side and Hangs once the
+// chunk is there. Nothing in the first load imports this file or what only it imports, except `ui/LaterSteps.tsx` by
 // `import()`: tools/check-dist.mjs fails the build when the chunk is in a page's static graph. A later step's new
 // component or logic is imported from a file that is already in here (its step's component), never from App, so it
 // lands in this chunk too.
@@ -31,6 +32,13 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 /** The guided flow's cards of the later steps (ui/GuidedLater.tsx). */
 export { GuidedLater } from '../GuidedLater';
+
+/**
+ * The removal of the connectors a part already has (§8.2): the link and the removed line the first load's cards draw
+ * through `later`, and the card's logic for the view's click (App's `markAt`).
+ */
+export { OldMountLink, RemovedNote } from './OldMount';
+export { oldMountOf } from '../../app/oldMount';
 
 /** The page in the guided cards' place when the 3D view cannot start (owner decision 59): loaded only then. */
 export { NoView } from '../NoView';

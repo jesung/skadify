@@ -255,6 +255,7 @@ export function Guided({
     body = (
       <Card title={G.G_FIX_TITLE} help={G.G_PICK_SIDE_HELP} testId="g-pick-side" back={() => controller.openStep('model')}>
         <Link label={G.G_SIDE_LIST} testId="g-side-list" onClick={() => setGuidedFlags({ list: true })} />
+        {later && <later.OldMountLink state={state} controller={controller} />}
       </Card>
     );
   } else if (screen === 'seat') {
@@ -268,6 +269,8 @@ export function Guided({
         title={fixing ? G.G_FIX_TITLE : G.G_SEAT_TITLE}
         help={none ? G.G_SEAT_NO_HOOKS : fixing ? G.G_FIX_HELP : suggested ? G.seatHelp(sideReason(back.candidates, slotBoard(state.choice.system))) : G.G_SEAT_CHOSEN}
         testId="g-seat"
+        // What skadify took off the part is said where the part is shown again (owner decision 20; §8.4).
+        notes={later && state.model?.removed ? <later.RemovedNote state={state} controller={controller} /> : null}
         attention={none}
         // Back leaves the detour first; from the card itself it is the file.
         back={() => (flags.fixing ? setGuidedFlags({ fixing: false }) : controller.openStep('model'))}
@@ -307,9 +310,10 @@ export function Guided({
             }}
           />
         )}
+        {fixing && later && <later.OldMountLink state={state} controller={controller} />}
       </Card>
     );
-  } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after') {
+  } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after' || screen === 'old-mount') {
     // These cards load with the later steps (DESIGN §3.4): in flight since the page was idle.
     // If it could not be loaded, a reload is what helps (Chromium keeps a failed module for the page's life), and the
     // earlier cards still work; the card is named as the old waiting panel was, by its step.

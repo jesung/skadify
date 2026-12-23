@@ -1,7 +1,7 @@
 // App state (DESIGN §4.7). Later landings add fields and reshape none.
-import type { BackCandidate, ModelData, MountContext, TriMesh, UpCandidate, Vec2, Vec3 } from '../geom/types';
+import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, TriMesh, UpCandidate, Vec2, Vec3 } from '../geom/types';
 import { rolled } from '../geom/vec';
-import type { AppErrorJSON, StageName } from '../rpc/protocol';
+import type { AppErrorJSON, RemovalPreview, StageName } from '../rpc/protocol';
 import type { AttachMode, Placement, Suggestion, SuggestResult } from '../systems/types';
 import type { BuildSummary } from '../build/apply';
 import type { Orientation } from '../export/orient';
@@ -169,6 +169,30 @@ export interface KeptNote {
   removedHooks: number;
 }
 
+/**
+ * The card that removes the connectors a part already has (§8.2), while it is open. Written by the later steps' chunk
+ * (`app/oldMount.ts`), and only over its own last write; the controller only sets it to null.
+ */
+export interface RemovalState {
+  /** analyze.surfaces' answer; null until it has answered. */
+  surfaces: readonly MarkedSurface[] | null;
+  /** The surface marked in the view when it is none of `surfaces`; kept when another chip is chosen. */
+  picked: MarkedSurface | null;
+  /** The chip selected: an index into `surfaces`, or 'picked'; null for none. */
+  selected: number | 'picked' | null;
+  /** The selected surface's plane: what the camera faces and the preview is of. */
+  plane: Plane | null;
+  /** build.removal's answer for `plane`; null until it has answered, and after a failure. */
+  preview: RemovalPreview | null;
+  /** The last click hit the part where it is not flat. */
+  notFlat: boolean;
+  /** The clicks that hit the part since the card opened: the card's `data-marks`, a test hook as the canvas has its own. */
+  marks: number;
+  working: 'list' | 'preview' | 'remove' | null;
+  /** A call of the card that failed; choosing a surface clears it. */
+  failed: AppErrorJSON | null;
+}
+
 export interface AppState {
   phase: Phase;
   busy: { stage: StageName; frac: number | null } | null;
@@ -221,6 +245,10 @@ export interface AppState {
    * other half). View state, apart from `hookPointed`, so neither ends the other. Absent or null for none.
    */
   hookHovered?: Vec2 | null;
+  /** The marking card's state (§8.2); set only while the card is open. Absent or null otherwise. */
+  removal?: RemovalState | null;
+  /** The model before the first removal, while it can be put back (§8.4). Absent or null otherwise. */
+  restore?: ModelData | null;
   /** The comparison column pointed at or focused, previewed on the model (B3a); null for none. */
   comparePreview: number | null;
   /** The layout kind (style id) the user picked at Hooks (B3a, B6); null before a pick. */

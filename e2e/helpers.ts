@@ -153,6 +153,57 @@ export async function openHandPlacement(page: Page): Promise<void> {
   await inDrawer(page, 'hooks');
 }
 
+/**
+ * The card that removes the connectors a part already has (DESIGN §8.2), opened as a user does: from the seat card,
+ * "No, this isn't right", then the link; and the card ready: its list answered and nothing of it working (each working
+ * line of its status ends "…").
+ */
+export async function openOldMount(page: Page): Promise<void> {
+  const no = page.getByTestId('g-seat-no');
+  if (await no.isVisible()) await no.click();
+  await cardReady(page, 'g-old-mount-link');
+  await page.getByTestId('g-old-mount-link').click();
+  await oldMountReady(page);
+}
+
+/** The marking card shown with nothing of it working: its status line has its sentence. */
+export async function oldMountReady(page: Page, timeout = 30_000): Promise<void> {
+  await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'old-mount', { timeout });
+  await expect(page.getByTestId('g-old-mount-status')).toHaveText(/[^…]$/, { timeout });
+}
+
+/**
+ * Marks a surface in the view while the marking card is open and ready: clicks, or taps, down the canvas's centre
+ * column, from under the heading's bottom edge to above the bar's top, until the card's `data-marks` rises (a click
+ * that hit the part); returns the point. `pointOnPart` finds the part by the hover tint, which the card switches off.
+ * A miss writes nothing, so a click is read only once its ray has answered: the page counts the worker's answers
+ * (`holdableWorker`, installed before the page loaded), and with the card ready nothing else is with the worker.
+ */
+export async function markOnPart(page: Page, tap = false): Promise<[number, number]> {
+  const card = page.getByTestId('g-old-mount');
+  const [canvas, head, bar] = [await page.getByTestId('viewer-canvas').boundingBox(), await card.locator('.g-head').boundingBox(), await card.locator('.g-bar').boundingBox()];
+  if (!canvas || !head || !bar) throw new Error('the marking card is not laid out');
+  const answered = (): Promise<number> =>
+    page.evaluate(() => {
+      const seen = (window as unknown as { seenAnswers?: () => number }).seenAnswers;
+      if (!seen) throw new Error('markOnPart counts the worker’s answers: call holdableWorker(page) before the page loads');
+      return seen();
+    });
+  const marks = (await card.getAttribute('data-marks')) ?? '';
+  const x = Math.round(canvas.x + canvas.width / 2);
+  for (let y = Math.ceil(head.y + head.height) + 4; y < bar.y - 4; y += 10) {
+    const before = await answered();
+    await (tap ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+    // The ray's answer, a hit or a miss; the card has drawn a hit a frame later.
+    await expect.poll(answered, { message: `the ray of the click at ${x}, ${y} has answered`, intervals: [20, 50, 100], timeout: 30_000 }).toBeGreaterThan(before);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
+    if ((await card.getAttribute('data-marks')) === marks) continue; // a miss: the next point down
+    await oldMountReady(page);
+    return [x, y];
+  }
+  throw new Error('no point of the canvas’s centre column is over the part');
+}
+
 /** Waits until the geometry worker is up and its test cube measured (the sidebar's data-engine; no visible line). */
 export async function engineReady(page: Page, timeout = 15_000): Promise<void> {
   await expect(page.getByTestId('sidebar')).toHaveAttribute('data-engine', 'ready', { timeout });
@@ -230,7 +281,8 @@ export async function cancelLargeLoad(page: Page): Promise<void> {
 /**
  * Holds the geometry worker's answers in the page until release(): a slow model, deterministically.
  * Nothing leaves the page; it only delays messages from the app's own workers, including a worker
- * spawned while answers are held. It takes effect at the page's next navigation.
+ * spawned while answers are held. It takes effect at the page's next navigation. The page also counts
+ * the answers it has been given, held or not (`seenAnswers`, which `markOnPart` reads).
  */
 export async function holdableWorker(
   page: Page,
@@ -239,12 +291,14 @@ export async function holdableWorker(
     const Native = window.Worker;
     let held: Array<() => void> | null = null;
     let answers = 0;
+    let seen = 0;
     Object.assign(window, {
       holdAnswers: () => {
         held = [];
         answers = 0;
       },
       heldAnswers: () => answers,
+      seenAnswers: () => seen,
       releaseAnswers: () => {
         const answers = held ?? [];
         held = null;
@@ -256,10 +310,15 @@ export async function holdableWorker(
         super.onmessage =
           handler &&
           ((event) => {
-            if (!held) return handler(event);
             // An answer carries `ok`; a progress report does not.
-            if ('ok' in Object(event.data)) answers++;
-            held.push(() => handler(event));
+            const answer = 'ok' in Object(event.data);
+            const give = (): void => {
+              if (answer) seen++;
+              handler(event);
+            };
+            if (!held) return give();
+            if (answer) answers++;
+            held.push(give);
           });
       }
       get onmessage(): ((event: MessageEvent) => void) | null {

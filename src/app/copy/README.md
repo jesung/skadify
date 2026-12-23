@@ -68,6 +68,8 @@ your copy file (update its importers); nothing is added to it.
 | `layoutKind` | B3a, B6 | the style the user picked |
 | `downloaded` | B5 | the After screen shows |
 | `kept` | B6 | what a change of an earlier answer kept and could not keep (`flow.reconcile` writes it) |
+| `removal` | R1a2 | the card that removes a part's own connectors, while it is open; optional, absent from `initialState` |
+| `restore` | R1a2 | the model before the first removal, while "Put them back" can restore it; optional, absent from `initialState` |
 
 ## Kept answers when going back (B6)
 
@@ -100,6 +102,26 @@ Hand editing of the picked layout is split so that the first load holds only wha
   edited layout's name). The edit screen's own words are in `copy/hooksEdit.ts`, which only files of the chunk import.
 - A new method or sentence of hook editing goes in the chunk's files. Add to `hookGround.ts` or to `copy/hooks.ts` only
   what the flow, the board, the review or a build must read, and check the first load's size after (`npm run build`).
+
+## Removing a part's own connectors (R1a2): what is in the first load, and what loads with the later steps
+
+The card that removes the connectors a part already has (DESIGN §8.2, §8.4) is reached on Side and Hangs, but only
+once the `steps` chunk is there, so all of it but a seam is in the chunk:
+
+- First load: the two store fields (types), the screen `old-mount` in `app/guided.ts`, the controller's model update of
+  kind `'part'` with the one seam method `modelHost()`, the view's `mark` step (the viewer chunk), and three slots in
+  `ui/Guided.tsx` that draw the chunk's own components through `later` (`OldMountLink` twice, `RemovedNote`). No word
+  of the feature is in a first-load file, but `CHANGE_REMOVED` (`copy/spacing.ts`) for Model's list, which
+  `copy/model.ts`'s `changesOf` builds.
+- The chunk: `src/app/oldMount.ts` (`OldMount`, reached with `oldMountOf(controller)`: the list, the click, the
+  previews, "Remove them", "Put them back"), `src/ui/steps/OldMount.tsx` (the card, the link, the removed line) and
+  `src/app/copy/oldMount.ts` (every sentence, and `statusText` for the card's status line).
+- `src/app/copy/oldMountNames.ts` holds the two names the help page quotes (the link's and the primary's), apart from
+  the card's sentences, so the help page does not carry them: a module is in one chunk whole.
+- The controller only ever sets `removal` to null (a unit or body click, a file, a model set); the chunk writes it,
+  and only over its own last write. `restore` is written by the chunk after its own removal and set to null by every
+  model update that succeeds and every file that loads.
+- A new method or sentence of the removal goes in the chunk's files; check the first load's size after (`npm run build`).
 
 ## Undo (A6, `src/app/history.ts`)
 

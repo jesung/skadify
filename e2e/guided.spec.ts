@@ -1302,15 +1302,19 @@ test('a bar that covers more of the view: the seat card frames the top edge and 
   const canvas = page.getByTestId('viewer-canvas');
   const before = Number(await canvas.getAttribute('data-must-see-bottom'));
   // The backing plate sits about half way down the view. A bar grown to cover the view from 45 % down (a larger text
-  // size, a longer wording) would lie over it: the next framing, after a turn, moves the camera instead.
+  // size, a longer wording) would lie over it: the next framing, after a turn, moves the camera instead. The bar is
+  // grown once the detour is open, whose bar it is that the turn is framed above: on a phone that bar is rows of links
+  // taller than the seat card's (two since the link to the card that removes old connectors), and grown before them
+  // it would cover more than the view can be framed above at all (MAX_BAND). The bar at that limit is the test's end.
   expect(before).toBeGreaterThan(0.45);
+  await page.getByTestId('g-seat-no').click();
+  await expect(page.getByTestId('g-rotate-ccw')).toBeVisible();
   await page.locator('.g-bar').evaluate((bar) => {
     const view = document.querySelector('[data-testid="viewer-canvas"]')?.getBoundingClientRect();
     if (!view) throw new Error('no view');
     const grow = bar.getBoundingClientRect().top - (view.top + 0.45 * view.height);
     (bar as HTMLElement).style.paddingTop = `${grow}px`;
   });
-  await page.getByTestId('g-seat-no').click();
   await page.getByTestId('g-rotate-ccw').click();
   await exampleDrawn(page);
   await clearOfBar(page);
@@ -1320,6 +1324,23 @@ test('a bar that covers more of the view: the seat card frames the top edge and 
   await clearOfBar(page);
   expect(Number(await canvas.getAttribute('data-must-see-bottom'))).toBeLessThan(0.45);
   await expect(canvas).toHaveAttribute('data-camera-side', 'front');
+  // The most the view is framed above: a bar from 40 % down (MAX_BAND, 60 % covered), which is what this bar came to
+  // on a phone while the detour had one row of links, grown before it was opened. Still clear after a turn.
+  await page.locator('.g-bar').evaluate((bar) => {
+    const view = document.querySelector('[data-testid="viewer-canvas"]')?.getBoundingClientRect();
+    if (!view) throw new Error('no view');
+    const grow = bar.getBoundingClientRect().top - (view.top + 0.4 * view.height);
+    (bar as HTMLElement).style.paddingTop = `${parseFloat(getComputedStyle(bar).paddingTop) + grow}px`;
+  });
+  await page.getByTestId('g-rotate-ccw').click();
+  await exampleDrawn(page);
+  await clearOfBar(page);
+  const barTop = await page.locator('.g-bar').evaluate((bar) => {
+    const view = document.querySelector('[data-testid="viewer-canvas"]')?.getBoundingClientRect();
+    return view ? (bar.getBoundingClientRect().top - view.top) / view.height : NaN;
+  });
+  expect(barTop).toBeCloseTo(0.4, 2);
+  expect(Number(await canvas.getAttribute('data-must-see-bottom'))).toBeLessThan(0.4);
 });
 
 // ── The side changed once the part is laid out (GF1: in place of Side's Change from the review). ──

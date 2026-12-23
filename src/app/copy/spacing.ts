@@ -54,3 +54,6 @@ export function changeRepairs(r: RepairReport): string[] {
     r.nanDropped > 0 && n(r.nanDropped, 'A corner with no valid position was left out.', '# corners with no valid position were left out.'),
   ].filter((t): t is string => t !== false);
 }
+
+/** The removal of the connectors a part already had (§8.4), in Model's list (`changesOf`, copy/model.ts). */
+export const CHANGE_REMOVED = 'Removed the old connectors from the surface you marked.';

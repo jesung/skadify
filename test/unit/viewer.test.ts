@@ -1,4 +1,4 @@
-import { BufferGeometry, DoubleSide, FrontSide, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, type Object3D } from 'three';
+import { BufferGeometry, DoubleSide, FrontSide, Group, InstancedMesh, Matrix4, Mesh, type MeshBasicMaterial, MeshStandardMaterial, type Object3D } from 'three';
 import type { BoardSpec } from '../../src/app/board';
 import { BoardLayer } from '../../src/viewer/boardLayer';
 import { CONNECTOR_COLOR, ConnectorLayer } from '../../src/viewer/connectorLayer';
@@ -7,9 +7,10 @@ import { describe, expect, it } from 'vitest';
 import type { Body, Vec3 } from '../../src/geom/types';
 import { loadModel } from '../../src/io/load';
 import { frameOf } from '../../src/analysis/mountFrame';
-import { fitView, MODEL_VIEW, SIZE_VIEW_RADIUS, sizeFrame, sizeView, smallOn, viewOf } from '../../src/viewer/Viewer';
+import { arrowOn, boardOn, exampleOn, fitView, MARK_FLAT_DEG, marksOn, markView, MODEL_VIEW, modelViewOn, outlinesOn, SIZE_VIEW_RADIUS, sizeFrame, sizeView, smallOn, viewOf, type ViewStep } from '../../src/viewer/Viewer';
+import { REMOVAL_OPACITY, RemovalLayer } from '../../src/viewer/removalLayer';
 import { arrowOf } from '../../src/viewer/mountLayer';
-import { inchBox, ringOf } from '../../src/viewer/sizeLayer';
+import { ATTENTION_COLOR, inchBox, ringOf } from '../../src/viewer/sizeLayer';
 import { bodyGroups, MODEL_COLOR, ModelLayer } from '../../src/viewer/modelLayer';
 import { binaryStl, binOnPlate, objFile, slab, TWO_BODIES, twoBodies } from '../fixtures/gen';
 
@@ -415,5 +416,97 @@ describe('viewer/BoardLayer and ConnectorLayer (L4b-lite)', () => {
     second.geometry.addEventListener('dispose', () => disposed++);
     layer.set(null);
     expect([disposed, layer.triangles, parent.children.length]).toEqual([2, 0, 0]);
+  });
+});
+
+describe('the marking card’s view (DESIGN §8.2)', () => {
+  it('draws the part alone: no outlines, arrow, board, hole marks or example, and never the model frame’s view', () => {
+    for (const on of [outlinesOn, arrowOn, boardOn, marksOn, exampleOn]) expect(on('mark')).toBe(false);
+    // The card's list and previews take no busy: the no-mount clause would turn the camera back at every status line.
+    expect(modelViewOn('mark', null)).toBe(false);
+    expect(modelViewOn('mark', {} as never)).toBe(false);
+    for (const step of ['side', 'hangs', 'size', 'start', 'edit', 'other'] as ViewStep[]) {
+      expect(modelViewOn(step, null)).toBe(true);
+      expect(modelViewOn(step, {} as never)).toBe(false);
+    }
+  });
+
+  it('markView faces the surface from a little above and to the side; the same plane gives the same axes', () => {
+    const angle = (a: Vec3, b: Vec3): number => (Math.acos(Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (length(a) * length(b)))) * 180) / Math.PI;
+    for (const n of [[0, -1, 0], [1, 0, 0], [0, 0, 1], [0, 0, -1], unit([1, 1, 0]), unit([0, -0.8, 0.6]), unit([0.3, 0.2, 0.93])] as Vec3[]) {
+      const view = markView({ n });
+      // By value, so a store update that leaves the plane leaves the camera (turnTo compares the axes).
+      expect(markView({ n: [...n] })).toEqual(view);
+      const off = angle(view.from, n);
+      expect(off).toBeGreaterThan(20);
+      expect(off).toBeLessThan(35);
+      // +Z_M up, or +Y_M for a surface that faces up or down.
+      expect(view.up).toEqual(angle(n, [0, 0, 1]) < MARK_FLAT_DEG || angle(n, [0, 0, -1]) < MARK_FLAT_DEG ? [0, 1, 0] : [0, 0, 1]);
+      // From above: the neighbouring faces stay in sight.
+      expect(view.from[0] * view.up[0] + view.from[1] * view.up[1] + view.from[2] * view.up[2]).toBeGreaterThan(0);
+      expect(view.from.every(Number.isFinite)).toBe(true);
+    }
+    // Either side of the limit, for a surface that leans away from straight up.
+    expect(markView({ n: unit([0, Math.sin(rad(MARK_FLAT_DEG + 5)), Math.cos(rad(MARK_FLAT_DEG + 5))]) }).up).toEqual([0, 0, 1]);
+    expect(markView({ n: unit([0, Math.sin(rad(MARK_FLAT_DEG - 5)), Math.cos(rad(MARK_FLAT_DEG - 5))]) }).up).toEqual([0, 1, 0]);
+  });
+});
+
+describe('viewer/RemovalLayer (DESIGN §8.2, §9.10)', () => {
+  const solid = () => ({ positions: new Float32Array(18), indices: Uint32Array.of(0, 1, 2, 3, 4, 5) });
+
+  it('draws the solid’s own arrays in the viewer’s red, translucent, over the part’s own faces', () => {
+    const parent = new Group();
+    const layer = new RemovalLayer(parent);
+    const mesh = solid();
+    layer.set(mesh);
+    const drawn = parent.children[0] as Mesh<BufferGeometry, MeshBasicMaterial>;
+    expect(drawn.geometry.getAttribute('position').array).toBe(mesh.positions);
+    expect(drawn.geometry.getIndex()?.array).toBe(mesh.indices);
+    const { material } = drawn;
+    expect([material.color.getHex(), ATTENTION_COLOR]).toEqual([0xb3361c, 0xb3361c]);
+    expect([material.opacity, REMOVAL_OPACITY]).toEqual([0.55, 0.55]);
+    expect([material.transparent, material.depthWrite, material.depthTest, material.polygonOffset]).toEqual([true, false, true, true]);
+    // Toward the camera, so the solid's outer faces win over the part's own, which they lie on.
+    expect(material.polygonOffsetFactor).toBeLessThan(0);
+    expect(material.polygonOffsetUnits).toBeLessThan(0);
+    expect(drawn.renderOrder).toBeGreaterThan(0);
+    expect([layer.triangles, layer.shown]).toEqual([2, mesh]);
+  });
+
+  it('a part drawn by its proxy: the depth test is off, so the proxy cannot hide what comes off', () => {
+    const parent = new Group();
+    const layer = new RemovalLayer(parent);
+    const mesh = solid();
+    layer.set(mesh, true);
+    expect(((parent.children[0] as Mesh).material as MeshBasicMaterial).depthTest).toBe(false);
+    // The same solid on a part that is drawn whole again.
+    layer.set(mesh, false);
+    expect(((parent.children[0] as Mesh).material as MeshBasicMaterial).depthTest).toBe(true);
+    expect(parent.children).toHaveLength(1);
+  });
+
+  it('disposes the geometry it replaces, on clear and on dispose; the same solid again rebuilds nothing', () => {
+    const parent = new Group();
+    const layer = new RemovalLayer(parent);
+    const mesh = solid();
+    let disposed = 0;
+    const watch = (): void => void (parent.children[0] as Mesh).geometry.addEventListener('dispose', () => disposed++);
+    layer.set(mesh);
+    watch();
+    layer.set(mesh);
+    expect(disposed).toBe(0);
+    layer.set(solid());
+    expect(disposed).toBe(1);
+    watch();
+    layer.set(null);
+    expect([disposed, layer.triangles, layer.shown, parent.children.length]).toEqual([2, 0, null, 0]);
+    // A refused preview has no solid; one with no triangle draws nothing.
+    layer.set({ positions: new Float32Array(), indices: new Uint32Array() });
+    expect([layer.triangles, parent.children.length]).toEqual([0, 0]);
+    layer.set(mesh);
+    watch();
+    layer.dispose();
+    expect([disposed, parent.children.length]).toEqual([3, 0]);
   });
 });

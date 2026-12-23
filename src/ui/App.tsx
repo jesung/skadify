@@ -90,6 +90,7 @@ const viewerServices: ViewerServices = {
   triNormal,
   ray: (o, d) => controller.ray(o, d),
   pickAt: (o, d) => void controller.pickSideAt(o, d),
+  markAt: (o, d) => laterSteps()?.oldMountOf(controller).markAt(o, d),
   // With a model and no board picked yet (a file dropped on a first visit), none is drawn: nothing is picked for the user.
   boardOf: (state) => (state.model && controller.pickedBoard() === null ? null : boardOfState(state)),
   // The side is also picked on the seat card, once the user said it is not right.

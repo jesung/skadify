@@ -1,5 +1,10 @@
 # Release notes
 
+## 1.1.0
+
+- **Replace the connectors a part came with.** Point at the surface they stand on; skadify shows what it will take
+  off, removes it and adds its own. Beta.
+
 ## 1.0.0
 
 The first public release of skadify, at skadify.app.

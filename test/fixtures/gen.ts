@@ -308,6 +308,19 @@ export async function withOldHooksTwoBodies(gap = 30): Promise<{ mesh: TriMesh; 
   return { mesh: join(a, b), bodies: [{ name: 'Slab', triStart: 0, triCount: n }, { name: 'Box', triStart: n, triCount: b.indices.length / 3 }] };
 }
 
+/**
+ * `withOldHooks`'s 76 triangles as body `Slab`, then `open()` moved 100 up (z ∈ [70, 130]) as body `Open` (`bodies`,
+ * for objFile): a body with gaps that a cut at the slab's wall does not cross, so Model has a notice about the file and
+ * the old connectors can still be removed.
+ */
+export async function withOldHooksAndOpen(): Promise<{ mesh: TriMesh; bodies: Pick<Body, 'name' | 'triStart' | 'triCount'>[] }> {
+  const a = await withOldHooks();
+  const { positions, indices } = translated(await open(), [0, 0, 100]);
+  // `open()` keeps the vertices of its missing face; the OBJ writer and the count here need only the ones used.
+  const n = a.indices.length / 3;
+  return { mesh: join(a, { positions, indices }), bodies: [{ name: 'Slab', triStart: 0, triCount: n }, { name: 'Open', triStart: n, triCount: indices.length / 3 }] };
+}
+
 /** `withOldHooks`'s five boxes concatenated, not unioned: one body of five closed shells, the connectors' overlapping
  *  the slab by their 0.6 (60 triangles; apply.ts's D5 case). */
 export async function withOldHooksShells(): Promise<TriMesh> {
@@ -691,9 +704,26 @@ export async function bigMesh(n: number): Promise<TriMesh> {
 
 /** `bigMesh(n)` as a binary STL, written straight into its 84 + 50n bytes (binaryStl goes through a JS array). */
 export async function big(n: number): Promise<Uint8Array> {
-  const { positions, indices } = await bigMesh(n);
+  return bigStl(await bigMesh(n), 'skadify big(n)');
+}
+
+/**
+ * `bigMesh(n − 48)` and four pegs 4.6 × 12 on the plate's back (y = −4) at (±40, ±40) reaching 10 past it, each a
+ * closed 12-triangle box 0.6 into the plate, concatenated and not unioned (surface.test's `binWithPegs`, refined): a
+ * part of `n` triangles with old connectors, as a binary STL. It reads as one body of five shells. At 752 its list
+ * has four surfaces (the bin's bottom, the hooked back, the bin's two sides).
+ */
+export async function bigWithPegs(n: number): Promise<Uint8Array> {
+  let mesh = await bigMesh(n - 48);
+  for (const [x, z] of [[-40, 40], [40, 40], [-40, -40], [40, -40]] as const) mesh = join(mesh, await meshOf((top, keep) => boxAt(top, keep, [4.6, 10.6, 12], [x - 2.3, -14, z - 6])));
+  return bigStl(mesh, 'skadify bigWithPegs(n)');
+}
+
+/** A mesh as a binary STL, written straight into its 84 + 50n bytes. */
+function bigStl({ positions, indices }: TriMesh, header: string): Uint8Array {
+  const n = indices.length / 3;
   const bytes = new Uint8Array(84 + 50 * n);
-  bytes.set(new TextEncoder().encode('skadify big(n)'));
+  bytes.set(new TextEncoder().encode(header));
   const view = new DataView(bytes.buffer);
   view.setUint32(80, n, true);
   for (let t = 0; t < n; t++) {

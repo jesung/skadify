@@ -84,7 +84,16 @@ const normalised = (deg: number): number => {
  * A model update's call, built at send time from the store's model. It resolves to what turns the
  * store's model, when the answer arrives, into the worker's.
  */
-type Send = (options: CallOptions) => Promise<(model: ModelData) => ModelData>;
+export type Send = (options: CallOptions) => Promise<(model: ModelData) => ModelData>;
+
+/**
+ * What the later steps' chunk replaces the model through (`app/oldMount.ts`, §8.2): the store, and a model update of
+ * kind 'part', queued, superseded and cancelled as a unit or body update is.
+ */
+export interface ModelHost {
+  store: Store;
+  replace(build: (model: ModelData) => Send | null): Promise<void>;
+}
 
 /**
  * The layouts on screen when a new file's load starts, with what they were found and built for and the layout kept
@@ -183,7 +192,7 @@ export class Controller {
     // and none of it changed meanwhile (owner decision 61).
     const { place, mount, choice, fit, spacing, orientation } = this.store.get();
     const before: PlaceBefore | null = place ? { place, keepKey: this.keepKey, mount, choice, fit, spacing, orientation } : null;
-    this.store.set({ phase: 'loading', busy: { stage: 'read', frac: null }, error: null, ...this.clearPlace() });
+    this.store.set({ phase: 'loading', busy: { stage: 'read', frac: null }, error: null, removal: null, ...this.clearPlace() });
     this.previous = this.load(id, file, abort.signal, this.previous, before);
     return this.previous;
   }
@@ -251,6 +260,11 @@ export class Controller {
         return (now) => ({ ...now, ...patch });
       };
     });
+  }
+
+  /** The seam of the later steps' chunk (`app/oldMount.ts`): it replaces the model as a model update of kind 'part'. */
+  modelHost(): ModelHost {
+    return { store: this.store, replace: (build) => this.update('part', build) };
   }
 
   /** Hides a Model-step banner for the current model; no effect without a model, or when already hidden. */
@@ -909,9 +923,11 @@ export class Controller {
   /**
    * A model update (DESIGN §9.3), sent in click order once the call before it settles. A setUnit
    * supersedes only an earlier setUnit; cancel() and loadFile abort every update. `build` returns
-   * null when the call would change nothing.
+   * null when the call would change nothing. Kind 'part' is a replacement of the model the later steps' chunk asks for
+   * (`modelHost`, §8.2): it leaves the marking card open at the click, and one that ends without a new model leaves
+   * the phase `ready` with no error set, its layouts put back or found again.
    */
-  private update(kind: 'unit' | 'bodies', build: (model: ModelData) => Send | null): Promise<void> {
+  private update(kind: 'unit' | 'bodies' | 'part', build: (model: ModelData) => Send | null): Promise<void> {
     // Not guarded by busy: controls stay enabled while working (§9.3).
     const { phase, model } = this.store.get();
     if (phase !== 'ready' || !model) return Promise.resolve();
@@ -926,6 +942,9 @@ export class Controller {
     for (const turn of this.turns) turn.abort();
     this.stopPlacing();
     this.stopped = false;
+    // A part update that ends without a new model leaves the part and puts its layouts back, as a cancelled load does.
+    const { place, mount, choice, fit, spacing, orientation } = this.store.get();
+    const before: PlaceBefore | null = kind === 'part' && place ? { place, keepKey: this.keepKey, mount, choice, fit, spacing, orientation } : null;
     const id = this.current; // only a later loadFile supersedes this call
     const seq = ++this.updates;
     const abort = new AbortController();
@@ -936,9 +955,15 @@ export class Controller {
     }
     this.reframeBusy = false;
     this.placeBusy = false;
-    this.store.set({ busy: { stage: 'update', frac: null }, ...this.clearPlace() });
+    // The marking card's planes and red solid are in the old scale or body set: a unit or body click closes it (§8.2).
+    this.store.set({ busy: { stage: 'update', frac: null }, ...(kind === 'part' ? {} : { removal: null }), ...this.clearPlace() });
     /** Sets `patch`; the latest update also settles busy and the analysis. */
     const finish = (patch: Partial<AppState>): void => (seq === this.updates ? this.settle(patch) : this.patch(patch));
+    /** Ends with the model as it was. A part update's layouts are put back, or found again (owner decision 61). */
+    const kept = (): void => {
+      finish(seq === this.updates ? this.placeBack(before) : {});
+      if (kind === 'part') this.resume();
+    };
     const superseded = (): boolean => id !== this.current;
     const run = async (previous: Promise<void>): Promise<void> => {
       await previous;
@@ -952,7 +977,8 @@ export class Controller {
           // stopped it since.
           // The unit already applied answers the unit question, as an applied change does.
           const chosen = kind === 'unit' && state.phase === 'ready' && state.model !== null && !abort.signal.aborted;
-          finish(chosen ? this.answered() : {});
+          if (chosen) finish(this.answered());
+          else kept();
           return;
         }
         let applyTo: (model: ModelData) => ModelData;
@@ -962,13 +988,12 @@ export class Controller {
           // A superseded call's failure changes nothing: loadFile owns phase and busy.
           if (superseded()) return;
           // The worker answered cancelled, so its session did not change. A `cancelled` without
-          // an abort comes from a respawn caused by another call, and is shown, as for a load.
-          if (e instanceof AppError && e.code === 'cancelled' && abort.signal.aborted) {
-            finish({});
-          } else {
-            this.store.set({ phase: 'error', busy: null, error: toErrorJSON(e) });
-            this.resync();
-          }
+          // an abort comes from a respawn caused by another call, and is shown, as for a load. A part update's
+          // failure leaves the phase: the chunk that asked for it has the error and says it (§8.2).
+          const own = e instanceof AppError && e.code === 'cancelled' && abort.signal.aborted;
+          if (own || kind === 'part') kept();
+          else this.store.set({ phase: 'error', busy: null, error: toErrorJSON(e) });
+          if (!own) this.resync();
           return;
         }
         if (superseded()) {
@@ -977,7 +1002,7 @@ export class Controller {
         }
         // The worker's session holds the result, so the store follows it, aborted or not; its back face is the old model's.
         const now = this.store.get().model;
-        if (now) finish({ model: applyTo(now), back: null, up: null, mount: null, place: null, ...(kind === 'unit' ? this.answered() : {}) });
+        if (now) finish({ model: applyTo(now), back: null, up: null, mount: null, place: null, removal: null, restore: null, ...(kind === 'unit' ? this.answered() : {}) });
       } finally {
         this.pending.delete(abort);
         if (this.unitAbort === abort) this.unitAbort = null;
@@ -1031,7 +1056,7 @@ export class Controller {
         return;
       }
       this.workerAhead = false;
-      this.settle({ phase: 'ready', error: null, model, fileName: file.name, dismissed: [], back: null, up: null, mount: null, place: null });
+      this.settle({ phase: 'ready', error: null, model, fileName: file.name, dismissed: [], back: null, up: null, mount: null, place: null, restore: null });
     } catch (e) {
       if (superseded()) return;
       // Only cancel() aborts a current load. A `cancelled` without it comes from a respawn
@@ -1042,25 +1067,39 @@ export class Controller {
         // built for changed during the load (a board, fit, spacing or print position set meanwhile left them null
         // too); else they are found again. A placement or build the load stopped starts again (retry), as Find
         // layouts or Build again would; the analysis of a part with no side yet does not.
-        const s = this.store.get();
-        const same =
-          before !== null &&
-          s.model !== null &&
-          s.place === null &&
-          s.mount === before.mount &&
-          s.choice === before.choice &&
-          s.fit === before.fit &&
-          s.spacing === before.spacing &&
-          s.orientation === before.orientation;
-        if (same) this.keepKey = before.keepKey;
-        this.store.set({ phase: s.model ? 'ready' : 'empty', busy: null, error: null, ...(same ? { place: before.place } : {}) });
-        const after = this.store.get();
-        if (after.model && after.back?.confirmed && after.mount) void this.retry();
+        this.store.set({ phase: this.store.get().model ? 'ready' : 'empty', busy: null, error: null, ...this.placeBack(before) });
+        this.resume();
       } else {
         this.store.set({ phase: 'error', busy: null, error: toErrorJSON(e) });
       }
       this.resync();
     }
+  }
+
+  /**
+   * `before`'s layouts as a patch, when nothing they were found or built for has changed since they were cleared; else
+   * an empty one. The layout kept across a re-placement is put back with them.
+   */
+  private placeBack(before: PlaceBefore | null): Partial<AppState> {
+    const s = this.store.get();
+    const same =
+      before !== null &&
+      s.model !== null &&
+      s.place === null &&
+      s.mount === before.mount &&
+      s.choice === before.choice &&
+      s.fit === before.fit &&
+      s.spacing === before.spacing &&
+      s.orientation === before.orientation;
+    if (!same) return {};
+    this.keepKey = before.keepKey;
+    return { place: before.place };
+  }
+
+  /** A confirmed pose whose placement or build was stopped starts it again (retry), as Find layouts or Build again would. */
+  private resume(): void {
+    const s = this.store.get();
+    if (s.phase === 'ready' && s.model && s.back?.confirmed && s.mount) void this.retry();
   }
 
   /** Puts the store's model and its frame back into the worker's session, if a superseded call replaced it. */

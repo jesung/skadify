@@ -1,0 +1,301 @@
+// The card that removes the connectors a part already has, the part that acts (DESIGN §8.2, §8.4; what the card shows
+// is ui/steps/OldMount.tsx). In the `steps` chunk: nothing in the first load imports this file. It reaches the
+// controller through `modelHost()` (the store, and a model update of kind 'part') and the worker's client.
+//
+// The rules every method keeps:
+// - Nothing is aborted. The list, the pick and the previews go to the worker with no signal, outside the controller's
+//   queue: an abort of one would be a hard cancel inside the cut, a respawn, and a `cancelled` for whatever the
+//   controller had sent behind it. A call nobody wants any more runs to its end and its answer is dropped.
+// - One at a time, the latest wins. Every action takes the next number (the link, a chip, a click, "Remove them",
+//   leaving). The card's calls go to the worker one at a time, a call left in flight by a closed card counted too; of
+//   the actions waiting only the latest is sent. A preview is written only while the card's plane is the one it was
+//   asked for.
+// - Only over its own last write. `removal` is written only while the store's is still the object written last here,
+//   on the model the card was opened on. The controller's `removal: null` and `end()` break that chain; only `start()`
+//   begins a new one. A card that was closed is never written back, whatever arrives later.
+// - No store `busy` for the list, the pick and the previews: picking stays on and the chips stay live.
+// - A call answered `cancelled` (a respawn another call caused) is sent once more. A second one, or any other error, is
+//   the action's failure, said on the card. An error only a reload helps is the error phase.
+// "Remove them" and "Put them back" replace the model through the controller, as its model updates of kind 'part'.
+import { WALL_DIST } from '../geom/tolerances';
+import type { MarkedSurface, ModelData, Plane, Vec3 } from '../geom/types';
+import { AppError, type AppErrorJSON, type GeomOps, type OpArgs, type OpName, type OpResult } from '../rpc/protocol';
+import type { Controller, GeomClient, ModelHost } from './controller';
+import { toErrorJSON } from './errors';
+import type { RemovalState } from './store';
+
+/** A removal that was never sent ends as one the user cancelled does: only the user's Cancel stops it before it is sent. */
+const NOT_SENT: AppErrorJSON = { code: 'cancelled', message: 'Cancelled.', recoverable: true };
+
+/** The list's own rule for repeats (§8.3): one surface when the normals are within 1° and the offsets within WALL_DIST. */
+const SAME_COS = Math.cos(Math.PI / 180);
+const samePlane = (a: Plane, b: Plane): boolean => a.n[0] * b.n[0] + a.n[1] * b.n[1] + a.n[2] * b.n[2] >= SAME_COS && Math.abs(a.d - b.d) <= WALL_DIST;
+
+export class OldMount {
+  /** The number of the latest action. */
+  private seq = 0;
+  /** The number the open card began with: an action numbered below it belongs to a card that was left. */
+  private since = 0;
+  /** The card's state as written last here; null once the card was left. */
+  private last: RemovalState | null = null;
+  /** The model the open card's list and previews are of. */
+  private model: ModelData | null = null;
+  /** A call of the card is with the worker, and the latest action waiting behind it. */
+  private running = false;
+  private waiting: (() => Promise<void>) | null = null;
+  /** "Put them back" is under way. */
+  private restoring = false;
+
+  constructor(
+    private readonly host: ModelHost,
+    private readonly geom: () => Pick<GeomClient, 'call'>,
+    private readonly cancelAll: () => void,
+  ) {}
+
+  /** The open card, while the store's is this object's last write on the model it was opened on. */
+  private card(): RemovalState | null {
+    const s = this.host.store.get();
+    return this.last !== null && s.removal === this.last && s.model === this.model ? this.last : null;
+  }
+
+  /** Writes `patch` for action `n`; false, with nothing written, when the card is no longer that action's. */
+  private write(n: number, patch: Partial<RemovalState>): boolean {
+    const card = n < this.since ? null : this.card();
+    if (!card) return false;
+    this.last = { ...card, ...patch };
+    this.host.store.set({ removal: this.last });
+    return true;
+  }
+
+  /** An action's last write: the card stops working with it, unless a later action waits. */
+  private done(n: number, patch: Partial<RemovalState>): void {
+    this.write(n, this.waiting ? patch : { ...patch, working: null });
+  }
+
+  /** Runs `task` once the card's call in flight has answered; a task that waited is dropped for a later one. */
+  private run(task: () => Promise<void>): void {
+    if (this.running) {
+      this.waiting = task;
+      return;
+    }
+    this.running = true;
+    void task().then(() => {
+      this.running = false;
+      const next = this.waiting;
+      this.waiting = null;
+      if (next) this.run(next);
+      // An action that ended without a word (a click that missed): nothing is in flight or waiting any more.
+      else if (this.last?.working === 'list' || this.last?.working === 'preview') this.write(this.since, { working: null });
+    });
+  }
+
+  /**
+   * One call of action `n`, with no signal. Answered `cancelled`, it is sent once more while the card is still that
+   * action's: a card that was left has nobody to answer, and a second call would only keep the worker from the next.
+   */
+  private async ask<K extends OpName<GeomOps>>(n: number, op: K, args: OpArgs<GeomOps, K>): Promise<OpResult<GeomOps, K>> {
+    try {
+      return await this.geom().call(op, args);
+    } catch (e) {
+      if (!(e instanceof AppError && e.code === 'cancelled') || n < this.since || !this.card()) throw e;
+      return this.geom().call(op, args);
+    }
+  }
+
+  /** After repeated crashes only a reload helps: the error phase, as for any update. The card closes with the phase. */
+  private stop(error: AppErrorJSON): void {
+    if (this.host.store.get().phase === 'ready') this.host.store.set({ phase: 'error', error });
+  }
+
+  /** Action `n`'s call failed: said on the card while `shown` holds, the selection and its plane kept. */
+  private fail(n: number, e: unknown, shown: boolean): void {
+    const error = toErrorJSON(e);
+    if (error.detail?.reload === 1) this.stop(error);
+    else if (shown) this.done(n, { failed: error, preview: null });
+  }
+
+  /** build.removal of `plane`, written while it is still the card's plane. */
+  private async preview(n: number, plane: Plane): Promise<void> {
+    try {
+      const preview = await this.ask(n, 'build.removal', { plane });
+      if (this.last?.plane === plane) this.done(n, { preview });
+    } catch (e) {
+      this.fail(n, e, this.last?.plane === plane);
+    }
+  }
+
+  /**
+   * The link: opens the card, lists the surfaces with something standing on them, selects the first and previews it.
+   * No effect unless a ready model with at least one side is on screen, nothing is in flight and no card is open.
+   */
+  start(): void {
+    const s = this.host.store.get();
+    if (s.phase !== 'ready' || s.busy !== null || !s.model || !s.back?.candidates.length || s.removal) return;
+    const n = (this.since = ++this.seq);
+    this.model = s.model;
+    this.last = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null };
+    this.host.store.set({ removal: this.last });
+    this.run(async () => {
+      try {
+        const surfaces = await this.ask(n, 'analyze.surfaces', {});
+        const first = surfaces[0];
+        if (!first) this.done(n, { surfaces });
+        else if (this.write(n, { surfaces, selected: 0, plane: first.plane, working: 'preview' })) await this.preview(n, first.plane);
+      } catch (e) {
+        this.fail(n, e, true);
+      }
+    });
+  }
+
+  /** A chip: that surface is selected and previewed, again too. No effect without a card or while it removes. */
+  select(which: number | 'picked'): void {
+    const card = this.card();
+    const surface = which === 'picked' ? card?.picked : card?.surfaces?.[which];
+    if (!card || !surface || card.working === 'remove') return;
+    const n = ++this.seq;
+    const { plane } = surface;
+    this.write(n, { selected: which, plane, preview: null, notFlat: false, failed: null, working: 'preview' });
+    this.run(() => this.preview(n, plane));
+  }
+
+  /**
+   * A click on the part: the flat surface under it is marked, selected and previewed. A miss changes nothing; a spot
+   * that is not flat clears the selection and says so. Nothing is written until pick.ray has answered, and the steps
+   * after it happen only while this click is still the latest action, so a chip chosen since is never overwritten.
+   */
+  markAt(originM: Vec3, dirM: Vec3): void {
+    const open = this.card();
+    if (!open || open.working === 'remove') return;
+    const n = ++this.seq;
+    this.run(async () => {
+      try {
+        const hit = await this.ask(n, 'pick.ray', { originM, dirM });
+        if (!hit || n !== this.seq || !this.write(n, { marks: (this.last?.marks ?? 0) + 1, working: 'preview' })) return;
+        const surface = await this.ask(n, 'analyze.surfaceAt', { tri: hit.tri });
+        if (n !== this.seq) return;
+        if (!surface) return this.done(n, { selected: null, plane: null, preview: null, notFlat: true, failed: null });
+        // A surface the list has selects its chip; any other is the picked one, in the place of the one before it.
+        const listed = (this.last?.surfaces ?? []).findIndex((s) => samePlane(s.plane, surface.plane));
+        const marked: MarkedSurface = this.last?.surfaces?.[listed] ?? surface;
+        const patch: Partial<RemovalState> = listed >= 0 ? { selected: listed } : { selected: 'picked', picked: surface };
+        if (this.write(n, { ...patch, plane: marked.plane, preview: null, notFlat: false, failed: null, working: 'preview' })) await this.preview(n, marked.plane);
+      } catch (e) {
+        this.fail(n, e, n === this.seq);
+      }
+    });
+  }
+
+  /**
+   * "Remove them": session.removeMount at the previewed plane, as a model update of kind 'part'. No effect without a
+   * card, while it works, after a failure, on a refused preview, or on another model than the previewed one. The
+   * controller's update resolves to nothing, so what happened is read here when it settles.
+   */
+  async remove(): Promise<void> {
+    const card = this.card();
+    const model = this.model;
+    const plane = card?.plane;
+    if (!card || !model || !plane || card.working !== null || card.failed || !card.preview?.removed) return;
+    const n = ++this.seq;
+    const { restore } = this.host.store.get();
+    this.write(n, { working: 'remove' });
+    const out: { model: ModelData | null; error: AppErrorJSON; own: boolean } = { model: null, error: NOT_SENT, own: true };
+    await this.host.replace((now) =>
+      now !== model
+        ? null
+        : async (options) => {
+            try {
+              out.model = await this.geom().call('session.removeMount', { plane }, options);
+            } catch (e) {
+              out.error = toErrorJSON(e);
+              // Its own signal aborted: the user cancelled it, by the card's Cancel or the status strip's.
+              out.own = options.signal?.aborted === true;
+              throw e;
+            }
+            const cut = out.model;
+            return () => cut;
+          },
+    );
+    // The removal stands, cancelled on the way or not (the store follows the session): the controller's patch has
+    // closed the card and ended what could be put back, which is written again here, long before the seat card returns
+    // (the analysis runs first): the part before the first removal, so a second removal keeps the first's. A part whose
+    // first connectors went before a unit or body change has none. A file loaded meanwhile superseded the removal:
+    // nothing is written, and the controller resyncs.
+    if (out.model) {
+      const kept = restore ?? (model.removed ? null : model);
+      if (kept && this.host.store.get().model === out.model) this.host.store.set({ restore: kept });
+      return;
+    }
+    const s = this.host.store.get();
+    if (out.error.detail?.reload === 1) this.stop(out.error);
+    // Cancelled, or never sent: the card is as it was before the press. One the user did not cancel (a respawn another
+    // call caused) says so, so a press never looks as if it did nothing.
+    else if (out.error.code === 'cancelled') this.write(n, { working: null, failed: out.own ? null : out.error });
+    // Any other failure is said on the card. With the card gone (a step opened from the strip) and the part still the
+    // one on screen, it is the error phase, as a failed unit change: no card is left to say it.
+    else if (!this.write(n, { working: null, preview: null, failed: out.error }) && s.phase === 'ready' && s.model === model) this.host.store.set({ phase: 'error', error: out.error });
+  }
+
+  /** The card's Cancel, shown while the removal is being applied. */
+  cancel(): void {
+    this.cancelAll();
+  }
+
+  /**
+   * "Put them back" is under way: its link says so. Read at a render, which follows a change of the store: a put-back
+   * cancelled before it was sent ends with the store's change before this object learns of it, so it holds only while
+   * the store is still busy with a model update.
+   */
+  puttingBack(): boolean {
+    return this.restoring && this.host.store.get().busy?.stage === 'update';
+  }
+
+  /**
+   * "Put them back": the part as it was before any removal, and the analysis again. The store takes the object main
+   * kept, not the worker's copy of it. No effect with nothing to put back, while something is in flight, or with the
+   * card open. A failure is the error phase, with the part to put back kept.
+   */
+  async putBack(): Promise<void> {
+    const { restore, busy, removal, model } = this.host.store.get();
+    if (!restore || busy !== null || removal) return;
+    const out: { error: AppErrorJSON | null } = { error: null };
+    this.restoring = true;
+    await this.host.replace(() => async (options) => {
+      try {
+        await this.geom().call('session.load', { model: restore }, options);
+      } catch (e) {
+        out.error = toErrorJSON(e);
+        throw e;
+      } finally {
+        // Answered, whichever way: the update's last change of the store follows, and the link's render reads this.
+        this.restoring = false;
+      }
+      return () => restore;
+    });
+    this.restoring = false;
+    const s = this.host.store.get();
+    if (out.error && out.error.code !== 'cancelled' && s.phase === 'ready' && s.model === model) this.host.store.set({ phase: 'error', error: out.error });
+  }
+
+  /**
+   * Leaving the card, by Back or by its component's unmount (a step opened from the strip, a file, an error, a removal
+   * that stood). It aborts nothing.
+   */
+  end(): void {
+    this.seq++;
+    this.last = null;
+    this.waiting = null;
+    if (this.host.store.get().removal) this.host.store.set({ removal: null });
+  }
+}
+
+const mounts = new WeakMap<Controller, OldMount>();
+
+/** The one `OldMount` of a controller. */
+export function oldMountOf(controller: Controller): OldMount {
+  let mount = mounts.get(controller);
+  if (!mount) {
+    mount = new OldMount(controller.modelHost(), () => controller.geom(), () => controller.cancel());
+    mounts.set(controller, mount);
+  }
+  return mount;
+}

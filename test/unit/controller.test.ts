@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Controller, FRAME_CHANGED, type GeomClient } from '../../src/app/controller';
-import { createStore, initialState, type AppState, type Phase, type Store } from '../../src/app/store';
+import { createStore, initialState, type AppState, type Phase, type RemovalState, type Store } from '../../src/app/store';
 import { frameOf } from '../../src/analysis/mountFrame';
 import type { BackCandidate, ModelData, MountContext, Unit, UpCandidate, Vec2, Vec3 } from '../../src/geom/types';
 import type { Suggestion, SuggestResult } from '../../src/systems/types';
@@ -123,6 +123,16 @@ const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve
 
 const cancelled = (): AppError => new AppError('cancelled', 'Cancelled.');
 const withModel = (model: ModelData): AppState => ({ ...initialState, phase: 'ready', model, fileName: 'good.stl' });
+/** A load's click closes the card that removes old connectors, whatever the store held: `removal` is null from then on. */
+const CARD_CLOSED = { removal: null } as const;
+/** The marking card open, as the later steps' chunk writes it (§8.2): the controller only ever sets it to null. */
+const CARD: RemovalState = { surfaces: [], picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: null, failed: null };
+/** A model update of kind 'part', as the chunk asks for one: its call is `client`'s next session.removeMount. */
+const partUpdate = (controller: Controller, client: GeomClient): Promise<void> =>
+  controller.modelHost().replace(() => async (options) => {
+    const result = await client.call('session.removeMount', { plane: { n: [0, -1, 0], d: 10 } }, options);
+    return () => result;
+  });
 
 describe('app/controller', () => {
   it('loads a file: empty, loading, ready', async () => {
@@ -152,6 +162,8 @@ describe('app/controller', () => {
     // The analysis follows in the same store update: busy never passes through null (§4.6).
     expect(store.get()).toEqual({
       ...initialState,
+      ...CARD_CLOSED,
+      restore: null,
       phase: 'ready',
       busy: { stage: 'candidates', frac: null },
       error: null,
@@ -335,7 +347,7 @@ describe('app/controller', () => {
     expect(client.nth(0).options.signal?.aborted).toBe(true);
     client.nth(0).reject(cancelled());
     await done;
-    expect(store.get()).toEqual(initialState);
+    expect(store.get()).toEqual({ ...initialState, ...CARD_CLOSED });
   });
 
   it('returns to the model loaded before when the user cancels', async () => {
@@ -347,7 +359,7 @@ describe('app/controller', () => {
     expect(client.nth(0).options.signal?.aborted).toBe(true);
     client.nth(0).reject(cancelled());
     await done;
-    expect(store.get()).toEqual(withModel(good));
+    expect(store.get()).toEqual({ ...withModel(good), ...CARD_CLOSED });
     expect(client.calls).toHaveLength(1);
   });
 
@@ -380,7 +392,7 @@ describe('app/controller', () => {
     await done;
     expect(store.get().phase).toBe('error');
     controller.dismissError();
-    expect(store.get()).toEqual(withModel(good));
+    expect(store.get()).toEqual({ ...withModel(good), ...CARD_CLOSED });
     expect(store.get().model).toBe(good);
   });
 
@@ -391,7 +403,7 @@ describe('app/controller', () => {
     client.nth(0).reject(new AppError('unsupported-format', 'This file type is not supported.'));
     await done;
     controller.dismissError();
-    expect(store.get()).toEqual(initialState);
+    expect(store.get()).toEqual({ ...initialState, ...CARD_CLOSED });
   });
 
   it('dismissing has no effect while a load is in flight', async () => {
@@ -664,7 +676,8 @@ class FakeGeomWorker implements WorkerLike {
         if (!this.session) throw new AppError('internal', 'No model is loaded.');
         return { ...candidateOf(42), source: 'picked', plane: { n: [1, 0, 0], d: 1 } };
       },
-      // The removal ops (§8.3) have no caller on main until R1a2.
+      // The removal ops (§8.3) are called from app/oldMount.ts only (tested in oldMount.test.ts): the controller sends
+      // none of them, and no test here opens the card.
       'analyze.surfaces': () => {
         throw new AppError('internal', 'Not used by the controller yet.');
       },
@@ -1971,6 +1984,63 @@ describe('app/controller: a chosen card left undrawn (L4b-lite check 2)', () => 
     await placesCard2Again(s, 4);
   });
 
+  it('a part update that fails or is cancelled puts the layouts back as they were (owner decision 61; §8.2)', async () => {
+    for (const end of ['removal-failed', 'cancel'] as const) {
+      const s = await chose2();
+      const { place } = s.store.get();
+      const update = partUpdate(s.controller, s.client);
+      expect(s.store.get()).toMatchObject({ busy: { stage: 'update' }, place: null });
+      await flush();
+      expect(s.client.nth(3).op).toBe('session.removeMount');
+      if (end === 'cancel') s.controller.cancel();
+      s.client.nth(3).reject(end === 'cancel' ? cancelled() : new AppError(end, 'The cut failed.'));
+      await update;
+      await flush();
+      // The same object: the hook editor sees the result it already has, so a hand edit stands (hookEdit.test).
+      expect(s.store.get().place).toBe(place);
+      expect(s.store.get()).toMatchObject({ phase: 'ready', error: null, busy: null, back: { confirmed: true }, flow: { answered: { hooks: true } } });
+      // Nothing found, drawn or built again.
+      expect(s.client.calls).toHaveLength(4);
+    }
+  });
+
+  it('a failed part update finds the layouts again when they cannot be put back, the chosen one chosen again', async () => {
+    const s = await chose2();
+    const update = partUpdate(s.controller, s.client);
+    await flush();
+    // What the layouts were built for changed during the update.
+    void s.controller.setSpacing(0.5);
+    s.client.nth(3).reject(new AppError('removal-failed', 'The cut failed.'));
+    await update;
+    await flush();
+    expect(s.store.get()).toMatchObject({ phase: 'ready', error: null, place: null, busy: { stage: 'place' } });
+    expect(s.client.nth(4).op).toBe('place.suggest');
+    s.client.nth(4).resolve(suggestResultOf(3));
+    await flush();
+    expect(s.client.nth(5)).toMatchObject({ op: 'build.preview', args: { placement: { t: [2, 0] } } });
+    s.client.nth(5).resolve(previewOf(3));
+    await flush();
+    await flush();
+    expect(s.store.get()).toMatchObject({ busy: null, place: { selected: 2, preview: { id: 's2' } }, flow: { answered: { hooks: true } } });
+  });
+
+  it('a cancelled part update starts again the drawing its click stopped', async () => {
+    const s = await placed();
+    const one = s.controller.select(1);
+    await flush();
+    const update = partUpdate(s.controller, s.client);
+    expect(s.client.nth(2).options.signal?.aborted).toBe(true);
+    s.client.nth(2).reject(cancelled());
+    await one;
+    await flush();
+    s.controller.cancel();
+    s.client.nth(3).reject(cancelled());
+    await update;
+    await flush();
+    expect(s.store.get()).toMatchObject({ phase: 'ready', error: null, place: { selected: 1, preview: null }, busy: { stage: 'connectors' } });
+    expect(s.client.nth(4)).toMatchObject({ op: 'build.preview', args: { placement: { t: [1, 0] } } });
+  });
+
   it("a superseded preview's failure is not shown", async () => {
     const { store, client, controller } = await placed();
     const one = controller.select(1);
@@ -2694,5 +2764,171 @@ describe('app/controller: the comparison (B3a)', () => {
     expect(again?.args).toMatchObject({ placement: { t: [1, 0] } });
     expect((again?.args as { placement: { params?: Record<string, number> } }).placement.params?.spacing).toBeUndefined();
     expect(store.get()).toMatchObject({ spacing: 0, place: { selected: 0 } });
+  });
+});
+
+describe('app/controller: a part update (the later steps’ chunk replaces the model; §8.2)', () => {
+  const analysed = (over: Partial<AppState> = {}): AppState => ({
+    ...withModel(fakeModel()),
+    back: { candidates: [candidateOf(6000)], confidence: 1, chosen: 0, picked: null, confirmed: true },
+    up: { candidates: [upCandidateOf([0, -1, 0])], confidence: 1, chosen: 0, rollDeg: 0 },
+    mount: mountOf([0, -1, 0], [0, 0, 1]),
+    dismissed: ['proxy'],
+    flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null },
+    removal: CARD,
+    restore: fakeModel(),
+    ...over,
+  });
+  /** The pose not confirmed yet (the seat card): a part update that ends without a new model has no layouts to find again. */
+  const unposed = (): AppState => analysed({ back: { candidates: [candidateOf(6000)], confidence: 1, chosen: 0, picked: null, confirmed: false } });
+  /** The flow's own store: an answer whose ground changed is dropped. */
+  function setupFlow(initial: AppState = analysed()) {
+    const store = createStore(initial, reconcile);
+    const client = new FakeClient();
+    const controller = new Controller(store, () => client, () => {});
+    return { store, client, controller };
+  }
+  const file = () => ({ name: 'next.stl', size: 684, arrayBuffer: async (): Promise<ArrayBuffer> => new ArrayBuffer(8) });
+
+  it('a part update replaces the model and asks again', async () => {
+    const { store, client, controller } = setupFlow();
+    const states: AppState[] = [];
+    store.subscribe((s) => states.push(s));
+    const update = partUpdate(controller, client);
+    // The card stays open at the click: the chunk that asked decides what it shows.
+    expect(store.get()).toMatchObject({ busy: { stage: 'update' }, removal: CARD });
+    await flush();
+    expect(client.nth(0).options).toMatchObject({ waitForAnswer: true });
+    const next = { ...fakeModel(), removed: { bodies: [0] } };
+    client.nth(0).resolve(next);
+    await update;
+    // One patch: the model, with the card closed and nothing left to put back.
+    const applied = states.find((s) => s.model === next);
+    expect(applied).toMatchObject({ removal: null, restore: null, back: null, up: null, mount: null, place: null, busy: { stage: 'candidates' } });
+    expect(states[states.indexOf(applied as AppState) - 1]?.model).not.toBe(next);
+    await flush();
+    expect(client.nth(1).op).toBe('analyze.back');
+    // Model's answer went with the mesh, and Side and the pose with it; what Model's panel was told stays.
+    expect(store.get().flow.answered).toEqual({ board: true });
+    expect(store.get().dismissed).toEqual(['proxy']);
+  });
+
+  it('a failed part update leaves the phase: the chunk has the error and says it', async () => {
+    for (const error of [new AppError('removal-failed', 'The cut failed.'), new AppError('internal', 'boom'), new AppError('out-of-memory', 'Aborted()'), cancelled()]) {
+      const { store, client, controller } = setupFlow(unposed());
+      const { model, back } = store.get();
+      const update = partUpdate(controller, client);
+      await flush();
+      client.nth(0).reject(error);
+      await update;
+      await flush();
+      expect(store.get()).toMatchObject({ phase: 'ready', error: null, busy: null });
+      expect(store.get().model).toBe(model);
+      expect(store.get().back).toBe(back);
+      expect(store.get().removal).toBe(CARD);
+      // No analysis: the part and its side stand.
+      expect(client.calls.map((c) => c.op)).toEqual(['session.removeMount']);
+    }
+  });
+
+  it('a unit or body change closes the card at its click, and ends what could be put back on success', async () => {
+    const two = (): AppState => analysed({ model: namedModel('M', 2) });
+    for (const change of [(c: Controller) => c.setUnit('inch'), (c: Controller) => c.setBodyIncluded(1, false)]) {
+      const { store, client, controller } = setupFlow(two());
+      const restore = store.get().restore;
+      const update = change(controller);
+      // At the click, before the worker answers: the card's planes and red solid are the old scale's or body set's.
+      expect(store.get().removal).toBeNull();
+      expect(store.get().restore).toBe(restore);
+      await flush();
+      const call = client.nth(0);
+      call.resolve(call.op === 'session.setUnit' ? { ...namedModel('M', 2), unit: { declared: null, applied: 'inch', scaleToMm: 25.4, suggestion: null } } : { bodies: namedModel('M', 2).bodies, volume: 1, comM: [0, 0, 0] });
+      await update;
+      expect(store.get()).toMatchObject({ removal: null, restore: null });
+    }
+    // The unit already applied changes nothing: the card and the way back stay.
+    const same = setupFlow(two());
+    await same.controller.setUnit('mm');
+    expect(same.store.get()).toMatchObject({ removal: CARD, restore: two().restore });
+    expect(same.client.calls).toHaveLength(0);
+  });
+
+  it('a file closes the card at its click, and ends what could be put back once it has loaded; a cancelled load keeps it', async () => {
+    const { store, client, controller } = setupFlow();
+    const restore = store.get().restore;
+    const cancelledLoad = controller.loadFile(file());
+    expect(store.get()).toMatchObject({ phase: 'loading', removal: null });
+    await flush();
+    controller.cancel();
+    client.nth(0).reject(cancelled());
+    await cancelledLoad;
+    // The part is unchanged, so it can still be put back.
+    expect(store.get()).toMatchObject({ phase: 'ready', removal: null });
+    expect(store.get().restore).toBe(restore);
+    const load = controller.loadFile(file());
+    await flush();
+    client.nth(1).resolve(fakeModel());
+    await load;
+    expect(store.get()).toMatchObject({ phase: 'ready', removal: null, restore: null });
+  });
+
+  it('cancel stops a part update: answered cancelled, nothing changes; answered with the model, the store takes it', async () => {
+    const stopped = setupFlow(unposed());
+    const { model, back } = stopped.store.get();
+    const first = partUpdate(stopped.controller, stopped.client);
+    await flush();
+    stopped.controller.cancel();
+    expect(stopped.client.nth(0).options.signal?.aborted).toBe(true);
+    stopped.client.nth(0).reject(cancelled());
+    await first;
+    await flush();
+    expect(stopped.store.get()).toMatchObject({ phase: 'ready', error: null, busy: null });
+    expect(stopped.store.get().removal).toBe(CARD);
+    expect(stopped.store.get().model).toBe(model);
+    expect(stopped.store.get().back).toBe(back);
+
+    // The worker finished anyway: its session holds the result, so the store follows it.
+    const finished = setupFlow();
+    const second = partUpdate(finished.controller, finished.client);
+    await flush();
+    finished.controller.cancel();
+    const next = { ...fakeModel(), removed: { bodies: [0] } };
+    finished.client.nth(0).resolve(next);
+    await second;
+    expect(finished.store.get().model).toBe(next);
+    expect(finished.store.get()).toMatchObject({ removal: null, restore: null, back: null, busy: null });
+  });
+
+  it('a part update cancelled before it is sent ends as a cancelled one', async () => {
+    const { store, client, controller } = setupFlow(unposed());
+    let built = 0;
+    const update = controller.modelHost().replace(() => {
+      built++;
+      return async (options) => {
+        const result = await client.call('session.removeMount', { plane: { n: [0, -1, 0], d: 10 } }, options);
+        return () => result;
+      };
+    });
+    controller.cancel();
+    await update;
+    expect(built).toBe(1);
+    expect(client.calls).toHaveLength(0);
+    expect(store.get()).toMatchObject({ phase: 'ready', error: null, busy: null, removal: CARD });
+  });
+
+  it('on the real client: a superseded part update the worker completes is resynced', async () => {
+    const { store, controller, worker, both } = live(2);
+    worker().ignoreCancel = true;
+    const update = controller.modelHost().replace(() => async (options) => {
+      const result = await controller.geom().call('session.setUnit', { unit: 'inch' }, options);
+      return () => result;
+    });
+    await until(() => worker().received.includes('setUnit inch'));
+    await Promise.all([update, controller.loadFile(textFile('bad'))]);
+    // The worker's session went ahead of the store; the next settle puts the store's model back into it.
+    await until(() => both()[1] === 'M0 mm 11');
+    expect(both()).toEqual(['M0 mm 11', 'M0 mm 11']);
+    expect(worker().received.filter((op) => op === 'session.load')).toHaveLength(2);
+    expect(store.get().phase).toBe('error');
   });
 });

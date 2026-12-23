@@ -42,6 +42,11 @@ const LATER = [
   // "Did you know?" on the after card (GF15): its component and its tips.
   'ui/GuidedTips.tsx',
   'app/copy/tips.ts',
+  // The card that removes the connectors a part already has (§8.2): its logic, its words and its component.
+  'app/oldMount.ts',
+  'app/copy/oldMount.ts',
+  'app/copy/oldMountNames.ts',
+  'ui/steps/OldMount.tsx',
 ];
 
 const withoutComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');

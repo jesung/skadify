@@ -1,6 +1,7 @@
 // Spacing and the wide-spread warning (owner decisions 19, 20): the built sites spread about the layout's centre, 0
 // building exactly what it built before, the warning's thresholds and words, and the build and export naming it.
 import { describe, expect, it } from 'vitest';
+import { changesOf } from '../../src/app/copy/model';
 import { spacingValue, spreadWarningText } from '../../src/app/copy/spacing';
 import { SPACING_RANGE } from '../../src/app/settings';
 import { playOf, spreadWarning, withSpacing } from '../../src/app/spacing';
@@ -157,6 +158,17 @@ describe('the build and export with Spacing (worker session)', () => {
     expect('part · Spacing −0.5%'.replace(SPACING_SUFFIX, '')).toBe('part');
     const unnamed = await parse3mf((await encode(placement, '3mf-merged')).bytes, LIMITS, NO_PACE);
     expect(unnamed.bodies.some((b) => b.name.includes('Spacing'))).toBe(false);
+  });
+
+  it('what skadify changed: the unit, the repairs, then a removal of the old connectors (owner decision 20; §8.4)', () => {
+    const report = { welded: 8, degenerate: 0, duplicate: 0, flipped: 2, openEdges: 0, nonManifoldEdges: 0, holesFilled: 1, nanDropped: 0 };
+    const asFiled = { applied: 'mm', declared: null, scaleToMm: 1, suggestion: null } as const;
+    const inInches = { ...asFiled, applied: 'inch', scaleToMm: 25.4 } as const;
+    const before = ['The file does not say its unit: its numbers are read as inch, not mm.', 'A hole in the model’s surface was filled.', '2 triangles facing inward were turned to face out.'];
+    expect(changesOf({ unit: inInches, report })).toEqual(before);
+    expect(changesOf({ unit: inInches, report, removed: { bodies: [0] } })).toEqual([...before, 'Removed the old connectors from the surface you marked.']);
+    expect(changesOf({ unit: asFiled, report: { ...report, flipped: 0, holesFilled: 0 } })).toEqual([]);
+    expect(changesOf({ unit: asFiled, report: { ...report, flipped: 0, holesFilled: 0 }, removed: { bodies: [0, 1] } })).toEqual(['Removed the old connectors from the surface you marked.']);
   });
 
   it('names a 3MF object with this build\'s Spacing only, at 0 % too (owner decision 20)', () => {

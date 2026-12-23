@@ -7,6 +7,7 @@ import { createSession } from '../../src/workers/session';
 import {
   big,
   bigMesh,
+  bigWithPegs,
   binOnPlate,
   box,
   boundsOf,
@@ -31,6 +32,7 @@ import {
   traySquare,
   twoBodies,
   withOldHooks,
+  withOldHooksAndOpen,
   withOldHooksLip,
   withOldHooksRough,
   withOldHooksShells,
@@ -258,6 +260,37 @@ describe('test fixtures (DESIGN §11.1)', () => {
     expect(model.bodies.map((b) => b.solid)).toEqual([true]);
     expect(model.volume).toBeCloseTo(125_868, 3);
     expect(model.report).toEqual({ welded: 25_003, degenerate: 0, duplicate: 0, flipped: 0, openEdges: 0, nonManifoldEdges: 0, holesFilled: 0, nanDropped: 0 });
+  });
+
+  it('bigWithPegs(n): big(n − 48) and four pegs on the plate’s back, exactly n triangles, a list of four surfaces', async () => {
+    const bytes = await bigWithPegs(752);
+    expect(bytes.byteLength).toBe(84 + 50 * 752);
+    expect(new DataView(bytes.buffer).getUint32(80, true)).toBe(752);
+    const ctx = { check: () => {}, progress: () => {}, yield: async () => {} };
+    const session = createSession();
+    const model = await session.load({ file: bytes.slice().buffer, name: 'pegs.stl' }, ctx);
+    expect(model.mesh.indices.length / 3).toBe(752);
+    expect(model.bodies.map((b) => [b.solid, b.triCount])).toEqual([[true, 752]]);
+    expect(model.bbox).toEqual({ min: [-60, -14, -60], max: [60, 60, 60] });
+    // Four surfaces at this size: the hooked back and the bin's own steps (surface.test's binWithPegs). The list is a
+    // heuristic, and on this coarse grid the bin's bottom, with the plate's edge past it, comes before the back.
+    const listed = await session.surfaces({}, ctx);
+    expect(listed.map((r) => [r.plane.n, r.plane.d])).toEqual([[[0, 0, -1], 50], [[0, -1, 0], 4], [[-1, 0, 0], 40], [[1, 0, 0], 40]]);
+    const previews = [];
+    for (const { plane } of listed) previews.push(await session.removal({ plane }, ctx));
+    expect(previews.map((p) => [p.pieces, p.blocked])).toEqual([[1, null], [4, null], [1, null], [1, null]]);
+    expect(previews[1]?.depth).toBeCloseTo(10, 5);
+  });
+
+  it('withOldHooksAndOpen: the hooked slab and, clear of its wall, a body with gaps', async () => {
+    const { mesh, bodies } = await withOldHooksAndOpen();
+    expect(bodies).toEqual([{ name: 'Slab', triStart: 0, triCount: 76 }, { name: 'Open', triStart: 76, triCount: 10 }]);
+    expect(mesh.indices.subarray(0, 3 * 76)).toEqual((await withOldHooks()).indices);
+    const zs = [...mesh.indices.subarray(3 * 76)].map((v) => mesh.positions[3 * v + 2] ?? NaN);
+    expect([Math.min(...zs), Math.max(...zs)]).toEqual([70, 130]);
+    // Nothing of the open body stands past the slab's wall (y = −10).
+    const ys = [...mesh.indices.subarray(3 * 76)].map((v) => mesh.positions[3 * v + 1] ?? NaN);
+    expect(Math.min(...ys)).toBe(-10);
   });
 
   it.each([702, 703, 705, 704.5])('refuses bigMesh(%s)', async (n) => {

@@ -1,9 +1,9 @@
 // Flow A, step 2 Model at `/`: the drop card (the sample, B1; the drops: the sentinel, a part made in inches and its
-// size question, binOnPlate, tiny.3mf, a Fusion archive), and Model's panel where the guided flow opens it as a drawer:
-// the size question and the notices about the file.
+// size question, binOnPlate, a part with connectors of its own, tiny.3mf, a Fusion archive), and Model's panel where
+// the guided flow opens it as a drawer: the size question and the notices about the file.
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
-import { binaryStl, binOnPlate, inches } from '../../test/fixtures/gen.ts';
+import { binaryStl, binOnPlate, inches, withOldHooksLip } from '../../test/fixtures/gen.ts';
 import { dropFile } from '../helpers.ts';
 import { inDrawer, seated, workspace, type FlowA } from './context.ts';
 
@@ -57,6 +57,12 @@ export async function pass(a: FlowA): Promise<void> {
       // A drop is taken wherever the page is: the next part replaces it, and the seat card asks.
       await dropFile(page, 'binOnPlate.stl', binaryStl(await binOnPlate()));
       await expect(view).toHaveAttribute('aria-label', '3D view of binOnPlate.stl: 120 × 64 × 120 mm, 44 triangles');
+      await seated(page);
+      return;
+    case 'old-connectors':
+      // A part that already has connectors, and a lip a cut at its wall would take with them (§8.3): a drop as any other.
+      await dropFile(page, 'lip.stl', binaryStl(await withOldHooksLip()));
+      await expect(view).toHaveAttribute('aria-label', '3D view of lip.stl: 100 × 30.6 × 60 mm, 84 triangles');
       await seated(page);
       return;
     case 'tiny':

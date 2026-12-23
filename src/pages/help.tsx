@@ -8,6 +8,7 @@
 import { FIT_WORD } from '../app/copy/fit';
 import { G_BOARD_HELP, G_DROP_CHOOSE, G_FLIP, G_LOOKS_GOOD, G_NOT_RIGHT, G_ROTATE_CCW, G_ROTATE_CW, G_SAMPLE_LABEL, G_STEPS } from '../app/copy/guided';
 import { AFTER_HANG, AFTER_SLIDE, AFTER_SNAPS, G_AFTER_HELP, G_AS_FILED, G_USE_HELP, G_USE_SKIP, fitLink } from '../app/copy/guidedLater';
+import { OLD_MOUNT_GO, OLD_MOUNT_LINK } from '../app/copy/oldMountNames';
 import { USE_QUESTION } from '../app/copy/use';
 
 const q = (text: string): string => `“${text}”`;
@@ -44,7 +45,9 @@ export function HelpPage() {
           side. A part that opens to the front, like a cubby, has the same shape as a bin lying down: skadify then
           suggests a side that turns the opening up. To change it, press {q(G_NOT_RIGHT)}, then click the side that goes
           on the board; {q(G_ROTATE_CCW)}, {q(G_ROTATE_CW)} and {q(G_FLIP)} turn the part on it. For a cubby, click its
-          closed back panel.
+          closed back panel. If your part already has connectors (it was made for another board, or has connectors you
+          don’t want), press {q(G_NOT_RIGHT)} when skadify shows how the part hangs, then {q(OLD_MOUNT_LINK)}. skadify
+          shows in red what it will take off and removes nothing until you press {q(OLD_MOUNT_GO)}.
         </li>
         <li>
           <strong>{G_STEPS.use}</strong> (Skadis only): {q(USE_QUESTION)} {G_USE_HELP} {q(G_USE_SKIP)} leaves it to

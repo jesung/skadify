@@ -1,5 +1,5 @@
-// The guided cards of the later steps (Use, Hooks, Download and after it): in the `steps` chunk (DESIGN §3.4), imported
-// only from ui/steps/steps.tsx. See ui/Guided.tsx for the cards of the first load.
+// The guided cards of the later steps (Use, Hooks, Download and after it, and the card that removes the connectors a
+// part already has): in the `steps` chunk (DESIGN §3.4), imported only from ui/steps/steps.tsx. See ui/Guided.tsx for the cards of the first load.
 import type { ComponentChildren } from 'preact';
 import type { Controller } from '../app/controller';
 import type { FlowView } from '../app/flow';
@@ -12,10 +12,12 @@ import type { AppState, Use } from '../app/store';
 import { BUILD_FAILURE, EXPORT_FAILED_SHORT, EXPORT_FORMAT_LABEL, NO_LAYOUT, WEIGHT_UNTESTED } from '../app/strings';
 import { USE_ANSWER, USE_QUESTION } from '../app/copy/use';
 import * as G from '../app/copy/guidedLater';
+import { DOWNLOAD_REMOVED } from '../app/copy/oldMount';
 import { DeviceNote } from './DeviceNote';
 import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
 import { GuidedTips } from './GuidedTips';
 import { LockNotes } from './steps/LockNotes';
+import { OldMountCard } from './steps/OldMount';
 import './styles/guidedLater.css';
 
 /** A layout's small picture: the side against the board, with its hooks (and feet, paler). */
@@ -57,7 +59,9 @@ export function GuidedLater({
   const { slots } = view;
   const { mount, place, busy, use } = state;
   let body: ComponentChildren = null;
-  if (screen === 'use') {
+  if (screen === 'old-mount') {
+    if (state.removal) body = <OldMountCard removal={state.removal} controller={controller} />;
+  } else if (screen === 'use') {
     const pick = (answer: Use): void => {
       // Another answer than the one the hooks were picked for: they are picked again for it.
       // Whether Hooks was answered or its card still waits: a pick made for the old answer does not stand.
@@ -205,6 +209,14 @@ export function GuidedLater({
         <Card
           title={summary ? G.G_READY : G.G_JOINING}
           help={`${G.G_AS_FILED} ${WEIGHT_UNTESTED}`}
+          // What skadify took off the part is said with the file that lacks it (owner decision 20; §8.4).
+          notes={
+            state.model?.removed && (
+              <p class="g-help" data-testid="g-download-removed">
+                {DOWNLOAD_REMOVED}
+              </p>
+            )
+          }
           testId="g-download"
           back={() => controller.openStep('hooks')}
           primary={

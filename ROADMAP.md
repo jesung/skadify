@@ -9,9 +9,9 @@ Ideas and votes are welcome in the repository's issues.
 
 ## Now
 
-- **Replace the connectors a model already has.** Point at the surface that carries a model's
-  own connectors (a part made for another board, or with hooks you don't want); skadify
-  removes them and adds its own in their place. Finding them without being shown comes next.
+- **Find the connectors a model already has.** Today you point at the surface that carries a
+  model's own connectors (a part made for another board, or with hooks you don't want), and
+  skadify removes them and adds its own in their place. Next it finds them without being shown.
 
 ## Next
 
