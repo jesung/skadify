@@ -1133,6 +1133,45 @@ describe('workers/session: the removal ops (§8.3)', () => {
   });
 });
 
+// Finding the connectors a part already has (DESIGN §8.1): the session op over analysis/detectMount.ts. The number in
+// the name is the R1b1 plan's acceptance item.
+describe('workers/session: analyze.mounts (§8.1)', () => {
+  const BACK = { n: [0, -1, 0] as Vec3, d: 10 };
+
+  it('16. analyze.mounts finds the hooked wall, changes nothing, stops at any check, and finds nothing once they are off', async () => {
+    await expect(settled(() => createSession().mounts({}, context()))).rejects.toMatchObject({ code: 'internal', message: 'No model is loaded.' });
+
+    const session = createSession({ pacer: (tick) => tick });
+    await session.load({ file: fileOf(binaryStl(await withOldHooks())), name: 'hooked.stl' }, context());
+    await session.setFrame({ plane: { n: [0, -1, 0], d: 20.6 }, upM: [0, 0, 1], pad: null }, context());
+    const before = session.state();
+    const counting = context();
+    const found = await session.mounts({}, counting);
+    expect(counting.stages).toEqual(['detect']);
+    expect(found).toMatchObject({ tier: 'sure', confidence: 0.9, matched: 4, others: 0 });
+    // The surface is the one a click on the hooked wall marks (−Y, d 10).
+    const wall = await session.ray({ originM: [0, -100, 0], dirM: [0, 1, 0] }, context());
+    expect(found?.surface).toEqual(await session.surfaceAt({ tri: wall?.tri ?? -1 }, context()));
+    expect(found?.surface.plane).toEqual(BACK);
+
+    // Every pace point is a check here: the op stops at each of them, as the other reading ops do, and holds no handle.
+    expect(counting.checks()).toBeGreaterThan(30);
+    for (let k = 1; k <= counting.checks(); k++) {
+      await expect(session.mounts({}, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(liveHandles(), `check ${k}`).toBe(0);
+    }
+    expect(await session.mounts({}, context())).toEqual(found);
+    // None of it changed the session: the same state object, its mount kept.
+    expect(session.state()).toBe(before);
+    expect(session.state()?.mount).not.toBeNull();
+
+    // It reads the included bodies only, and with the connectors cut off it finds nothing.
+    await session.removeMount({ plane: found?.surface.plane ?? BACK }, context());
+    expect(await session.mounts({}, context())).toBeNull();
+    expect(liveHandles()).toBe(0);
+  });
+});
+
 async function createSessionWithSlab() {
   const session = createSession({ pacer: (tick) => tick });
   await session.load({ file: fileOf(binaryStl(await slab())), name: 'slab.stl' }, context());

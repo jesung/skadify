@@ -1,6 +1,8 @@
 // The flat surface a part's old connectors stand on (DESIGN §8.3): the wall under a picked triangle, fitted so that a
 // cut on its plane shaves none of it, and the card's list of walls with something sticking out of them. Pure and
-// paced, no manifold-3d. Not detection (§8.1): nothing here runs unasked, and every answer is previewed before a cut.
+// paced, no manifold-3d. Not detection: what is to run unasked is analysis/detectMount.ts (§8.1; nothing calls it
+// until R1b2), which shares the list's binning (`wallLevels`) and fits what it finds with `surfaceAt`. Every answer is
+// previewed before a cut.
 import { adjacency } from '../geom/adjacency';
 import { triNormal } from '../geom/contact';
 import { PACE_EVERY, type Pace } from '../geom/pace';
@@ -15,8 +17,10 @@ const WALL_COS = Math.cos(WALL_DEG * DEG);
 /** §8.3 the list's repeats: two fits are one surface when their normals are within this (degrees) and their offsets
  *  within WALL_DIST. */
 const SAME_DEG = 1;
-/** §8.3 the list: a surface with more than this share of the included area beyond it is a section through the part. */
-const MAX_BEYOND = 0.5;
+/** A surface with more than this share of the included area past it is a section through the part. It bounds two
+ *  different quantities: for the list (§8.3), the area of the triangles whose centroid is beyond the surface; for the
+ *  scan (§8.1), the area of the triangles whose highest vertex is past the wall. */
+export const MAX_BEYOND = 0.5;
 /** §8.3 the list's normal cells: 1° wide on each face of the cube map, −45° to 45°. */
 const CELLS = 91;
 
@@ -156,28 +160,37 @@ function cellOf(x: number, y: number, z: number): number {
   return (face * CELLS + i) * CELLS + j;
 }
 
-interface Level {
+/** One level of one normal cell (§8.3 the list, §8.1 the scan's candidate walls). */
+export interface WallLevel {
+  /** The level's number among every level made, the value `levelOfTri` holds for its triangles. */
+  id: number;
   area: number;
   /** The level's largest triangle, the lowest id among equals. */
   tri: number;
   triArea: number;
+  /** Σ area · normal over the level's triangles: its area-weighted mean normal, not yet unit. */
+  normal: Vec3;
+}
+
+/** `wallLevels`' answer. */
+export interface WallLevels {
+  /** For each of the SURFACE_NORMALS heaviest cells in turn, heaviest first, its two heaviest levels, heavier first. */
+  levels: WallLevel[];
+  /** Per included triangle (by its place in `tris`): the `id` of its level, kept or not; −1 for a triangle of no area
+   *  or of a cell that is not among the heaviest. */
+  levelOfTri: Int32Array;
+  /** The included area. */
+  total: number;
 }
 
 /**
- * The card's list (§8.3): the flat surfaces of the included triangles `tris` with something sticking out of them, the
- * likeliest first, at most SURFACES. The included area is binned by normal; in each of the SURFACE_NORMALS heaviest
- * cells the triangles are levelled by their offset along the cell's mean normal, and the two heaviest levels are
- * fitted as `surfaceAt` fits a pick. A fit is listed when the part stands at least SURFACE_MIN_DEPTH out of it, at
- * most half of the included area lies beyond it, and its own area is at least that of the triangles standing wholly
- * beyond it: a connector's side face has the part's bulk beyond it, a wall only its connectors' skin. A wall smaller
- * than its connectors' skin is not listed; the user clicks it. Ordered by the smallest share of area beyond, then the
- * largest area. A convenience, run only when the card opens; its rule is the seed R1b's detection starts from.
+ * The binning and levelling §8.3's list and §8.1's scan share. The included area is binned by normal (`cellOf`); in
+ * each of the SURFACE_NORMALS heaviest cells the triangles are levelled by their centroid's offset along the cell's
+ * mean normal in steps of SURFACE_LEVEL, and the two heaviest levels are kept. No level is refused for its area here:
+ * the list's fit and the scan each apply MIN_WALL_AREA themselves. `N` is the mesh's `triData`.
  */
-export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<MarkedSurface[]> {
-  const basis = await basisOf(mesh, tris, pace);
-  const { data: N } = basis;
-  const { positions: P, indices: I } = mesh;
-  const cells = new Map<number, { key: number; area: number; sum: Vec3; levels: Map<number, Level> }>();
+export async function wallLevels({ positions: P, indices: I }: Soup, tris: Uint32Array, N: TriData, pace: Pace): Promise<WallLevels> {
+  const cells = new Map<number, { key: number; area: number; sum: Vec3; levels: Map<number, WallLevel> }>();
   const cellOfTri = new Uint32Array(tris.length);
   let total = 0;
   for (let k = 0; k < tris.length; k++) {
@@ -203,6 +216,8 @@ export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promi
     const len = Math.hypot(...cell.sum);
     cell.sum = [cell.sum[0] / len, cell.sum[1] / len, cell.sum[2] / len];
   }
+  const levelOfTri = new Int32Array(tris.length).fill(-1);
+  let made = 0;
   for (let k = 0; k < tris.length; k++) {
     if ((k & (PACE_EVERY - 1)) === 0) await pace();
     const cell = chosen.get((cellOfTri[k] ?? 0) - 1);
@@ -216,25 +231,51 @@ export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promi
     }
     const at = Math.round(offset / SURFACE_LEVEL);
     const area = N[4 * t + 3] ?? 0;
-    const level = cell.levels.get(at);
-    if (!level) cell.levels.set(at, { area, tri: t, triArea: area });
+    const [x, y, z] = [area * (N[4 * t] ?? 0), area * (N[4 * t + 1] ?? 0), area * (N[4 * t + 2] ?? 0)];
+    let level = cell.levels.get(at);
+    if (!level) cell.levels.set(at, (level = { id: made++, area, tri: t, triArea: area, normal: [x, y, z] }));
     else {
       level.area += area;
+      level.normal[0] += x;
+      level.normal[1] += y;
+      level.normal[2] += z;
       if (area > level.triArea) [level.tri, level.triArea] = [t, area];
     }
+    levelOfTri[k] = level.id;
   }
+  const levels = heaviest.flatMap((cell) =>
+    [...cell.levels.entries()]
+      .sort((a, b) => b[1].area - a[1].area || a[0] - b[0])
+      .slice(0, 2)
+      .map(([, level]) => level),
+  );
+  return { levels, levelOfTri, total };
+}
+
+/**
+ * The card's list (§8.3): the flat surfaces of the included triangles `tris` with something sticking out of them, the
+ * likeliest first, at most SURFACES. The included area is binned by normal; in each of the SURFACE_NORMALS heaviest
+ * cells the triangles are levelled by their offset along the cell's mean normal, and the two heaviest levels are
+ * fitted as `surfaceAt` fits a pick (`wallLevels`). A fit is listed when the part stands at least SURFACE_MIN_DEPTH
+ * out of it, at most half of the included area lies beyond it, and its own area is at least that of the triangles
+ * standing wholly beyond it: a connector's side face has the part's bulk beyond it, a wall only its connectors' skin.
+ * A wall smaller than its connectors' skin is not listed; the user clicks it. Ordered by the smallest share of area
+ * beyond, then the largest area. A convenience, run only when the card opens.
+ */
+export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<MarkedSurface[]> {
+  const basis = await basisOf(mesh, tris, pace);
+  const { data: N } = basis;
+  const { positions: P, indices: I } = mesh;
+  const { levels, total } = await wallLevels(mesh, tris, N, pace);
 
   const sameCos = Math.cos(SAME_DEG * DEG);
   const fits: MarkedSurface[] = [];
-  for (const cell of heaviest) {
-    const levels = [...cell.levels.entries()].sort((a, b) => b[1].area - a[1].area || a[0] - b[0]).slice(0, 2);
-    for (const [, level] of levels) {
-      const found = await fit(basis, level.tri, pace);
-      if (!found || found.depth < SURFACE_MIN_DEPTH) continue;
-      const { n, d } = found.plane;
-      const repeat = fits.some(({ plane: p }) => p.n[0] * n[0] + p.n[1] * n[1] + p.n[2] * n[2] >= sameCos && Math.abs(p.d - d) <= WALL_DIST);
-      if (!repeat) fits.push(found);
-    }
+  for (const level of levels) {
+    const found = await fit(basis, level.tri, pace);
+    if (!found || found.depth < SURFACE_MIN_DEPTH) continue;
+    const { n, d } = found.plane;
+    const repeat = fits.some(({ plane: p }) => p.n[0] * n[0] + p.n[1] * n[1] + p.n[2] * n[2] >= sameCos && Math.abs(p.d - d) <= WALL_DIST);
+    if (!repeat) fits.push(found);
   }
 
   const listed: { surface: MarkedSurface; share: number }[] = [];

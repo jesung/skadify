@@ -223,6 +223,9 @@ test('a click marks another surface', async ({ page }) => {
   await expect(canvas).toHaveAttribute('data-camera-from', orbited ?? '');
 });
 
+/** The rows five chips take in the card's bar, by the width of the screen, as measured (DESIGN §9.9 states them). */
+const CHIP_ROWS: Record<number, number> = { 390: 2, 360: 3 };
+
 test('on a phone the card fits: the bar, its chips and the part above it @phone', async ({ page }, info) => {
   test.setTimeout(120_000);
   // The desktop project runs it at the phone's sizes with a mouse: it has no touch to tap with.
@@ -242,6 +245,10 @@ test('on a phone the card fits: the bar, its chips and the part above it @phone'
     await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
 
     const boxOf = async (target: Locator) => (await target.boundingBox())!;
+    // The five chips' rows, counted as their distinct tops: two at 390 wide, three at 360 (the R1b1 plan's acceptance 19).
+    const tops = new Set<number>();
+    for (const target of await chips.all()) tops.add(Math.round((await boxOf(target)).y));
+    expect(tops.size, `${size.width}: the chips' rows`).toBe(CHIP_ROWS[size.width]);
     const foot = async (): Promise<number> => {
       const bar = await boxOf(card.locator('.g-bar'));
       return bar.y + bar.height;

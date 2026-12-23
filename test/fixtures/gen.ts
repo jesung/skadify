@@ -338,8 +338,9 @@ export async function withOldHooksShells(): Promise<TriMesh> {
  * −9.97), so a cut through the wall's highest vertices leaves a 0.06 stub of each of those two. One closed solid, 218
  * triangles, volume 121 524.38; every wall triangle is within 0.7° of −Y (0.51° at most), and the wall's mean normal
  * is −Y exactly: the pattern is the same along both edges of each pair of opposite edges and around each connector.
+ * `rough` is the ± 0.03 (mm): a rougher wall for §8.1's limits, the numbers above being those of 0.03.
  */
-export function withOldHooksRough(): TriMesh {
+export function withOldHooksRough(rough = 0.03): TriMesh {
   const X = [-50, -42.3, -37.7, -30, -20, -10, 0, 10, 20, 30, 37.7, 42.3, 50];
   const Z = [-30, -24, -16, 0, 14, 26, 30];
   const SX = [1, -1, -1, 1, -1, 1, -1, 1, -1, 1, 1, 1, 1];
@@ -348,7 +349,7 @@ export function withOldHooksRough(): TriMesh {
   const positions: number[] = [];
   const indices: number[] = [];
   const vertex = (x: number, y: number, z: number): number => positions.push(x, y, z) / 3 - 1;
-  const wall = X.map((x, i) => Z.map((z, j) => vertex(x, -10 + 0.03 * (SX[i] ?? 0) * (SZ[j] ?? 0), z)));
+  const wall = X.map((x, i) => Z.map((z, j) => vertex(x, -10 + rough * (SX[i] ?? 0) * (SZ[j] ?? 0), z)));
   const w = (i: number, j: number): number => wall[i]?.[j] ?? 0;
   const tri = (a: number, b: number, c: number): void => void indices.push(a, b, c);
   const quad = (a: number, b: number, c: number, d: number): void => (tri(a, b, c), tri(a, c, d));
@@ -379,6 +380,314 @@ export function withOldHooksRough(): TriMesh {
   tri(f10, f11, w(nx, nz));
   for (let j = 0; j < nz; j++) tri(f10, w(nx, j + 1), w(nx, j));
   return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+}
+
+// Parts for finding connectors (DESIGN §8.1, §11.1): connectors of other designs, look-alikes and tolerance cases, all
+// on `slab`'s −Y face (the wall n = −Y, d = 10) and none built by src/systems, so what finds them is not tested
+// against our own hook alone.
+
+/**
+ * `slab` with a box `w` (X) × `h` (Z) centred at each (x, z) of `sites` on its −Y face, reaching `reach` past it and
+ * fused 0.6 in; by default a peg 4.6 × 12 reaching 10. One solid of 12 + 16 triangles per site while no two boxes
+ * touch and none reaches the slab's edge; volume 120 000 + w · h · reach per site.
+ */
+export function withPegsAt(sites: readonly (readonly [x: number, z: number])[], { w = 4.6, h = 12, reach = 10 }: { w?: number; h?: number; reach?: number } = {}): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    sites.map(([x, z]) => boxAt(top, keep, [w, reach + 0.6, h], [x - w / 2, -10 - reach, z - h / 2])).reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/**
+ * `withOldHooks`' four sites (±40, ±20), each with a peg 4.6 × 12 reaching 10 and, at its root, a flare 6.6 × 14 that
+ * is 1 mm high: at the wall a piece is 6.6 wide, a quarter of the way up it is 4.6. One solid, 140 triangles, bbox
+ * (−50, −20, −30)–(50, 10, 30), volume 122 356.8 (four times 552 + 37.2 past the wall).
+ */
+export function withFlaredPegs(): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    ([[-40, 20], [40, 20], [-40, -20], [40, -20]] as const)
+      .flatMap(([x, z]) => [boxAt(top, keep, [4.6, 10.6, 12], [x - 2.3, -20, z - 6]), boxAt(top, keep, [6.6, 1.6, 14], [x - 3.3, -11, z - 7])])
+      .reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/** A stadium 4.6 wide (X) from z0 to z1, its two ends half circles of 8 segments, as a prism from y0 down to y1 < y0. */
+function stadium({ Manifold }: ManifoldToplevel, keep: (m: Manifold) => Manifold, z0: number, z1: number, y0: number, y1: number): Manifold {
+  const r = 2.3;
+  const arc = (cz: number, from: number): [number, number][] => Array.from({ length: 9 }, (_, k) => [r * Math.cos(from + (k * Math.PI) / 8), cz + r * Math.sin(from + (k * Math.PI) / 8)]);
+  // (x, z) as the cross-section's (x, y); extruded along its z, which the turn about X lays along −Y.
+  return keep(keep(keep(Manifold.extrude([[...arc(z1 - r, 0), ...arc(z0 + r, Math.PI)]], y0 - y1)).rotate([90, 0, 0])).translate([0, y0, 0]));
+}
+
+/**
+ * `slab` with two pegs of another design at (±40, +20) (§11.1; franpoli's proportions: a 4.6 × 14.4 section passing
+ * 6 mm, a lip 4.6 thick, 19.2 tall in all; the shape is our reading of those three numbers, checked against no print).
+ * Each peg is a stadium 4.6 × 14.4 (z ∈ [12.8, 27.2]) from the wall to y = −16, fused 0.6 in, and behind it a
+ * stadium 4.6 × 19.2 hanging 4.8 lower (z ∈ [8, 27.2]) from y = −16 to −20.6; the first reaches 0.6 into the second,
+ * inside its section. One solid, 228 triangles, bbox (−50, −20.6, −30)–(50, 10, 30), volume 121 502.17 (1 502.17 past
+ * the wall; the half circles are 8 segments each).
+ */
+export function withThirdPartyPegs(): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    [-40, 40]
+      .flatMap((x) => [stadium(top, keep, 12.8, 27.2, -9.4, -16.6), stadium(top, keep, 8, 27.2, -16, -20.6)].map((m) => keep(m.translate([x, 0, 0]))))
+      .reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/**
+ * `slab` with two hooks of stacked tabs at (±40, +20) (§11.1; the pastebin generator's form, unverified: no dimensioned
+ * source is in the tree): an upper tab 4.6 × 6 (z ∈ [20, 26]) reaching 12 over a lower tab 4.6 × 6 (z ∈ [14, 20])
+ * reaching 6. One solid, 60 triangles, bbox (−50, −22, −30)–(50, 10, 30), volume 120 993.6 (993.6 past the wall).
+ */
+export function withStackedTabs(): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    [-40, 40]
+      .flatMap((x) => [boxAt(top, keep, [4.6, 12.6, 6], [x - 2.3, -22, 20]), boxAt(top, keep, [4.6, 6.6, 6], [x - 2.3, -16, 14])])
+      .reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/**
+ * `slab` with two round pins of `diameter` (`segments` sides, 48 unless given) at (±pitch / 2, 0) on its −Y face,
+ * reaching `reach` past it and fused 0.6 in: one solid, 396 triangles at 48 sides. Ø 5.8 at 25.4 is §11.1's
+ * third-party pegboard form; the length is our assumption, not a measured one. With 6 sides a pin is a hexagon with
+ * two corners along X: `diameter` across them, 0.866 of it across the flats, along Z.
+ */
+export function withRoundPins(diameter: number, pitch: number, reach = 10, segments = 48): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    [-pitch / 2, pitch / 2]
+      .map((x) => keep(keep(keep(top.Manifold.cylinder(reach + 0.6, diameter / 2, diameter / 2, segments)).rotate([90, 0, 0])).translate([x, -9.4, 0])))
+      .reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/**
+ * A plate 84.6 × 20 × 52 with a peg 4.6 × 12 reaching 10 at each corner of its −Y face, at (±40, ±20), fused 0.6 in.
+ * Each peg is flush with two of the plate's side faces, so a side face and the pegs' faces in its plane are one polygon
+ * to the mesher, and some of its triangles reach from a peg's tip to the plate's front corners, 20 mm behind the wall
+ * (n = −Y, d = 10). One solid, 62 triangles, bbox (−42.3, −20, −26)–(42.3, 10, 26), volume 90 192 (2 208 past the wall).
+ */
+export function withCornerPegs(): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    ([[-40, 20], [40, 20], [-40, -20], [40, -20]] as const)
+      .map(([x, z]) => boxAt(top, keep, [4.6, 10.6, 12], [x - 2.3, -20, z - 6]))
+      .reduce((a, b) => keep(a.add(b)), boxAt(top, keep, [84.6, 20, 52], [-42.3, -10, -26])),
+  );
+}
+
+/**
+ * A profile in (z, y) extruded along X from `halfX` to −`halfX`, by hand (no manifold-3d, so the triangles are these):
+ * the +X face is the triangles `face` over the profile's points, the −X face the same turned over, and each edge of
+ * the profile two triangles. The vertices are the profile at x = `halfX`, then at −`halfX`. Closed whatever `face`
+ * is, as long as its triangles pair up over the profile's inner edges.
+ */
+function extruded(profile: readonly (readonly [z: number, y: number])[], face: readonly (readonly [number, number, number])[], halfX: number): TriMesh {
+  const n = profile.length;
+  const positions = [halfX, -halfX].flatMap((x) => profile.flatMap(([z, y]) => [x, y, z]));
+  const indices: number[] = [];
+  for (const [a, b, c] of face) indices.push(a, b, c, n + a, n + c, n + b);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    indices.push(i, n + i, n + j, i, n + j, j);
+  }
+  return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+}
+
+/**
+ * A bar 12 (X) × 20 × 2 · `half` (60 unless given) with two pegs 4.6 (Z) × 12 (X) reaching 4 past its −Y face (n = −Y,
+ * d = 10) at z = ±`site` (±20), each flush with both of the bar's X faces. Built by hand (`extruded`): the profile in
+ * (z, y) is extruded along X, and each X face is cut into triangles that all but two meet at the middle of its front
+ * edge, (0, 10), as an exporter's fan may: from each peg two triangles reach that vertex, 20 mm behind the wall, so
+ * the two pegs share a vertex without touching. One closed solid, 26 vertices, 48 triangles; as given, bbox
+ * (−6, −14, −30)–(6, 10, 30), volume 14 841.6 (2 × 220.8 past the wall).
+ *
+ * Those triangles lie inside the face only while the middle of the front edge sees each peg's far tip corner through
+ * the peg's own root: `site` + 2.3 under 6 · 4.6 = 27.6. Past that they fold, as a fan over an outline that is not
+ * convex does: with (100, 80) the triangle from the middle to a peg's far tip corner and its near root corner is
+ * turned over, and it and the one before it lie partly over the air beside the peg, where a quarter of the way up the
+ * peg their shared edge is 5.69 mm outside it. The signed areas still add up to the face, so the solid's volume is
+ * right (48 441.6).
+ *
+ * With `from`, each X face is instead the plain fan from the profile's point `from`, as a reader fans a polygon from
+ * one vertex (`io/obj.ts`): 0, 11 and 12 are the bar's front corners and the middle of its front edge, behind the
+ * wall; 1 and 10 the ends of the wall's face, 2, 5, 6 and 9 the pegs' root corners, all on the wall; 3, 4, 7 and 8
+ * the pegs' tip corners. Every one of the thirteen folds, and the volume is 14 841.6 for each.
+ */
+export function withFannedPegs(half = 30, site = 20, from?: number): TriMesh {
+  // The profile, counter-clockwise seen from +X: the front's right end, down the right side, the pegs, the left side,
+  // and last the middle of the front edge.
+  const [near, far] = [site - 2.3, site + 2.3];
+  const profile = [[half, 10], [half, -10], [far, -10], [far, -14], [near, -14], [near, -10], [-near, -10], [-near, -14], [-far, -14], [-far, -10], [-half, -10], [-half, 10], [0, 10]] as const;
+  const fan = Array.from({ length: 11 }, (_, k): [number, number, number] => [from ?? 0, ((from ?? 0) + k + 1) % 13, ((from ?? 0) + k + 2) % 13]);
+  return extruded(profile, from === undefined ? [[12, 0, 1], [12, 1, 2], [12, 2, 3], [12, 3, 5], [3, 4, 5], [12, 5, 6], [6, 7, 8], [12, 6, 8], [12, 8, 9], [12, 9, 10], [12, 10, 11]] : fan, 6);
+}
+
+/**
+ * A bar 4.6 (X) × 20 with a peg 12 (Z) × 4.6 (X) reaching 4 past its −Y face (n = −Y, d = 10) at each end, flush with
+ * both X faces and with the bar's end face, which has no vertex where it passes the wall: its edges run straight from
+ * a peg's tip to the bar's front corners, 20 mm behind the wall, and are the only edges through the two outer corners
+ * of the peg's section. By hand (`extruded`), each X face cut into six triangles that lie inside it.
+ *
+ * The end faces lean by `lean`: the front edge ends `lean` further out than the pegs' tips (further in when negative),
+ * so with a lean an end face is not square to the wall, and it crosses the wall |lean| / 6 from the tip's end. The
+ * tips end at z = ±(46 − lean / 16), which keeps the middles of the two sections a quarter of the way up at z = ±40.
+ * One closed solid, 16 vertices, 28 triangles. As given: bbox (−2.3, −14, −46)–(2.3, 10, 46), volume 8 905.6, each peg
+ * 220.8 past the wall. With a lean of −12: front 69.5 long, tips to ±46.75, volume 7 718.8, each peg 202.4 past the
+ * wall (4.6 · (12 + 10) / 2 · 4). With −26: front 43.25 long, tips to ±47.625, volume 6 334.2, each peg
+ * 4.6 · (12 + 23 / 3) / 2 · 4 = 180.93, 12 long at its tip and 8.75 a quarter of the way up.
+ */
+export function withEndPegs(lean = 0): TriMesh {
+  const tip = 46 - lean / 16;
+  const profile = [[tip + lean, 10], [tip, -14], [tip - 12, -14], [tip - 12, -10], [12 - tip, -10], [12 - tip, -14], [-tip, -14], [-tip - lean, 10]] as const;
+  return extruded(profile, [[0, 1, 3], [1, 2, 3], [0, 3, 4], [0, 4, 7], [4, 6, 7], [4, 5, 6]], 2.3);
+}
+
+/**
+ * `slab` with a hook and a plain peg on its −Y face (n = −Y, d = 10), 40 apart along Z, as three closed shells (no
+ * manifold-3d). The peg is `pegBox(0, −20)`, reaching 0.6 into the slab. The hook is 4.6 thick (X) and stands on the
+ * slab's face without reaching into it, so none of its vertices is behind the wall: a neck 12 long (z ∈ [14, 26])
+ * reaching 6, and on it a lip 4 thick that hangs 8 past the neck (z ∈ [6, 26], reaching 10 in all). Its two L-shaped
+ * X faces are each fanned from the lip's free tip corner (6, −20), as a reader fans a polygon from its first vertex
+ * (`io/obj.ts`): the outline is not convex, so the second triangle of each fan is turned over and lies partly over
+ * the air under the lip. A quarter of the way up, the edge it shares with the third is 2 mm outside the neck.
+ * 28 vertices, 44 triangles, bbox (−50, −20, −30)–(50, 10, 30); the shells' volumes are 120 000, 585.12 and
+ * 4.6 · (12 · 6 + 20 · 4) = 699.2.
+ */
+export function withFannedHook(): TriMesh {
+  const hook = extruded([[6, -20], [6, -16], [14, -16], [14, -10], [26, -10], [26, -20]], [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]], 2.3);
+  return join(shells([[[-50, -10, -30], [50, 10, 30]], pegBox(0, -20)]), hook);
+}
+
+/**
+ * The mesh with one more vertex on each of its edges from a vertex at `a` to one at `b` (float32-equal), `s` of the
+ * way along, and each triangle on such an edge cut in two there. The surface is the same and a closed mesh stays
+ * closed. On an edge inside a flat face the new vertex is a point of the face, unless the face's triangles fold over
+ * each other there: then it may lie over the air beside the face.
+ */
+export function withVertexOn({ positions, indices }: TriMesh, a: Vec3, b: Vec3, s: number): TriMesh {
+  const at = (p: Vec3): number[] => Array.from({ length: positions.length / 3 }, (_, v) => v).filter((v) => p.every((x, k) => positions[3 * v + k] === Math.fround(x)));
+  const P = [...positions];
+  const I: number[] = [];
+  const added = new Map<number, number>();
+  const [as, bs] = [at(a), at(b)];
+  for (let t = 0; t < indices.length; t += 3) {
+    const tri = [indices[t] ?? 0, indices[t + 1] ?? 0, indices[t + 2] ?? 0];
+    const j = [0, 1, 2].find((k) => (as.includes(tri[k] ?? -1) && bs.includes(tri[(k + 1) % 3] ?? -1)) || (bs.includes(tri[k] ?? -1) && as.includes(tri[(k + 1) % 3] ?? -1)));
+    if (j === undefined) {
+      I.push(...tri);
+      continue;
+    }
+    const [p, q, r] = [tri[j] ?? 0, tri[(j + 1) % 3] ?? 0, tri[(j + 2) % 3] ?? 0];
+    const [from, to] = as.includes(p) ? [p, q] : [q, p];
+    let m = added.get(from);
+    if (m === undefined) {
+      added.set(from, (m = P.length / 3));
+      for (let k = 0; k < 3; k++) P.push((P[3 * from + k] ?? 0) + s * ((P[3 * to + k] ?? 0) - (P[3 * from + k] ?? 0)));
+    }
+    I.push(p, m, r, m, q, r);
+  }
+  return { positions: Float32Array.from(P), indices: Uint32Array.from(I) };
+}
+
+/**
+ * The mesh with its flat face on the plane n·v = `d` (the triangles with all three corners on it that face `n`, none
+ * of the face's turned over) cut anew as the plain fan from its vertex at `from` (float32-equal), as a reader fans a
+ * polygon from one vertex (`io/obj.ts`). The face must have one outline and no hole. The other triangles keep their
+ * order and come first. Across an outline that is not convex the fan folds: some of its triangles are turned over and
+ * lie partly outside the face, and the signed areas still add up to it.
+ */
+export function refanned({ positions, indices }: TriMesh, n: Vec3, d: number, from: Vec3): TriMesh {
+  const on = (v: number): boolean => Math.abs(n[0] * (positions[3 * v] ?? 0) + n[1] * (positions[3 * v + 1] ?? 0) + n[2] * (positions[3 * v + 2] ?? 0) - d) < 1e-4;
+  const I: number[] = [];
+  const next = new Map<number, number[]>();
+  for (let t = 0; t < indices.length; t += 3) {
+    const tri = [indices[t] ?? 0, indices[t + 1] ?? 0, indices[t + 2] ?? 0];
+    const [a, b, c] = tri.map((v) => [positions[3 * v] ?? 0, positions[3 * v + 1] ?? 0, positions[3 * v + 2] ?? 0]) as [number[], number[], number[]];
+    const [u, w] = [[0, 1, 2].map((k) => (b[k] ?? 0) - (a[k] ?? 0)), [0, 1, 2].map((k) => (c[k] ?? 0) - (a[k] ?? 0))] as [number[], number[]];
+    const facing = n[0] * ((u[1] ?? 0) * (w[2] ?? 0) - (u[2] ?? 0) * (w[1] ?? 0)) + n[1] * ((u[2] ?? 0) * (w[0] ?? 0) - (u[0] ?? 0) * (w[2] ?? 0)) + n[2] * ((u[0] ?? 0) * (w[1] ?? 0) - (u[1] ?? 0) * (w[0] ?? 0));
+    if (!tri.every(on) || facing <= 0) {
+      I.push(...tri);
+      continue;
+    }
+    for (let j = 0; j < 3; j++) next.set(tri[j] ?? 0, [...(next.get(tri[j] ?? 0) ?? []), tri[(j + 1) % 3] ?? 0]);
+  }
+  // The outline: the face's edges that no triangle of it runs back along.
+  const outline = new Map<number, number>();
+  for (const [p, qs] of next) for (const q of qs) if (!next.get(q)?.includes(p)) outline.set(p, q);
+  const start = [...outline.keys()].find((v) => from.every((x, k) => positions[3 * v + k] === Math.fround(x)));
+  if (start === undefined) throw new Error(`no vertex of the face at ${from.join()}`);
+  const loop = [start];
+  for (let v = outline.get(start); v !== undefined && v !== start && loop.length <= outline.size; v = outline.get(v)) loop.push(v);
+  if (loop.length !== outline.size) throw new Error('the face has more than one outline');
+  for (let k = 1; k + 1 < loop.length; k++) I.push(start, loop[k] ?? 0, loop[k + 1] ?? 0);
+  return { positions, indices: Uint32Array.from(I) };
+}
+
+/**
+ * The mesh with every triangle cut in four at the middles of its edges (float32), `times` over: 4^`times` triangles
+ * for one, the same surface, closed if the mesh was. A flat face whose triangles fold over each other gets vertices
+ * on its inner edges, some of them over the air beside the face. Middles that fall on each other or on a vertex, as
+ * they can where triangles fold, stay vertices of their own here; a reader that welds makes them one.
+ */
+export function quartered(mesh: TriMesh, times = 1): TriMesh {
+  if (times < 1) return mesh;
+  const { positions, indices } = mesh;
+  const P = [...positions];
+  const I: number[] = [];
+  const middles = new Map<number, number>();
+  const middle = (p: number, q: number): number => {
+    const key = Math.min(p, q) * (positions.length / 3) + Math.max(p, q);
+    let m = middles.get(key);
+    if (m === undefined) {
+      middles.set(key, (m = P.length / 3));
+      for (let k = 0; k < 3; k++) P.push(Math.fround(((P[3 * p + k] ?? 0) + (P[3 * q + k] ?? 0)) / 2));
+    }
+    return m;
+  };
+  for (let t = 0; t < indices.length; t += 3) {
+    const [a, b, c] = [indices[t] ?? 0, indices[t + 1] ?? 0, indices[t + 2] ?? 0];
+    const [ab, bc, ca] = [middle(a, b), middle(b, c), middle(c, a)];
+    I.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+  }
+  return quartered({ positions: Float32Array.from(P), indices: Uint32Array.from(I) }, times - 1);
+}
+
+/**
+ * Closed boxes one after another, not unioned (no manifold-3d): each is `gridCube(1)` stretched from `lo` to `hi` and
+ * then turned `turnDeg` about the Y axis through its middle. 8 vertices and 12 triangles a box, in the order given.
+ * Boxes that overlap stay separate shells of one body, as in `withOldHooksShells`.
+ */
+export function shells(boxes: readonly (readonly [lo: Vec3, hi: Vec3, turnDeg?: number])[]): TriMesh {
+  const unit = gridCube(1, 1);
+  const positions = new Float32Array(boxes.length * unit.positions.length);
+  const indices = new Uint32Array(boxes.length * unit.indices.length);
+  for (const [k, [lo, hi, turnDeg = 0]] of boxes.entries()) {
+    const [c, s] = [Math.cos(turnDeg * (Math.PI / 180)), Math.sin(turnDeg * (Math.PI / 180))];
+    for (let i = 0; i < unit.positions.length; i += 3) {
+      const [x, y, z] = [(unit.positions[i] ?? 0) * (hi[0] - lo[0]), (unit.positions[i + 1] ?? 0) * (hi[1] - lo[1]), (unit.positions[i + 2] ?? 0) * (hi[2] - lo[2])];
+      positions.set([(lo[0] + hi[0]) / 2 + c * x + s * z, (lo[1] + hi[1]) / 2 + y, (lo[2] + hi[2]) / 2 - s * x + c * z], k * unit.positions.length + i);
+    }
+    indices.set(unit.indices.map((v) => v + 8 * k), k * unit.indices.length);
+  }
+  return { positions, indices };
+}
+
+/** A peg box for `shells` on the wall y = −10: `w` (X) × `h` (Z) centred at (x, z), from 0.6 inside the wall to
+ *  `reach` past it; by default 4.6 × 12 reaching 10. */
+export function pegBox(x: number, z: number, { w = 4.6, h = 12, reach = 10, turnDeg = 0 }: { w?: number; h?: number; reach?: number; turnDeg?: number } = {}): [lo: Vec3, hi: Vec3, turnDeg: number] {
+  return [[x - w / 2, -10 - reach, z - h / 2], [x + w / 2, -9.4, z + h / 2], turnDeg];
+}
+
+/**
+ * A plate 20 thick with `n` pegs 4.6 × 12 reaching 10 on Skadis lattice sites of its −Y face (n = −Y, d = 10), as
+ * `shells`: the plate, then peg k at x = 40 · (k mod 50) + 20 · (row mod 2), z = 20 · row, row = ⌊k / 50⌋, the plate
+ * reaching 20 past the sites on every side. 12 + 12n triangles, of which 10 a peg stand past the wall; up to 50 pegs
+ * are one row.
+ */
+export function pegField(n: number): TriMesh {
+  const [cols, rows] = [Math.min(n, 50), Math.ceil(n / 50)];
+  const plate: [Vec3, Vec3] = [[-20, -10, -20], [40 * cols - (rows > 1 ? 0 : 20), 10, 20 * rows]];
+  return shells([plate, ...Array.from({ length: n }, (_, k) => pegBox(40 * (k % 50) + 20 * (Math.floor(k / 50) % 2), 20 * Math.floor(k / 50)))]);
 }
 
 /** The mesh moved by `d` (float32). */

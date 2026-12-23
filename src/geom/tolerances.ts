@@ -279,3 +279,50 @@ export const REMOVE_MIN_VOLUME = 1;
 export const MAX_REMOVED_FRACTION = 0.5;
 /** §8.3: a vertex within this of the cut plane (mm) lies on it: the cut's cap, and the kept half's highest point. */
 export const FLAT_EPS = 1e-3;
+
+// Finding the connectors a part already has (§8.1). Lengths are mm of the positions as they are now; each value is
+// given with what it was measured against (the fixtures of §11.1).
+
+/** §8.1: a piece is of slot width when its narrowest width is in this band (mm). The Skadis slot is 5.0 wide (boards
+ *  4.8–5.3). Measured 4.60 on every connector fixture, tilted or not; pegs 3.0 and 5.2 wide on lattice sites are not
+ *  matched. */
+export const DETECT_WIDTH: readonly [number, number] = [4.2, 4.95];
+/** §8.1: a piece is measured at this share of its depth above the wall (its section there, and what stands above it).
+ *  `withFlaredPegs` (a 1 mm flare of 6.6 × 14 at each root) reads 4.60 × 12 there; at the root it is 6.6 wide. */
+export const DETECT_NECK = 0.25;
+/** §8.1: the section's length along the slot (mm). The slot is 15 tall (14.5–15.5). Measured 5.80 (our tab), 6.30 (our
+ *  hook), 8 and 12 (the box fixtures), 14.4 (`withThirdPartyPegs`). The lower bound keeps round pins of slot width
+ *  out: Ø 4.6 pins of 48 sides read 4.59 × 4.59. It does not keep out a pin of few sides or a near-square boss (a
+ *  six-sided Ø 5.4 reads 4.68 × 5.40): a known limit. */
+export const DETECT_NECK_LENGTH: readonly [number, number] = [5, 15.5];
+/** §8.1: a piece longer than this along the slot (mm), lip and all, is no connector. Measured 11.30 (our hook) and
+ *  19.2 (`withThirdPartyPegs`); ribs 4.6 × 40 are not matched. */
+export const DETECT_MAX_LENGTH = 30;
+/** §8.1: how far a connector stands out of its wall (mm). Measured 4.5 (our tab) to 12 (`withStackedTabs`). The peg
+ *  tips above `withOldHooksLip`'s lip stand 2.6 and are not measured; `pegPlate`'s pegs stand 38, and two pegs
+ *  4.6 × 12 on the lattice reaching 21 are not matched. */
+export const DETECT_DEPTH: readonly [number, number] = [3, 20];
+/** §8.1: a piece has a lip when what stands above its section is at least this much longer than the section (mm). Our
+ *  hook: 11.30 against 6.30. `withThirdPartyPegs`: 19.2 against 14.4. Box pegs: 0. */
+export const DETECT_LIP = 2;
+/** §8.1: a piece is on the anchor's lattice when its offset is within this of a lattice vector, on both axes (mm).
+ *  Four pegs with two moved 0.3 mm are matched as four; moved 1.0 mm, two are matched and two are others. */
+export const DETECT_PITCH_TOL = 0.75;
+/** §8.1: pieces are on one lattice only when their narrow axes are within this of the anchor's (degrees): WALL_DEG's
+ *  size. Every fixture's pieces share one angle to 0.1°. */
+export const DETECT_PARALLEL_DEG = 2;
+/** §8.1: a wall with more triangles standing on it than this is a section through the part, not a back; its list
+ *  stops growing there. On `bigWithPegs(1_000_000)` the hooked back has 40. */
+export const DETECT_MAX_TRIS = 20_000;
+/** §8.1: a standing triangle leaves its wall at a shallow angle when it touches the wall and faces within this of the
+ *  wall's own direction (degrees). A wall that MIN_WALL_AREA or more of such triangles leave is one facet of a rough
+ *  or curved surface. On every connector fixture what touches the found wall stands at 90° to it. `withOldHooksRough`
+ *  made rougher (± 0.1 to ± 1.5 mm): each facet with pieces on it has 89 mm² or more of the wall leaving it within 15°. */
+export const DETECT_SHALLOW_DEG = 15;
+/** §8.1: the triangles round an edge or a vertex are one flat face there when their normals are within this of one
+ *  line (degrees), either way up: such a point is no corner of the surface, and only corners are measured. On the
+ *  hand-made and box fixtures' flat faces, folded and cut finer, two triangles of one face are within 0.003° in the six
+ *  file poses, 0.011° turned and moved 400 mm, 0.05° at 1 m, 0.23° at 6 m and 0.73° at 20 m (float32 positions); a
+ *  sliver's normal is coarser (0.03° in the file poses, 0.17° at 400 mm), which only keeps a point of its face. The
+ *  least real turn is a 48-sided pin's 7.5°. A round of 3 600 sides or more would have no corner left. */
+export const DETECT_FLAT_DEG = 0.1;

@@ -115,6 +115,23 @@ export interface RemovalPreview {
   blocked: RemovalBlock | null;
 }
 
+/**
+ * What analyze.mounts returns (§8.1): the wall a part's own Skadis-style connectors stand on, found without being
+ * shown. Only a finding: nothing is cut or selected by it, and the preview (build.removal) stays the cut's own count.
+ */
+export interface FoundMount {
+  /** The wall, as analyze.surfaceAt fits it: the plane the card previews and cuts at. */
+  surface: MarkedSurface;
+  /** `sure` is said as a statement, `maybe` as a hedged sentence (§8.1's evidence table). */
+  tier: 'sure' | 'maybe';
+  /** The evidence table's value: 0.90, 0.80, 0.75 or 0.60. */
+  confidence: number;
+  /** Pieces of slot width that sit together on one Skadis lattice. */
+  matched: number;
+  /** Other pieces standing on the same wall. A cut there takes them too. */
+  others: number;
+}
+
 /** What export.encode makes of the build `build` describes, on the session's mount, which must be `frame`'s (§10). */
 export interface ExportRequest {
   frame: FrameRef;
@@ -175,6 +192,8 @@ export interface GeomOps {
   'analyze.surfaces': (a: Record<string, never>) => MarkedSurface[];
   /** The flat surface picked triangle `tri` lies on (§8.3); null when it lies on none. Changes nothing. */
   'analyze.surfaceAt': (a: { tri: number }) => MarkedSurface | null;
+  /** The wall the included bodies' own Skadis-style connectors stand on (§8.1); null when none is found. Changes nothing. */
+  'analyze.mounts': (a: Record<string, never>) => FoundMount | null;
   /** What a cut at `plane` would take off the included bodies, or why it is refused (§8.3). Changes nothing. */
   'build.removal': (a: { plane: Plane }) => RemovalPreview;
   /** Cuts off what stands past `plane` and replaces the session's model with the result (§8.3). */

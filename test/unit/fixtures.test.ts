@@ -20,8 +20,13 @@ import {
   oldHooksBridging,
   oldHooksBridgingLoose,
   open,
+  pegBox,
+  pegField,
+  quartered,
+  refanned,
   roundDish,
   shelfLip,
+  shells,
   slab,
   solidOf,
   soup,
@@ -31,12 +36,22 @@ import {
   trayShallow,
   traySquare,
   twoBodies,
+  withCornerPegs,
+  withEndPegs,
+  withFannedHook,
+  withFannedPegs,
   withOldHooks,
   withOldHooksAndOpen,
   withOldHooksLip,
   withOldHooksRough,
   withOldHooksShells,
   withOldHooksTwoBodies,
+  withFlaredPegs,
+  withPegsAt,
+  withRoundPins,
+  withStackedTabs,
+  withThirdPartyPegs,
+  withVertexOn,
 } from '../fixtures/gen';
 import { withSkadisHooks } from './mountFixtures';
 import { holdOutParts, zooParts } from '../fixtures/zoo';
@@ -125,6 +140,30 @@ describe('test fixtures (DESIGN §11.1)', () => {
     expect(solid.volume - (name === 'oldHooksBridging' ? 96_000 : 120_000)).toBeCloseTo(past, 2);
   });
 
+  // The parts for finding connectors (§8.1, §11.1; the R1b1 plan's acceptance 18): other designs' connectors, a flared
+  // root, look-alikes. `past` is the volume past the wall n = −Y, d = 10.
+  it.each([
+    ['withThirdPartyPegs', withThirdPartyPegs, 228, { min: [-50, -20.6, -30], max: [50, 10, 30] }, 1502.17],
+    ['withStackedTabs', withStackedTabs, 60, { min: [-50, -22, -30], max: [50, 10, 30] }, 993.6],
+    ['withFlaredPegs', withFlaredPegs, 140, { min: [-50, -20, -30], max: [50, 10, 30] }, 2356.8],
+    ['withPegsAt, two pegs', () => withPegsAt([[-20, 0], [20, 0]]), 44, { min: [-50, -20, -30], max: [50, 10, 30] }, 2 * 4.6 * 12 * 10],
+    ['withPegsAt, four ribs 3 × 8 reaching 6', () => withPegsAt([[-30, 15], [30, 15], [-30, -15], [30, -15]], { w: 3, h: 8, reach: 6 }), 76, { min: [-50, -16, -30], max: [50, 10, 30] }, 4 * 3 * 8 * 6],
+    ['withRoundPins(5.8, 25.4)', () => withRoundPins(5.8, 25.4), 396, { min: [-50, -20, -30], max: [50, 10, 30] }, 526.91],
+    ['withRoundPins(4.6, 40, 6)', () => withRoundPins(4.6, 40, 6), 396, { min: [-50, -16, -30], max: [50, 10, 30] }, 198.86],
+  ])('%s has its bounds and is one closed solid', async (_name, make, triangles, bounds, past) => {
+    const mesh = await make();
+    expect(mesh.indices.length / 3).toBe(triangles);
+    const got = boundsOf(mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo(bounds.min[k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo(bounds.max[k] ?? NaN, 4);
+    }
+    expect(unpairedEdges(mesh)).toEqual([]);
+    const solid = await solidOf(mesh);
+    expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+    expect(solid.volume - 120_000).toBeCloseTo(past, 2);
+  });
+
   it('the old-connector fixtures of several shells or bodies', async () => {
     // One body of two components, the loose cube wholly past the wall (y ≤ −30).
     const loose = await oldHooksBridgingLoose();
@@ -149,6 +188,147 @@ describe('test fixtures (DESIGN §11.1)', () => {
     const xs = coords(near.mesh, 76).filter((_, k) => k % 3 === 0);
     expect(Math.min(...xs)).toBeCloseTo(50.01, 5);
     expect(Math.max(...xs)).toBeCloseTo(70.01, 5);
+  });
+
+  it('the parts whose pieces are flush with their own faces, and the box shells (§8.1, §11.1)', async () => {
+    // A peg at each corner of a plate, flush with two of its side faces: the plate's 87 984 and four pegs of 552.
+    const corner = await withCornerPegs();
+    expect(corner.indices.length / 3).toBe(62);
+    const cornerBounds = boundsOf(corner);
+    for (const k of [0, 1, 2]) {
+      expect(cornerBounds.min[k]).toBeCloseTo([-42.3, -20, -26][k] ?? NaN, 4);
+      expect(cornerBounds.max[k]).toBeCloseTo([42.3, 10, 26][k] ?? NaN, 4);
+    }
+    expect(unpairedEdges(corner)).toEqual([]);
+    expect(await solidOf(corner)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(90_192, 2) });
+
+    // The bar with two pegs flush with both of its X faces, by hand: closed, and its X faces fanned from the middle of
+    // their front edge, so 2 × 2 triangles of each peg reach that vertex.
+    const fanned = withFannedPegs();
+    expect([fanned.positions.length / 3, fanned.indices.length / 3]).toEqual([26, 48]);
+    expect(boundsOf(fanned)).toEqual({ min: [-6, -14, -30], max: [6, 10, 30] });
+    expect(unpairedEdges(fanned)).toEqual([]);
+    expect(await solidOf(fanned)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(1236.8 * 12, 2) });
+    const corners = (t: number): number[][] => [0, 1, 2].map((j) => [...fanned.positions.subarray(3 * (fanned.indices[3 * t + j] ?? 0), 3 * (fanned.indices[3 * t + j] ?? 0) + 3)]);
+    const reaching = Array.from({ length: 48 }, (_, t) => corners(t)).filter((tri) => tri.some(([, y, z]) => y === 10 && z === 0) && tri.some(([, y]) => (y ?? 0) < -10));
+    expect(reaching).toHaveLength(8);
+    /** The signed area of each triangle of the face x = `x`, as seen from +X: under 0 for one that is turned over. */
+    const faceAreas = ({ positions: P, indices: I }: TriMesh, x: number): number[] =>
+      Array.from({ length: I.length / 3 }, (_, t) => [0, 1, 2].map((j) => 3 * (I[3 * t + j] ?? 0)))
+        .filter((tri) => tri.every((q) => Math.abs((P[q] ?? NaN) - x) < 1e-4))
+        .map(([a = 0, b = 0, c = 0]) => (((P[b + 1] ?? 0) - (P[a + 1] ?? 0)) * ((P[c + 2] ?? 0) - (P[a + 2] ?? 0)) - ((P[b + 2] ?? 0) - (P[a + 2] ?? 0)) * ((P[c + 1] ?? 0) - (P[a + 1] ?? 0))) / 2);
+    const sum = (list: readonly number[]): number => list.reduce((total, x) => total + x, 0);
+    // As given no triangle of an X face is turned over. Made 200 long with the pegs at ±80, one of each peg's is,
+    // and the signed areas still add up to the face: closed, one solid, the volume the bar's and the pegs'.
+    expect(faceAreas(fanned, 6).filter((area) => area < 0)).toEqual([]);
+    const long = withFannedPegs(100, 80);
+    expect([long.positions.length / 3, long.indices.length / 3]).toEqual([26, 48]);
+    expect(boundsOf(long)).toEqual({ min: [-6, -14, -100], max: [6, 10, 100] });
+    expect(unpairedEdges(long)).toEqual([]);
+    expect(faceAreas(long, 6).filter((area) => area < 0)).toHaveLength(2);
+    expect(sum(faceAreas(long, 6))).toBeCloseTo(200 * 20 + 2 * 4.6 * 4, 3);
+    expect(await solidOf(long)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(48_441.6, 2) });
+    // Each X face a plain fan from each point of the profile in turn: every one folds, and is the same closed solid.
+    for (let from = 0; from < 13; from++) {
+      const plain = withFannedPegs(30, 20, from);
+      expect([plain.positions, plain.indices.length / 3], `from ${from}`).toEqual([fanned.positions, 48]);
+      expect(unpairedEdges(plain), `from ${from}`).toEqual([]);
+      expect(faceAreas(plain, 6).filter((area) => area < 0).length, `from ${from}`).toBeGreaterThan(0);
+      expect(sum(faceAreas(plain, 6)), `from ${from}`).toBeCloseTo(1236.8, 3);
+      expect(await solidOf(plain), `from ${from}`).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(14_841.6, 2) });
+    }
+
+    // A peg at each end of a thin bar, flush with its end face, which has no vertex where it passes the wall
+    // (y = −10): there the only vertices are the pegs' inner root corners. No triangle is turned over, at any lean.
+    // The profile is the trapezoid from the front edge to the tips' ends, less the gap between the pegs.
+    for (const [lean, tip, volume] of [[0, 46, 8905.6], [-12, 46.75, 7718.8], [-26, 47.625, 6334.2]] as const) {
+      const ends = withEndPegs(lean);
+      expect([ends.positions.length / 3, ends.indices.length / 3], `lean ${lean}`).toEqual([16, 28]);
+      expect(boundsOf(ends), `lean ${lean}`).toEqual({ min: [Math.fround(-2.3), -14, -tip], max: [Math.fround(2.3), 10, tip] });
+      expect(unpairedEdges(ends), `lean ${lean}`).toEqual([]);
+      expect(faceAreas(ends, 2.3).filter((area) => area <= 0), `lean ${lean}`).toEqual([]);
+      const atWall = Array.from({ length: 16 }, (_, q) => [...ends.positions.subarray(3 * q, 3 * q + 3)]).filter(([, y]) => y === -10);
+      expect(atWall.map(([, , z]) => Math.abs(z ?? NaN)), `lean ${lean}`).toEqual([tip - 12, tip - 12, tip - 12, tip - 12]);
+      expect(4.6 * (24 * (2 * tip + lean) - 8 * (tip - 12)), `lean ${lean}`).toBeCloseTo(volume, 6);
+      expect(await solidOf(ends), `lean ${lean}`).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(volume, 2) });
+    }
+
+    // The slab, a peg box reaching into it and a hook standing on it, three closed shells; one triangle of each of
+    // the hook's two L-shaped faces is turned over, and no vertex of the hook is behind the slab's face.
+    const hook = withFannedHook();
+    expect([hook.positions.length / 3, hook.indices.length / 3]).toEqual([28, 44]);
+    expect(boundsOf(hook)).toEqual({ min: [-50, -20, -30], max: [50, 10, 30] });
+    expect(unpairedEdges(hook)).toEqual([]);
+    expect(faceAreas(hook, 2.3).map((area) => Math.sign(area))).toEqual([1, 1, 1, -1, 1, 1]);
+    expect(sum(faceAreas(hook, 2.3))).toBeCloseTo(12 * 10.6 + 12 * 6 + 20 * 4, 3);
+    expect(Math.max(...[...hook.positions.subarray(3 * 16)].filter((_, k) => k % 3 === 1))).toBe(-10);
+    expect(await solidOf(hook)).toMatchObject({ status: 'NoError', components: 3, volume: expect.closeTo(120_000 + 585.12 + 699.2, 2) });
+
+    // The same surface with more vertices, or cut anew (§8.1): each stays one closed solid of the same volume.
+    // A vertex on the inner edge of each folded X face of the long bar, 0.9 of the way from the middle of the front
+    // edge to a peg's far tip corner: 1.6 past the wall (y = −10) and 3.63 outside the peg, which ends at z = 77.7.
+    const split = [6, -6].reduce((mesh, x) => withVertexOn(mesh, [x, 10, 0], [x, -14, 82.3], 0.9), long);
+    expect([split.positions.length / 3, split.indices.length / 3]).toEqual([28, 52]);
+    expect([...split.positions.subarray(3 * 26)]).toEqual([6, -11.6, 74.07, -6, -11.6, 74.07].map((x) => Math.fround(x)));
+    expect(unpairedEdges(split)).toEqual([]);
+    expect(faceAreas(split, 6).filter((area) => area < 0)).toHaveLength(3);
+    expect(sum(faceAreas(split, 6))).toBeCloseTo(200 * 20 + 2 * 4.6 * 4, 3);
+    expect(await solidOf(split)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(48_441.6, 2) });
+    // Three pegs on the slab, the first flush with its +X face: that face, eight corners with the peg's in its plane,
+    // fanned from the peg's tip corner. Two of the fan's six triangles are turned over; the others are untouched.
+    const side = await withPegsAt([[47.7, 20], [7.7, 20], [27.7, 0]]);
+    const fan = refanned(side, [1, 0, 0], 50, [50, -20, 14]);
+    expect([fan.positions, fan.indices.length / 3]).toEqual([side.positions, 60]);
+    expect(fan.indices.subarray(0, 3 * 54)).toEqual(side.indices.filter((_, k) => [0, 1, 2].some((j) => side.positions[3 * (side.indices[k - (k % 3) + j] ?? 0)] !== 50)));
+    expect([...fan.indices.subarray(3 * 54)].filter((_, k) => k % 3 === 0).map((v) => [...fan.positions.subarray(3 * v, 3 * v + 3)])).toEqual(Array.from({ length: 6 }, () => [50, -20, 14]));
+    expect(faceAreas(side, 50).filter((area) => area <= 0)).toEqual([]);
+    expect(faceAreas(fan, 50).map((area) => Math.sign(area))).toHaveLength(6);
+    expect(faceAreas(fan, 50).filter((area) => area < 0)).toHaveLength(2);
+    expect(sum(faceAreas(fan, 50))).toBeCloseTo(60 * 20 + 12 * 10, 3);
+    expect(unpairedEdges(fan)).toEqual([]);
+    expect(await solidOf(fan)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(120_000 + 3 * 552, 2) });
+    expect(() => refanned(side, [1, 0, 0], 50, [50, 0, 0])).toThrow('no vertex of the face');
+    expect(() => refanned(side, [0, -1, 0], 10, [50, -10, 30])).toThrow('more than one outline');
+    // Every triangle cut in four: four times the triangles, a vertex more per edge, the fold kept, and on the fan's
+    // edge from the tip corner to the slab's corner (50, −10, −30) a vertex 5 past the wall and 22 under the peg.
+    for (const [times, vertices] of [[1, 122], [2, 482]] as const) {
+      const cut = quartered(fan, times);
+      expect([cut.positions.length / 3, cut.indices.length / 3], `in four × ${times}`).toEqual([vertices, 60 * 4 ** times]);
+      expect([...cut.positions.subarray(0, 3 * 32)], `in four × ${times}`).toEqual([...fan.positions]);
+      expect(unpairedEdges(cut), `in four × ${times}`).toEqual([]);
+      expect(faceAreas(cut, 50).filter((area) => area < 0), `in four × ${times}`).toHaveLength(2 * 4 ** times);
+      expect(sum(faceAreas(cut, 50)), `in four × ${times}`).toBeCloseTo(60 * 20 + 12 * 10, 3);
+      expect(Array.from({ length: vertices }, (_, v) => [...cut.positions.subarray(3 * v, 3 * v + 3)]), `in four × ${times}`).toContainEqual([50, -15, -8]);
+      expect(await solidOf(cut), `in four × ${times}`).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(120_000 + 3 * 552, 2) });
+    }
+    expect(quartered(fan, 0)).toBe(fan);
+
+    // Box shells: 8 vertices and 12 triangles a box, each closed and outward, in the order given; a turn is about Y.
+    const two = shells([[[-50, -10, -30], [50, 10, 30]], pegBox(20, 0, { turnDeg: 90 })]);
+    expect([two.positions.length / 3, two.indices.length / 3]).toEqual([16, 24]);
+    expect(unpairedEdges(two)).toEqual([]);
+    expect(boundsOf({ positions: two.positions.subarray(0, 24), indices: two.indices })).toEqual({ min: [-50, -10, -30], max: [50, 10, 30] });
+    // The peg 4.6 × 12 turned a quarter: 12 along X, 4.6 along Z, from 0.6 inside the wall to 10 past it.
+    const turned = boundsOf({ positions: two.positions.subarray(24), indices: two.indices });
+    for (const k of [0, 1, 2]) {
+      expect(turned.min[k]).toBeCloseTo([14, -20, -2.3][k] ?? NaN, 4);
+      expect(turned.max[k]).toBeCloseTo([26, -9.4, 2.3][k] ?? NaN, 4);
+    }
+    expect(await solidOf(two)).toMatchObject({ status: 'NoError', components: 2, volume: expect.closeTo(120_000 + 4.6 * 12 * 10.6, 2) });
+
+    // pegField: the plate, then a peg a lattice site; up to 50 in one row, the next row 20 up and 20 along.
+    const row = pegField(4);
+    expect(row.indices.length / 3).toBe(12 + 4 * 12);
+    expect(boundsOf(row)).toEqual({ min: [-20, -20, -20], max: [140, 10, 20] });
+    expect(unpairedEdges(row)).toEqual([]);
+    const rows = pegField(51);
+    expect(rows.indices.length / 3).toBe(12 + 51 * 12);
+    expect(boundsOf(rows)).toEqual({ min: [-20, -20, -20], max: [2000, 10, 40] });
+    const last = boundsOf({ positions: rows.positions.subarray(rows.positions.length - 24), indices: rows.indices });
+    for (const k of [0, 1, 2]) {
+      expect(last.min[k]).toBeCloseTo([20 - 2.3, -20, 20 - 6][k] ?? NaN, 4);
+      expect(last.max[k]).toBeCloseTo([20 + 2.3, -9.4, 20 + 6][k] ?? NaN, 4);
+    }
   });
 
   it('withOldHooksRough: a wall flat only to tolerance, made without manifold-3d', async () => {

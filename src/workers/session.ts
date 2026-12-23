@@ -2,6 +2,7 @@
 // ops that set it and the analysis that reads it (DESIGN §4.2). A module of its own so that
 // Node can import it; geom.worker.ts serves it.
 import { backFaces, planeAt, type BackBasis } from '../analysis/backFace';
+import { detectMounts } from '../analysis/detectMount';
 import { surfaceAt, surfaces } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
 import { seating, type SeatKept } from '../analysis/seat';
@@ -38,6 +39,7 @@ import { checkInput, checkPlacement } from '../placement/check';
 import { AppError, type BackResult, type FrameRef, type GeomOps } from '../rpc/protocol';
 import type { BuildRequest } from '../build/apply';
 import { systemOf } from '../systems/registry';
+import { SKADIS } from '../systems/skadis';
 import type { Handlers, OpContext } from '../rpc/server';
 
 export interface SessionState {
@@ -76,6 +78,7 @@ export interface Session {
   planeAt: Handlers<GeomOps>['analyze.planeAt'];
   surfaces: Handlers<GeomOps>['analyze.surfaces'];
   surfaceAt: Handlers<GeomOps>['analyze.surfaceAt'];
+  mounts: Handlers<GeomOps>['analyze.mounts'];
   removal: Handlers<GeomOps>['build.removal'];
   removeMount: Handlers<GeomOps>['session.removeMount'];
   /** The model main holds: state()?.model ?? null. */
@@ -451,6 +454,20 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       includedTri(bodies, tri);
       ctx.progress('detect', null);
       const found = await surfaceAt(mesh, includedTris(bodies), tri, paceOf(tickOf(ctx)));
+      ctx.check();
+      return found;
+    },
+
+    // The wall the included bodies' own Skadis-style connectors stand on, found without being shown (§8.1); null when
+    // none is found. Paced, with no manifold call, so it can be stopped softly. Changes nothing.
+    mounts: async (_args, ctx) => {
+      if (!state) throw noModel();
+      const { mesh, bodies } = state.model;
+      // §8.1 fits the board's point lattice; a rail has none.
+      const { lattice } = SKADIS;
+      if (lattice.kind !== 'points') throw new AppError('internal', 'Skadis has no point lattice.');
+      ctx.progress('detect', null);
+      const found = await detectMounts(mesh, includedTris(bodies), lattice, paceOf(tickOf(ctx)));
       ctx.check();
       return found;
     },
