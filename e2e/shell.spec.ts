@@ -169,7 +169,7 @@ test('on a phone the header takes two rows @phone', async ({ page }) => {
 // Owner decisions 52, 54, 55 and 64: the pages' words are in their HTML, for a reader that runs no script.
 const SUMMARY_STEPS = [
   'Pick your board.',
-  'Drop an STL, 3MF or OBJ file, or try a sample.',
+  'Drop an STL, 3MF, OBJ, PLY or GLB file, or try a sample.',
   'skadify finds the side that goes against the board and the way up, and places the hooks. Change anything you like.',
   'Download a 3MF or STL and print it.',
 ];

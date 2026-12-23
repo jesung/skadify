@@ -71,8 +71,8 @@ export const ERROR_TEXT: Record<ErrorCode, { message: string; action: string }> 
   },
 };
 
-/** A file whose format is recognised but not read yet (STEP, PLY, GLB…; `detail.format` names it): today's message. */
-export const RECOGNISED_FORMAT = { message: 'This file type is not supported.', action: 'Drop an STL, OBJ or 3MF file.' } as const;
+/** A file whose format is recognised but not read yet (STEP, IGES, BREP; `detail.format` names it): today's message. */
+export const RECOGNISED_FORMAT = { message: 'This file type is not supported.', action: 'Drop an STL, 3MF, OBJ, PLY or GLB file.' } as const;
 
 /** The text for an error; after a second worker crash the client has stopped, and only a reload helps (§4.5). */
 export function describeError(error: AppErrorJSON): { message: string; action: string } {

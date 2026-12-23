@@ -6,6 +6,7 @@ import { TEXT_PACE_EVERY, type Pace } from '../geom/pace';
 import type { Body } from '../geom/types';
 import {
   afterBom,
+  dropTriangles,
   floatBuilder,
   isSpace,
   MAX_BODIES,
@@ -181,25 +182,4 @@ function vertexIndex(bytes: Uint8Array, start: number, end: number, vertices: nu
   if (!negative) return value - 1;
   if (value > vertices) throw parseFailed({ line });
   return vertices - value;
-}
-
-/** The indices without the triangles that use a bad vertex; the bodies' ranges are updated. */
-function dropTriangles(indices: Uint32Array, bodies: Body[], bad: Set<number>): Uint32Array {
-  const out = new Uint32Array(indices.length);
-  let n = 0;
-  for (const body of bodies) {
-    const first = n / 3;
-    for (let i = 3 * body.triStart; i < 3 * (body.triStart + body.triCount); i += 3) {
-      const a = indices[i] ?? 0;
-      const b = indices[i + 1] ?? 0;
-      const c = indices[i + 2] ?? 0;
-      if (bad.has(a) || bad.has(b) || bad.has(c)) continue;
-      out[n++] = a;
-      out[n++] = b;
-      out[n++] = c;
-    }
-    body.triStart = first;
-    body.triCount = n / 3 - first;
-  }
-  return out.slice(0, n);
 }

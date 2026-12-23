@@ -5,8 +5,10 @@ import { extentOf } from '../geom/tolerances';
 import type { ModelData } from '../geom/types';
 import { AppError } from '../rpc/protocol';
 import type { ParseResult, Tick } from './common';
+import { parseGlb } from './glb';
 import { LIMITS, type Limits } from './limits';
 import { parseObj } from './obj';
+import { parsePly } from './ply';
 import { sniff } from './sniff';
 import { parseStl } from './stl';
 import { parse3mf } from './threemf/read';
@@ -26,8 +28,8 @@ export async function loadModel(
   const format = sniff(bytes, name);
   if (format === 'f3d-archive') throw new AppError('f3d-archive', 'The file is a Fusion archive.');
   if (format === 'unknown') throw new AppError('unsupported-format', 'The file type is not recognised.');
-  if (format !== 'stl' && format !== 'obj' && format !== '3mf') {
-    // Recognised, but its reader arrives with L6.
+  if (format === 'step' || format === 'iges' || format === 'brep') {
+    // Recognised, but the CAD readers arrive with L6.
     throw new AppError('unsupported-format', 'There is no reader for this file type yet.', { detail: { format } });
   }
 
@@ -35,6 +37,8 @@ export async function loadModel(
   let parsed: ParseResult;
   if (format === 'stl') parsed = await parseStl(bytes, limits.maxTriangles, pace);
   else if (format === 'obj') parsed = await parseObj(bytes, limits.maxTriangles, pace);
+  else if (format === 'ply') parsed = await parsePly(bytes, limits.maxTriangles, pace);
+  else if (format === 'glb') parsed = await parseGlb(bytes, limits.maxTriangles, pace);
   else parsed = await parse3mf(bytes, limits, pace);
   await tick();
 

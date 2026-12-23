@@ -4,11 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { NO_PACE } from '../../src/geom/pace';
 import { LIMITS } from '../../src/io/limits';
 import { loadModel } from '../../src/io/load';
-import { binaryStl, binOnPlate, boundsOf, garbage, objFile, slab } from '../fixtures/gen';
+import { binaryStl, binOnPlate, boundsOf, garbage, glbOf, objFile, plyElements, plyFile, slab } from '../fixtures/gen';
 
 const tick = async (): Promise<void> => {};
 const fixture = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(`../fixtures/static/${name}`, import.meta.url)));
-const slabStl = binaryStl(await slab());
+const slabMesh = await slab();
+const slabStl = binaryStl(slabMesh);
 // A non-finite coordinate in y or in z: the C literals, and a decimal beyond the float32 range.
 const nonFinite = (['y', 'z'] as const).flatMap((axis) => ['nan', 'inf', '1e39'].map((value) => [axis, value] as const));
 
@@ -42,6 +43,36 @@ describe('io/load', () => {
     expect(model.bbox).toEqual({ min: [-60, -4, -60], max: [60, 60, 60] });
   });
 
+  it.each(['ascii', 'binary_little_endian', 'binary_big_endian'] as const)('loads a PLY: %s', async (encoding) => {
+    const mesh = await binOnPlate();
+    const model = await loadModel(plyFile(encoding, plyElements(mesh)), 'binOnPlate.ply', tick);
+    expect(model.format).toBe('ply');
+    expect(model.mesh.indices.length / 3).toBe(mesh.indices.length / 3);
+    expect(model.bodies).toMatchObject([{ name: 'Body 1', triStart: 0, triCount: mesh.indices.length / 3, included: true }]);
+    expect(model.bbox).toEqual(boundsOf(mesh));
+    expect(model.unit).toEqual({ declared: null, applied: 'mm', scaleToMm: 1, suggestion: null });
+  });
+
+  it('loads a PLY whose lines end in a lone CR', async () => {
+    const model = await loadModel(plyFile('binary_little_endian', plyElements(await slab()), '\r'), 'slab.bin', tick);
+    expect(model.format).toBe('ply');
+    expect(model.bbox).toEqual({ min: [-50, -10, -30], max: [50, 10, 30] });
+  });
+
+  it('loads a GLB: metres and Y up in the file, mm and Z up in the model', async () => {
+    const model = await loadModel(glbOf(await slab()), 'slab.glb', tick);
+    expect(model.format).toBe('glb');
+    expect(model.mesh.indices.length / 3).toBe(12);
+    expect(model.bodies).toMatchObject([{ name: 'Body 1', triStart: 0, triCount: 12, included: true }]);
+    expect(model.bbox).toEqual({ min: [-50, -10, -30], max: [50, 10, 30] });
+    expect(model.unit).toEqual({ declared: 'm', applied: 'm', scaleToMm: 1000, suggestion: null });
+    expect(model.report.nanDropped).toBe(0);
+  });
+
+  it('loads a GLB by its content, whatever its name', async () => {
+    expect((await loadModel(glbOf(await slab()), 'slab.stl', tick)).format).toBe('glb');
+  });
+
   it('loads a 3MF', async () => {
     const model = await loadModel(fixture('tiny.3mf'), 'tiny.3mf', tick);
     expect(model.format).toBe('3mf');
@@ -59,8 +90,17 @@ describe('io/load', () => {
   it.each([
     ['a Fusion archive', fixture('fake.f3d'), 'fake.f3d', { code: 'f3d-archive' }],
     ['garbage', garbage(), 'garbage.bin', { code: 'unsupported-format' }],
-    // L6 brings the STEP reader and replaces this case.
-    ['a format without a reader yet', strToU8('ISO-10303-21;\n'), 'x.step', { code: 'unsupported-format', detail: { format: 'step' } }],
+    // L6 brings the CAD readers and replaces these cases.
+    ['STEP, without a reader yet', strToU8('ISO-10303-21;\n'), 'x.step', { code: 'unsupported-format', detail: { format: 'step' } }],
+    ['IGES, without a reader yet', strToU8(`${' '.repeat(72)}S`), 'x.igs', { code: 'unsupported-format', detail: { format: 'iges' } }],
+    ['BREP, without a reader yet', strToU8('DBRep_DrawableShape\n'), 'x.brep', { code: 'unsupported-format', detail: { format: 'brep' } }],
+    ['a .gltf', strToU8('{"asset":{"version":"2.0"}}'), 'x.gltf', { code: 'unsupported-format' }],
+    ['a PLY of vertices and no faces', plyFile('ascii', plyElements(slabMesh).slice(0, 1)), 'cloud.ply', { code: 'empty-model' }],
+    ['a damaged PLY', strToU8('ply\nformat ascii 1.0\nelement vertex 1\n'), 'x.ply', { code: 'parse-failed' }],
+    ['a GLB that requires Draco', glbOf(slabMesh, { extensionsRequired: ['KHR_draco_mesh_compression'] }), 'x.glb', { code: 'compressed-glb' }],
+    ['a GLB that requires meshopt', glbOf(slabMesh, { extensionsRequired: ['EXT_meshopt_compression'] }), 'x.glb', { code: 'compressed-glb' }],
+    ['a GLB cut short', glbOf(slabMesh).subarray(0, 100), 'x.glb', { code: 'parse-failed' }],
+    ['a GLB of no mesh', glbOf(slabMesh, { nodes: [{}] }), 'x.glb', { code: 'empty-model' }],
     ['a binary STL of no triangles', binaryStl({ positions: new Float32Array(), indices: new Uint32Array() }), 'x.stl', { code: 'empty-model' }],
   ])('rejects %s', async (_, bytes, name, error) => {
     await expect(loadModel(bytes, name, tick)).rejects.toMatchObject(error);
@@ -78,6 +118,8 @@ describe('io/load', () => {
       detail: { bytes: 684, limit: 100 },
     });
     await expect(loadModel(slabStl, 'slab.stl', tick, { ...LIMITS, maxTriangles: 11 })).rejects.toMatchObject({ code: 'too-large' });
+    await expect(loadModel(plyFile('ascii', plyElements(slabMesh)), 'slab.ply', tick, { ...LIMITS, maxTriangles: 11 })).rejects.toMatchObject({ code: 'too-large' });
+    await expect(loadModel(glbOf(slabMesh), 'slab.glb', tick, { ...LIMITS, maxTriangles: 11 })).rejects.toMatchObject({ code: 'too-large' });
   });
 
   it('bounds only the vertices that kept triangles use', async () => {

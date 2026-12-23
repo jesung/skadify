@@ -41,8 +41,8 @@ describe('app/errors', () => {
 
   it('a file of no known format cannot be read; a recognised one without a reader keeps its message (B1)', () => {
     const unknown = { code: 'unsupported-format', message: '', recoverable: true } as const;
-    expect(describeError(unknown)).toEqual({ message: 'skadify can’t read this file.', action: 'It reads STL, 3MF and OBJ.' });
-    expect(describeError({ ...unknown, detail: { format: 'step' } })).toEqual({ message: 'This file type is not supported.', action: 'Drop an STL, OBJ or 3MF file.' });
+    expect(describeError(unknown)).toEqual({ message: 'skadify can’t read this file.', action: 'It reads STL, 3MF, OBJ, PLY and GLB.' });
+    expect(describeError({ ...unknown, detail: { format: 'step' } })).toEqual({ message: 'This file type is not supported.', action: 'Drop an STL, 3MF, OBJ, PLY or GLB file.' });
   });
 
   it('words empty-model for both of its causes: no triangle, or none that survives repair', () => {

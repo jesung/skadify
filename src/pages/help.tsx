@@ -21,7 +21,7 @@ export function HelpPage() {
       <p>
         skadify adds connectors to your 3D model so the part hangs on a wall board, then gives you a file to print.
         Everything happens in this browser tab: your model is never uploaded. To start, pick your board, then drop an
-        STL, 3MF or OBJ file onto the page or use {q(G_DROP_CHOOSE)}, or try a sample.
+        STL, 3MF, OBJ, PLY or GLB file onto the page or use {q(G_DROP_CHOOSE)}, or try a sample.
       </p>
 
       <h2 id="steps">The steps</h2>
@@ -35,9 +35,9 @@ export function HelpPage() {
           <strong>{G_STEPS.board}</strong>: which board you have. {G_BOARD_HELP} Each board needs its own hooks or slots.
         </li>
         <li>
-          <strong>{G_STEPS.part}</strong>: drop the file or use {q(G_DROP_CHOOSE)} (STL, 3MF or OBJ), or try one of the
-          samples ({samples}). skadify repairs small faults in the mesh and checks that each body is a closed solid.
-          When the file does not say its unit and the size looks wrong, it asks. A model whose only body has gaps
+          <strong>{G_STEPS.part}</strong>: drop the file or use {q(G_DROP_CHOOSE)} (STL, 3MF, OBJ, PLY or GLB), or try
+          one of the samples ({samples}). skadify repairs small faults in the mesh and checks that each body is a closed
+          solid. When the file does not say its unit and the size looks wrong, it asks. A model whose only body has gaps
           skadify cannot close gets no download. Then skadify picks which way is up and which side goes against the
           board, and shows it. For a part with an opening (a bin, a tray, a cup) skadify first finds which way it
           opens, then suggests a side that keeps the opening facing up; for any other part, usually the largest flat

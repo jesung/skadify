@@ -38,7 +38,8 @@ export function sniff(bytes: Uint8Array, name: string): Sniffed {
   // Before the ASCII test: binary headers often begin with "solid".
   if (binaryTriangleCount(bytes) !== null) return 'stl';
   if (startsWith(bytes, 'solid') && indexOf(bytes, 'facet', 0, head) !== -1) return 'stl';
-  if (startsWith(bytes, 'ply\n') || startsWith(bytes, 'ply\r\n')) return 'ply';
+  // LF, CR LF, or the lone CR of old Mac exporters.
+  if (startsWith(bytes, 'ply\n') || startsWith(bytes, 'ply\r')) return 'ply';
   if (indexOf(bytes, 'DBRep_DrawableShape', 0, head) !== -1) return 'brep';
   // Column 73 of an IGES line holds its section letter; the first line is in section S.
   if ((extension === 'igs' || extension === 'iges') && bytes.length >= 73 && bytes[72] === 0x53) return 'iges';

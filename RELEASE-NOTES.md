@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+- **Your part**: reads PLY and GLB files too, next to STL, 3MF and OBJ. A GLB compressed with Draco or meshopt is not
+  read: export it again without compression.
+
 ## 1.0.0
 
 The first public release of skadify, at skadify.app.

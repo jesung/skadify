@@ -1,0 +1,476 @@
+// PLY, ASCII and binary of either byte order (DESIGN §6.1): the `vertex` element's x, y, z and
+// the `face` element's index list, fanned. Every other element and property is skipped by its
+// declared size. Positions are the vertices in file order, indexed as written.
+import { PACE_EVERY, TEXT_PACE_EVERY, type Pace } from '../geom/pace';
+import {
+  afterBom,
+  dropTriangles,
+  floatBuilder,
+  isSpace,
+  matchesAt,
+  newBody,
+  parseFailed,
+  readCoordinate,
+  textOf,
+  tooLarge,
+  uintBuilder,
+  type ParseResult,
+} from './common';
+
+const LF = 0x0a;
+const CR = 0x0d;
+
+/** The header, up to and including the terminator of `end_header`. */
+const MAX_HEADER_BYTES = 1_048_576;
+const MAX_ELEMENTS = 64;
+const MAX_PROPERTIES = 1024;
+/** Counts and indices are below 2³². */
+const MAX_UINT32 = 4_294_967_295;
+
+// Scalar kinds, by the DataView getter that reads them.
+const INT8 = 0;
+const UINT8 = 1;
+const INT16 = 2;
+const UINT16 = 3;
+const INT32 = 4;
+const UINT32 = 5;
+const FLOAT32 = 6;
+const FLOAT64 = 7;
+const SIZE: readonly number[] = [1, 1, 2, 2, 4, 4, 4, 8];
+const KIND = new Map<string, number>([
+  ['char', INT8],
+  ['int8', INT8],
+  ['uchar', UINT8],
+  ['uint8', UINT8],
+  ['short', INT16],
+  ['int16', INT16],
+  ['ushort', UINT16],
+  ['uint16', UINT16],
+  ['int', INT32],
+  ['int32', INT32],
+  ['uint', UINT32],
+  ['uint32', UINT32],
+  ['float', FLOAT32],
+  ['float32', FLOAT32],
+  ['double', FLOAT64],
+  ['float64', FLOAT64],
+]);
+const INDEX_LISTS: readonly string[] = ['vertex_indices', 'vertex_index'];
+
+type Format = 'ascii' | 'binary_little_endian' | 'binary_big_endian';
+
+interface Property {
+  name: string;
+  /** The scalar's kind, or the kind of a list's items. */
+  kind: number;
+  /** The kind of a list's count; -1 for a scalar. */
+  countKind: number;
+}
+
+interface Element {
+  name: string;
+  count: number;
+  properties: Property[];
+  /** The line of its `element` line. */
+  line: number;
+}
+
+interface Header {
+  format: Format;
+  elements: Element[];
+  /** The offset of the byte after the terminator of `end_header`. */
+  dataStart: number;
+  /** The header's lines, `end_header` included. */
+  lines: number;
+}
+
+/** Where the data is read from: the binary rows, or the ASCII tokens. */
+interface Source {
+  /** A coordinate; NaN for one that is not finite as a float32. */
+  coordinate(kind: number): number;
+  /** A list count or an index; negative for a negative one. */
+  integer(kind: number): number;
+  skip(kind: number): void;
+  /** Where the last value read is, or the next when none was: a byte offset, or a line. */
+  where(): number;
+}
+
+export async function parsePly(bytes: Uint8Array, maxTriangles: number, pace: Pace): Promise<ParseResult> {
+  const { format, elements, dataStart, lines } = readHeader(bytes);
+  const ascii = format === 'ascii';
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const littleEndian = format === 'binary_little_endian';
+  const binary = new Binary(view, dataStart, littleEndian);
+  const text = new Tokens(bytes, dataStart, lines + 1);
+  const source: Source = ascii ? text : binary;
+  const located = (at: number): Record<string, number> => (ascii ? { line: at } : { offset: at });
+  const fail = (): never => {
+    throw parseFailed(located(source.where()));
+  };
+  // Rows, list items and skipped ASCII tokens since the start: one row can hold millions.
+  const mask = (ascii ? TEXT_PACE_EVERY : PACE_EVERY) - 1;
+  let work = 0;
+  const due = (): boolean => (work++ & mask) === 0;
+
+  // A bad vertex (a non-finite coordinate) is NaN, 0, 0 until the end, then 0, 0, 0.
+  let exact: Float32Array | null = null;
+  const grown = floatBuilder();
+  let bad = 0;
+  const indices = uintBuilder();
+  let triangles = 0;
+  // `face` may come before `vertex`: the largest index is checked against the final count.
+  let maxIndex = -1;
+  let maxIndexAt = 0;
+
+  for (const element of elements) {
+    const { properties, count } = element;
+    const xyz = element.name === 'vertex' ? coordinatesOf(element) : null;
+    const indexList = element.name === 'face' ? indexListOf(element) : -1;
+    const rowSize = ascii ? null : fixedRowSize(properties);
+    // More vertices than the triangle limit could use are refused, once the file is seen to hold
+    // them: a row of three uchar is 3 bytes there and 12 as positions.
+    const maxVertices = xyz ? 3 * maxTriangles : Number.POSITIVE_INFINITY;
+
+    if (rowSize !== null) {
+      // Binary rows of one size: checked against the bytes left before anything is allocated.
+      const total = count * rowSize;
+      binary.need(total);
+      if (count > maxVertices) throw tooLarge({ vertices: count, limit: maxVertices });
+      if (xyz) {
+        const positions = new Float32Array(3 * count);
+        const starts = xyz.map((p) => offsetIn(properties, p));
+        const kinds = xyz.map((p) => properties[p]?.kind ?? 0);
+        for (let row = 0; row < count; row++) {
+          if (due()) await pace();
+          const at = binary.offset + row * rowSize;
+          let finite = true;
+          for (let k = 0; k < 3; k++) {
+            const value = scalarAt(view, at + (starts[k] ?? 0), kinds[k] ?? 0, littleEndian);
+            finite &&= Number.isFinite(Math.fround(value));
+            positions[3 * row + k] = value;
+          }
+          if (!finite) {
+            positions.fill(0, 3 * row, 3 * row + 3);
+            positions[3 * row] = Number.NaN;
+            bad++;
+          }
+        }
+        exact = positions;
+      }
+      binary.offset += total;
+      continue;
+    }
+    if (properties.length === 0) continue; // ASCII rows with no token: nothing to pass over
+
+    const point = [0, 0, 0];
+    for (let row = 0; row < count; row++) {
+      if (due()) await pace();
+      for (let p = 0; p < properties.length; p++) {
+        const property = properties[p];
+        if (!property) continue;
+        if (property.countKind === -1) {
+          const axis = xyz ? xyz.indexOf(p) : -1;
+          if (axis === -1) source.skip(property.kind);
+          else point[axis] = source.coordinate(property.kind);
+          continue;
+        }
+        const n = source.integer(property.countKind);
+        if (n < 0) fail();
+        if (p !== indexList) {
+          if (!ascii) binary.skipBytes(n * (SIZE[property.kind] ?? 0));
+          else {
+            for (let k = 0; k < n; k++) {
+              if (due()) await pace();
+              text.skip();
+            }
+          }
+          continue;
+        }
+        // A declared count is no reason to loop: the items must be there.
+        if (!ascii) binary.need(n * (SIZE[property.kind] ?? 0));
+        // An n-gon is fanned from its first vertex, as its indices are read.
+        let [first, previous] = [0, 0];
+        for (let k = 0; k < n; k++) {
+          if (due()) await pace();
+          const index = source.integer(property.kind);
+          if (index < 0) fail();
+          if (index > maxIndex) {
+            maxIndex = index;
+            maxIndexAt = source.where();
+          }
+          if (k === 0) first = index;
+          else if (k >= 2) {
+            if (++triangles > maxTriangles) throw tooLarge({ limit: maxTriangles });
+            indices.push(first);
+            indices.push(previous);
+            indices.push(index);
+          }
+          previous = index;
+        }
+      }
+      if (row >= maxVertices) throw tooLarge({ vertices: row + 1, limit: maxVertices });
+      if (xyz) {
+        const [x = 0, y = 0, z = 0] = point;
+        if (Number.isNaN(x) || Number.isNaN(y) || Number.isNaN(z)) {
+          bad++;
+          grown.push(Number.NaN);
+          grown.push(0);
+          grown.push(0);
+        } else {
+          grown.push(x);
+          grown.push(y);
+          grown.push(z);
+        }
+      }
+    }
+  }
+
+  const positions = exact ?? grown.finish();
+  if (maxIndex >= positions.length / 3) throw parseFailed(located(maxIndexAt));
+  const body = newBody('Body 1', 0, triangles);
+  let kept = indices.finish();
+  if (bad > 0) {
+    kept = dropTriangles(kept, [body], { has: (vertex) => Number.isNaN(positions[3 * vertex]) });
+    for (let i = 0; i < positions.length; i += 3) if (Number.isNaN(positions[i])) positions[i] = 0;
+  }
+  return { mesh: { positions, indices: kept }, bodies: [body], declaredUnit: null, scaleToMm: 1, nanDropped: triangles - body.triCount };
+}
+
+/**
+ * The header's lines. The terminator (LF, CR LF or a lone CR) is the one the `ply` line ends
+ * with, so the data of a CR-only binary file that starts with an LF byte is not shifted.
+ */
+function readHeader(bytes: Uint8Array): Header {
+  const start = afterBom(bytes);
+  if (!matchesAt(bytes, 'ply', start)) throw parseFailed({ line: 1 });
+  let at = start + 3;
+  while (bytes[at] === 0x20 || bytes[at] === 0x09) at++;
+  const cr = bytes[at] === CR;
+  if (!cr && bytes[at] !== LF) throw parseFailed({ line: 1 });
+  const crlf = cr && bytes[at + 1] === LF;
+  const last = cr ? CR : LF;
+  const width = crlf ? 2 : 1;
+  at += width;
+
+  const head = bytes.subarray(0, Math.min(bytes.length, MAX_HEADER_BYTES));
+  const elements: Element[] = [];
+  const elementNames = new Set<string>();
+  let propertyNames = new Set<string>();
+  let element: Element | undefined;
+  let format: Format | undefined;
+  for (let line = 2; ; line++) {
+    let end = head.indexOf(last, at);
+    while (crlf && end !== -1 && head[end + 1] !== LF) end = head.indexOf(CR, end + 1);
+    // No `end_header` within the limit, or none at all.
+    if (end === -1) throw parseFailed(bytes.length > head.length ? { offset: MAX_HEADER_BYTES } : { line });
+    const words = wordsOf(bytes, at, end);
+    at = end + width;
+    const fail = (): never => {
+      throw parseFailed({ line });
+    };
+    const [keyword, a = '', b = '', c = '', d = ''] = words;
+
+    if (keyword === undefined || keyword === 'comment' || keyword === 'obj_info') continue;
+    if (keyword === 'end_header') {
+      if (words.length !== 1 || format === undefined) return fail();
+      return { format, elements, dataStart: at, lines: line };
+    }
+    if (keyword === 'format') {
+      if (words.length !== 3 || format !== undefined || b !== '1.0') fail();
+      if (a !== 'ascii' && a !== 'binary_little_endian' && a !== 'binary_big_endian') return fail();
+      format = a;
+    } else if (keyword === 'element') {
+      if (words.length !== 3 || elements.length === MAX_ELEMENTS || elementNames.has(a)) fail();
+      // Up to ten digits is below 2⁵³, so the comparison is exact.
+      if (!/^\d{1,10}$/.test(b) || Number(b) > MAX_UINT32) fail();
+      element = { name: a, count: Number(b), properties: [], line };
+      elements.push(element);
+      elementNames.add(a);
+      propertyNames = new Set();
+    } else if (keyword === 'property') {
+      if (!element || element.properties.length === MAX_PROPERTIES) return fail();
+      const list = a === 'list';
+      if (words.length !== (list ? 5 : 3)) fail();
+      const name = list ? d : b;
+      const kind = KIND.get(list ? c : a);
+      const countKind = list ? KIND.get(b) : -1;
+      if (kind === undefined || countKind === undefined || countKind >= FLOAT32 || propertyNames.has(name)) return fail();
+      element.properties.push({ name, kind, countKind });
+      propertyNames.add(name);
+    } else fail();
+  }
+}
+
+/** The whitespace-separated words of bytes[start, end): the first six, and a seventh when there are more. */
+function wordsOf(bytes: Uint8Array, start: number, end: number): string[] {
+  const words: string[] = [];
+  for (let i = start; words.length < 7; ) {
+    while (i < end && isSpace(bytes[i] ?? 0)) i++;
+    if (i === end) break;
+    const from = i;
+    while (i < end && !isSpace(bytes[i] ?? 0)) i++;
+    words.push(textOf(bytes, from, i));
+  }
+  return words;
+}
+
+/** The properties of `vertex` that are its x, y and z: each a scalar. */
+function coordinatesOf(element: Element): number[] {
+  return ['x', 'y', 'z'].map((name) => {
+    const p = element.properties.findIndex((property) => property.name === name && property.countKind === -1);
+    if (p === -1) throw parseFailed({ line: element.line });
+    return p;
+  });
+}
+
+/** The property of `face` that lists its vertices: a list of integers. */
+function indexListOf(element: Element): number {
+  const p = element.properties.findIndex((property) => INDEX_LISTS.includes(property.name) && property.countKind !== -1);
+  if (p === -1 || (element.properties[p]?.kind ?? FLOAT32) >= FLOAT32) throw parseFailed({ line: element.line });
+  return p;
+}
+
+/** The size of a binary row with no list; null when it has one. */
+function fixedRowSize(properties: Property[]): number | null {
+  if (properties.some((property) => property.countKind !== -1)) return null;
+  return offsetIn(properties, properties.length);
+}
+
+/** The offset of property `p` in a row of scalars. */
+function offsetIn(properties: Property[], p: number): number {
+  let offset = 0;
+  for (let i = 0; i < p; i++) offset += SIZE[properties[i]?.kind ?? 0] ?? 0;
+  return offset;
+}
+
+function scalarAt(view: DataView, offset: number, kind: number, littleEndian: boolean): number {
+  switch (kind) {
+    case INT8:
+      return view.getInt8(offset);
+    case UINT8:
+      return view.getUint8(offset);
+    case INT16:
+      return view.getInt16(offset, littleEndian);
+    case UINT16:
+      return view.getUint16(offset, littleEndian);
+    case INT32:
+      return view.getInt32(offset, littleEndian);
+    case UINT32:
+      return view.getUint32(offset, littleEndian);
+    case FLOAT32:
+      return view.getFloat32(offset, littleEndian);
+    default:
+      return view.getFloat64(offset, littleEndian);
+  }
+}
+
+/** The binary data, read forward. Every read is checked against the end of the file. */
+class Binary implements Source {
+  offset: number;
+  private readonly view: DataView;
+  private readonly littleEndian: boolean;
+  private last: number;
+
+  constructor(view: DataView, offset: number, littleEndian: boolean) {
+    this.view = view;
+    this.offset = offset;
+    this.littleEndian = littleEndian;
+    this.last = offset;
+  }
+
+  /** Fails, at the end of the file, unless `size` more bytes are there. */
+  need(size: number): void {
+    if (size > this.view.byteLength - this.offset) throw parseFailed({ offset: this.view.byteLength });
+  }
+
+  skipBytes(size: number): void {
+    this.need(size);
+    this.offset += size;
+  }
+
+  skip(kind: number): void {
+    this.skipBytes(SIZE[kind] ?? 0);
+  }
+
+  integer(kind: number): number {
+    const size = SIZE[kind] ?? 0;
+    this.need(size);
+    const value = scalarAt(this.view, this.offset, kind, this.littleEndian);
+    this.last = this.offset;
+    this.offset += size;
+    return value;
+  }
+
+  coordinate(kind: number): number {
+    const value = this.integer(kind);
+    return Number.isFinite(Math.fround(value)) ? value : Number.NaN;
+  }
+
+  where(): number {
+    return this.last;
+  }
+}
+
+/** The ASCII data as whitespace-separated tokens, whatever the line they are on. */
+class Tokens implements Source {
+  /** The current token, [start, end), and its line. */
+  private start = 0;
+  private end: number;
+  private line: number;
+  private readonly bytes: Uint8Array;
+
+  constructor(bytes: Uint8Array, from: number, line: number) {
+    this.bytes = bytes;
+    this.end = from;
+    this.line = line;
+  }
+
+  /** Moves to the next token; the end of the file is a truncation. */
+  private next(): void {
+    const { bytes } = this;
+    let i = this.end;
+    for (; i < bytes.length; i++) {
+      const byte = bytes[i] ?? 0;
+      if (byte === LF) this.line++;
+      else if (byte === CR) {
+        this.line++;
+        if (bytes[i + 1] === LF) i++;
+      } else if (!isSpace(byte)) break;
+    }
+    if (i >= bytes.length) throw parseFailed({ line: this.line });
+    this.start = i;
+    while (i < bytes.length && !isSpace(bytes[i] ?? 0)) i++;
+    this.end = i;
+  }
+
+  skip(): void {
+    this.next();
+  }
+
+  coordinate(): number {
+    this.next();
+    return readCoordinate(textOf(this.bytes, this.start, this.end), { line: this.line });
+  }
+
+  /** A decimal integer of magnitude below 2³²; -1 for a negative one. */
+  integer(): number {
+    this.next();
+    const { bytes, end } = this;
+    let i = this.start;
+    const negative = bytes[i] === 0x2d;
+    if (negative || bytes[i] === 0x2b) i++;
+    if (i === end) throw parseFailed({ line: this.line });
+    let value = 0;
+    for (; i < end; i++) {
+      const digit = (bytes[i] ?? 0) - 0x30;
+      if (digit < 0 || digit > 9) throw parseFailed({ line: this.line });
+      value = 10 * value + digit;
+      if (value > MAX_UINT32) throw parseFailed({ line: this.line });
+    }
+    return negative && value > 0 ? -1 : value;
+  }
+
+  where(): number {
+    return this.line;
+  }
+}

@@ -23,7 +23,7 @@ Ideas and votes are welcome in the repository's issues.
 - **French cleat.** A wall rail, next to SKÅDIS, Multiboard and openGrid.
 - **Skadis push-in clip.** A second way to hold on to a SKÅDIS board, once it has passed
   its print test.
-- **More file formats.** STEP, IGES and BREP, and PLY and GLB.
+- **More file formats.** STEP, IGES and BREP.
 
 ## Later
 

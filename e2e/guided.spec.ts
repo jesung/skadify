@@ -870,7 +870,7 @@ test('before a file the view shows the board picked, empty, and the drop card na
   await openGuided(page);
   await pickBoardCard(page);
   const card = page.getByTestId('g-drop');
-  await expect(card.locator('.g-help')).toContainText('Reads STL, 3MF and OBJ.');
+  await expect(card.locator('.g-help')).toContainText('Reads STL, 3MF, OBJ, PLY and GLB.');
   expect((await card.textContent())?.split('Reads STL').length).toBe(2);
   const canvas = page.getByTestId('viewer-canvas');
   await expect(canvas).toHaveAttribute('data-board', '1', { timeout: 15_000 });

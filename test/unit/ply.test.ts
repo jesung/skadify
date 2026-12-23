@@ -1,0 +1,582 @@
+import { strToU8 } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import { PACE_EVERY, TEXT_PACE_EVERY } from '../../src/geom/pace';
+import { LIMITS } from '../../src/io/limits';
+import { parsePly } from '../../src/io/ply';
+import { AppError } from '../../src/rpc/protocol';
+import { bufferProblems, concatBytes as concat, PLY_SIZES as SIZES, plyFile, plyHeader, putPlyScalar as putScalar, type PlyElement, type PlyFormat, type PlyProperty, type PlyRow } from '../fixtures/gen';
+
+// --- Fixtures. ---
+
+const FORMATS: PlyFormat[] = ['ascii', 'binary_little_endian', 'binary_big_endian'];
+const BINARY: PlyFormat[] = ['binary_little_endian', 'binary_big_endian'];
+const tick = async (): Promise<void> => {};
+const read = (bytes: Uint8Array, maxTriangles = LIMITS.maxTriangles) => parsePly(bytes, maxTriangles, tick);
+const readText = (text: string, maxTriangles?: number) => read(strToU8(text), maxTriangles);
+
+// A 10 × 20 × 30 box at (1, 2, 3), as six outward quads.
+const CUBE_VERTICES: number[][] = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [1 + 10 * (i & 1), 2 + 20 * ((i >> 1) & 1), 3 + 30 * (i >> 2)]);
+const CUBE_QUADS: number[][] = [
+  [0, 2, 3, 1],
+  [4, 5, 7, 6],
+  [0, 1, 5, 4],
+  [2, 6, 7, 3],
+  [0, 4, 6, 2],
+  [1, 3, 7, 5],
+];
+const CUBE_POSITIONS = new Float32Array(CUBE_VERTICES.flat());
+const CUBE_INDICES = new Uint32Array(CUBE_QUADS.flatMap(([a = 0, b = 0, c = 0, d = 0]) => [a, b, c, a, c, d]));
+
+interface CubeOptions {
+  coordinate?: string;
+  count?: string;
+  index?: string;
+  /** Vertex properties besides x, y, z: scalars around them and a list. */
+  extras?: boolean;
+  /** An element before `vertex`, with a scalar and a list property. */
+  leading?: boolean;
+  faceFirst?: boolean;
+  listName?: string;
+}
+
+function cubeElements(options: CubeOptions = {}): PlyElement[] {
+  const { coordinate = 'float', count = 'uchar', index = 'int', extras = false, leading = false, faceFirst = false } = options;
+  const xyz: PlyProperty[] = ['x', 'y', 'z'].map((name) => ({ name, type: coordinate }));
+  const vertex: PlyElement = extras
+    ? {
+        name: 'vertex',
+        properties: [
+          { name: 'confidence', type: 'double' },
+          xyz[0] as PlyProperty,
+          { name: 'red', type: 'uchar' },
+          xyz[1] as PlyProperty,
+          { name: 'weights', count: 'ushort', item: 'float' },
+          xyz[2] as PlyProperty,
+          { name: 'flags', type: 'short' },
+        ],
+        rows: CUBE_VERTICES.map(([x = 0, y = 0, z = 0], i) => [0.5, x, 200 + i, y, i % 2 ? [0.25, 0.75] : [], z, -i]),
+      }
+    : { name: 'vertex', properties: xyz, rows: CUBE_VERTICES };
+  const face: PlyElement = {
+    name: 'face',
+    properties: [
+      { name: 'quality', type: 'float' },
+      { name: options.listName ?? 'vertex_indices', count, item: index },
+      { name: 'texcoord', count: 'uchar', item: 'float' },
+    ],
+    rows: CUBE_QUADS.map((quad, i) => [i, quad, [0.5, 0.5]]),
+  };
+  const camera: PlyElement = {
+    name: 'camera',
+    properties: [
+      { name: 'focal', type: 'double' },
+      { name: 'samples', count: 'int', item: 'short' },
+      { name: 'id', type: 'uint' },
+    ],
+    rows: [
+      [35, [1, 2, 3], 7],
+      [50, [], 8],
+    ],
+  };
+  const body = faceFirst ? [face, vertex] : [vertex, face];
+  return leading ? [camera, ...body] : body;
+}
+
+async function expectCube(bytes: Uint8Array): Promise<void> {
+  const result = await read(bytes);
+  expect(result.mesh.positions).toEqual(CUBE_POSITIONS);
+  expect(result.mesh.indices).toEqual(CUBE_INDICES);
+  expect(result.mesh.bodyOfTri).toBeUndefined();
+  expect(result.bodies).toEqual([{ name: 'Body 1', triStart: 0, triCount: 12, solid: false, included: true }]);
+  expect(result).toMatchObject({ declaredUnit: null, scaleToMm: 1, nanDropped: 0 });
+  expect(bufferProblems(result.mesh)).toEqual([]);
+  const axis = (k: number): number[] => CUBE_VERTICES.map((v) => v[k] ?? 0);
+  expect([0, 1, 2].map((k) => [Math.min(...axis(k)), Math.max(...axis(k))])).toEqual([
+    [1, 11],
+    [2, 22],
+    [3, 33],
+  ]);
+}
+
+const vertexHeader = (format: string, declared: number | string, type = 'float'): string =>
+  `ply\nformat ${format} 1.0\nelement vertex ${declared}\nproperty ${type} x\nproperty ${type} y\nproperty ${type} z\n`;
+const faceHeader = (declared: number | string, count = 'uchar', item = 'int'): string => `element face ${declared}\nproperty list ${count} ${item} vertex_indices\n`;
+const SQUARE = '0 0 0\n1 0 0\n1 1 0\n0 1 0\n';
+/** An ASCII file of the unit square's four vertices and the given face lines. */
+const squareText = (faces: string[]): string => `${vertexHeader('ascii', 4)}${faceHeader(faces.length)}end_header\n${SQUARE}${faces.map((f) => `${f}\n`).join('')}`;
+/** A file of the unit square's vertices and one face element. */
+const squareFile = (format: PlyFormat, faces: number[][], count = 'uchar', item = 'int'): Uint8Array =>
+  plyFile(format, [
+    { name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] },
+    { name: 'face', properties: [{ name: 'vertex_indices', count, item }], rows: faces.map((face) => [face]) },
+  ]);
+
+const parseFailure = { name: 'AppError', code: 'parse-failed' };
+
+describe('io/ply', () => {
+  const variants = FORMATS.flatMap((format) =>
+    (['float', 'double'] as const).flatMap((coordinate) =>
+      (['uchar', 'int'] as const).flatMap((count) => [false, true].map((rich) => ({ format, coordinate, count, rich }))),
+    ),
+  );
+  it.each(variants)('reads a cube: $format, $coordinate coordinates, $count counts, extra properties and a leading element: $rich', async (v) => {
+    await expectCube(plyFile(v.format, cubeElements({ coordinate: v.coordinate, count: v.count, extras: v.rich, leading: v.rich })));
+  });
+
+  it.each(FORMATS)('reads %s with the alternative type names, uint indices and vertex_index', async (format) => {
+    await expectCube(plyFile(format, cubeElements({ coordinate: 'float32', count: 'uint8', index: 'uint32', listName: 'vertex_index' })));
+    await expectCube(plyFile(format, cubeElements({ coordinate: 'float64', count: 'int16', index: 'uint16', extras: true })));
+    await expectCube(plyFile(format, cubeElements({ coordinate: 'short', count: 'ushort', index: 'uchar' })));
+  });
+
+  it.each(FORMATS)('reads %s with face before vertex', async (format) => {
+    await expectCube(plyFile(format, cubeElements({ faceFirst: true })));
+    await expectCube(plyFile(format, cubeElements({ faceFirst: true, extras: true, leading: true })));
+  });
+
+  it.each(FORMATS.flatMap((format) => ['\n', '\r\n', '\r'].map((eol) => [format, JSON.stringify(eol), eol] as const)))(
+    'reads %s with %s line ends',
+    async (format, _, eol) => {
+      await expectCube(plyFile(format, cubeElements({ extras: true, leading: true }), eol));
+    },
+  );
+
+  it.each(BINARY)('reads a CR-only %s file whose first data byte is 0x0A unshifted', async (format) => {
+    const properties = ['x', 'y', 'z'].map((name) => ({ name, type: 'uchar' }));
+    const rows = [[10, 13, 10], [13, 10, 0], [0, 0, 10]];
+    const elements: PlyElement[] = [
+      { name: 'vertex', properties, rows },
+      { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'uchar' }], rows: [[[0, 1, 2]]] },
+    ];
+    const bytes = plyFile(format, elements, '\r');
+    expect(bytes[strToU8(plyHeader(format, elements, '\r')).length]).toBe(0x0a);
+    const { mesh } = await read(bytes);
+    expect([...mesh.positions]).toEqual(rows.flat());
+    expect([...mesh.indices]).toEqual([0, 1, 2]);
+    // The same data after a CR LF header and after an LF header.
+    for (const eol of ['\r\n', '\n']) expect([...(await read(plyFile(format, elements, eol))).mesh.positions]).toEqual(rows.flat());
+  });
+
+  it('reads a header with a BOM, obj_info, blank lines and trailing spaces', async () => {
+    const text = `ply \nformat ascii 1.0\t\nobj_info element vertex 99\n\ncomment property float w\nelement vertex 4 \nproperty float x\nproperty  float\ty\nproperty float z\n${faceHeader(1)}end_header\n${SQUARE}3 0 1 2\n`;
+    expect([...(await readText(text)).mesh.indices]).toEqual([0, 1, 2]);
+    expect([...(await read(new Uint8Array([0xef, 0xbb, 0xbf, ...strToU8(text)]))).mesh.indices]).toEqual([0, 1, 2]);
+  });
+
+  it.each(FORMATS)('fans n-gons and skips faces of fewer than three vertices: %s', async (format) => {
+    const result = await read(squareFile(format, [[], [0], [0, 1], [0, 1, 2], [0, 1, 2, 3], [3, 2, 1, 0, 2]]));
+    expect([...result.mesh.indices]).toEqual([0, 1, 2, 0, 1, 2, 0, 2, 3, 3, 2, 1, 3, 1, 0, 3, 0, 2]);
+    expect(result.bodies[0]?.triCount).toBe(6);
+  });
+
+  it('reads ASCII tokens whatever the lines they are on, and ignores what follows the last element', async () => {
+    const text = `${vertexHeader('ascii', 4)}${faceHeader(2)}end_header\n0 0 0 1 0 0\n1 1 0\n\n0 1\n0 3 0 1 2 4\n0\n1 2 3\ntrailing junk 1e999 \x00\xff`;
+    expect([...(await readText(text)).mesh.indices]).toEqual([0, 1, 2, 0, 1, 2, 0, 2, 3]);
+    const binary = squareFile('binary_little_endian', [[0, 1, 2]]);
+    expect([...(await read(concat(binary, new Uint8Array(17).fill(0xff)))).mesh.indices]).toEqual([0, 1, 2]);
+  });
+
+  it('skips unread ASCII tokens without reading them, and reads integer-typed coordinates as decimals', async () => {
+    const text = `ply\nformat ascii 1.0\nelement vertex 3\nproperty float nx\nproperty int x\nproperty int y\nproperty int z\nproperty list uchar float uv\n${faceHeader(1)}end_header\n? 0 0 0 2 a b\nxyz 1.5 0 0 0\n- 0 2e0 0 1 0x10\n3 0 1 2\n`;
+    const { mesh } = await readText(text);
+    expect([...mesh.positions]).toEqual([0, 0, 0, 1.5, 0, 0, 0, 2, 0]);
+    expect([...mesh.indices]).toEqual([0, 1, 2]);
+  });
+
+  it('a point cloud gives zero triangles', async () => {
+    for (const format of FORMATS) {
+      const result = await read(plyFile(format, [cubeElements()[0] as PlyElement]));
+      expect(result.mesh.positions).toEqual(CUBE_POSITIONS);
+      expect(result.mesh.indices).toEqual(new Uint32Array(0));
+      expect(result.nanDropped).toBe(0);
+      expect(result.bodies.map((b) => b.triCount)).toEqual([0]);
+    }
+    // No element at all, and faces declared as none.
+    expect((await readText('ply\nformat ascii 1.0\nend_header\n')).mesh.indices.length).toBe(0);
+    expect((await readText(`${vertexHeader('ascii', 0)}${faceHeader(0)}end_header\n`)).mesh.positions.length).toBe(0);
+  });
+
+  describe('non-finite coordinates', () => {
+    const cases = (['float', 'double'] as const).flatMap((type) =>
+      [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, ...(type === 'double' ? [1e39, -3.5e38] : [])].flatMap((value) =>
+        [0, 1, 2].map((axis) => ({ type, value, axis })),
+      ),
+    );
+    it.each(BINARY.flatMap((format) => cases.map((c) => ({ format, ...c }))))('drops the triangles of a $type $value on axis $axis: $format', async (c) => {
+      const bad = [5, 6, 7];
+      bad[c.axis] = c.value;
+      for (const withList of [false, true]) {
+        const properties: PlyProperty[] = ['x', 'y', 'z'].map((name) => ({ name, type: c.type }));
+        if (withList) properties.push({ name: 'weights', count: 'uchar', item: 'float' });
+        const rows: PlyRow[] = [[0, 0, 0], [1, 0, 0], bad, [1, 1, 0], [0, 1, 0]].map((row) => (withList ? [...row, [1]] : row));
+        const elements: PlyElement[] = [
+          { name: 'vertex', properties, rows },
+          { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: [[[0, 1, 3]], [[0, 1, 2]], [[2, 3, 4]], [[0, 3, 4, 2]], [[0, 3, 4]]] },
+        ];
+        const result = await read(plyFile(c.format, elements));
+        expect([...result.mesh.indices]).toEqual([0, 1, 3, 0, 3, 4, 0, 3, 4]);
+        expect(result.nanDropped).toBe(3);
+        expect(result.bodies).toMatchObject([{ triStart: 0, triCount: 3 }]);
+        expect([...result.mesh.positions]).toEqual([0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0]);
+        expect(bufferProblems(result.mesh)).toEqual([]);
+      }
+    });
+
+    it.each(['nan', 'NaN', 'inf', '-inf', '+Infinity', '1e39', '-1e400'].flatMap((token) => [0, 1, 2].map((axis) => [token, axis] as const)))(
+      'drops the triangles of an ASCII %s on axis %i',
+      async (token, axis) => {
+        const bad = ['5', '6', '7'];
+        bad[axis] = token;
+        const text = `${vertexHeader('ascii', 5, 'double')}${faceHeader(3)}end_header\n0 0 0\n1 0 0\n${bad.join(' ')}\n1 1 0\n0 1 0\n3 0 1 2\n4 0 1 3 4\n3 2 3 4\n`;
+        const result = await readText(text);
+        expect([...result.mesh.indices]).toEqual([0, 1, 3, 0, 3, 4]);
+        expect(result.nanDropped).toBe(2);
+        expect([...result.mesh.positions]).toEqual([0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0]);
+      },
+    );
+
+    it('keeps the largest float32 written as a double', async () => {
+      const max = 3.4028234663852886e38;
+      const elements: PlyElement[] = [{ name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'double' })), rows: [[max, -max, 0]] }];
+      for (const format of FORMATS) expect([...(await read(plyFile(format, elements))).mesh.positions]).toEqual([max, -max, 0]);
+    });
+
+    it('rejects an ASCII coordinate that is not a decimal', async () => {
+      for (const token of ['0x10', 'abc', '1,5', '--1']) {
+        await expect(readText(`${vertexHeader('ascii', 1)}end_header\n0 ${token} 0\n`)).rejects.toMatchObject({ ...parseFailure, detail: { line: 8 } });
+      }
+    });
+  });
+
+  describe('lists and indices', () => {
+    it.each(BINARY)('rejects a negative list count: %s', async (format) => {
+      for (const count of ['char', 'short', 'int']) {
+        const bytes = squareFile(format, [[0, 1, 2]], count);
+        const at = bytes.length - 12 - (SIZES[count] ?? 0);
+        putScalar(new DataView(bytes.buffer), at, count, -1, format === 'binary_little_endian');
+        await expect(read(bytes)).rejects.toMatchObject({ ...parseFailure, detail: { offset: at } });
+      }
+      // On a list that is skipped.
+      const elements: PlyElement[] = [{ name: 'other', properties: [{ name: 'values', count: 'char', item: 'int' }], rows: [[[]]] }];
+      const bytes = plyFile(format, elements);
+      bytes[bytes.length - 1] = 0xff;
+      await expect(read(bytes)).rejects.toMatchObject({ ...parseFailure, detail: { offset: bytes.length - 1 } });
+    });
+
+    it('rejects a negative ASCII list count, and reads -0 as none', async () => {
+      await expect(readText(squareText(['3 0 1 2', '-1']))).rejects.toMatchObject({ ...parseFailure, detail: { line: 15 } });
+      await expect(readText(`ply\nformat ascii 1.0\nelement other 1\nproperty list char int values\nend_header\n-2\n`)).rejects.toMatchObject({ ...parseFailure, detail: { line: 6 } });
+      expect([...(await readText(squareText(['-0', '+3 +0 1 2']))).mesh.indices]).toEqual([0, 1, 2]);
+    });
+
+    it.each(['3.0 0 1 2', '3 0 1.0 2', '3 0 1e0 2', '3 0 x 2', '3 0 1 0x2', '3 0 + 2', '3 0 4294967296 2', '4294967296'])('rejects the ASCII face "%s"', async (face) => {
+      await expect(readText(squareText(['3 0 1 2', face]))).rejects.toMatchObject({ ...parseFailure, detail: { line: 15 } });
+    });
+
+    it.each(FORMATS)('rejects an index outside the vertices: %s', async (format) => {
+      const at = format === 'ascii' ? { line: 16 } : { offset: squareFile(format, [[0, 1, 2]]).length + 1 + 8 };
+      await expect(read(squareFile(format, [[0, 1, 2], [0, 1, 4], [0, 1, 2]]))).rejects.toMatchObject({ ...parseFailure, detail: at });
+      await expect(read(squareFile(format, [[0, 1, 2], [0, 1, -1], [0, 1, 2]]))).rejects.toMatchObject({ ...parseFailure, detail: at });
+      await expect(read(squareFile(format, [[0, 1, 4294967295]], 'uchar', 'uint'))).rejects.toMatchObject(parseFailure);
+      // In a face that makes no triangle.
+      await expect(read(squareFile(format, [[9]]))).rejects.toMatchObject(parseFailure);
+      expect((await read(squareFile(format, [[0, 1, 3]]))).mesh.indices.length).toBe(3);
+    });
+
+    // A binary row of three uchar is 3 bytes in the file and 12 as positions: the file's size is no bound.
+    it.each(FORMATS)('refuses more vertices than the triangle limit could use: %s', async (format) => {
+      const vertices = (count: number, type: string): PlyElement => ({ name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type })), rows: Array.from({ length: count }, () => [0, 0, 0]) });
+      const face: PlyElement = { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: [[[0, 1, 2]]] };
+      for (const type of ['uchar', 'float']) {
+        expect((await read(plyFile(format, [vertices(6, type), face]), 2)).mesh.positions.length).toBe(18);
+        const tooMany = { name: 'AppError', code: 'too-large', detail: { vertices: 7, limit: 6 } };
+        await expect(read(plyFile(format, [vertices(7, type), face]), 2)).rejects.toMatchObject(tooMany);
+        await expect(read(plyFile(format, [face, vertices(7, type)]), 2)).rejects.toMatchObject(tooMany);
+      }
+      // A declared count alone is not refused as too large: the rows must be there.
+      await expect(readText(`${vertexHeader(format, 7, 'uchar')}end_header\n`, 2)).rejects.toMatchObject(parseFailure);
+    });
+
+    it.each(FORMATS)('rejects a face when there is no vertex: %s', async (format) => {
+      const face: PlyElement = { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: [[[0, 0, 0]]] };
+      await expect(read(plyFile(format, [face]))).rejects.toMatchObject(parseFailure);
+      await expect(read(plyFile(format, [face, { name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows: [] }]))).rejects.toMatchObject(parseFailure);
+    });
+
+    it.each(FORMATS)('counts triangles as read against the limit: %s', async (format) => {
+      const faces = [[0, 1, 2, 3], [0, 1, 2]];
+      expect((await read(squareFile(format, faces), 3)).mesh.indices.length).toBe(9);
+      await expect(read(squareFile(format, faces), 2)).rejects.toMatchObject({ name: 'AppError', code: 'too-large', detail: { limit: 2 } });
+      // ASCII meets the limit before the rest of the face is asked for; a binary list is checked whole first.
+      const cut = squareFile(format, [[0, 1, 2, 3, 0, 1, 2, 3]]);
+      const code = format === 'ascii' ? 'too-large' : 'parse-failed';
+      await expect(read(cut.subarray(0, cut.length - (format === 'ascii' ? 6 : 12)), 2)).rejects.toMatchObject({ code });
+    });
+  });
+
+  describe('header bounds', () => {
+    const ok = `${vertexHeader('ascii', 0)}end_header\n`;
+    it('reads the smallest header', async () => {
+      expect((await readText(ok)).mesh.positions.length).toBe(0);
+    });
+
+    it.each([
+      ['no ply line', 'format ascii 1.0\nend_header\n', 1],
+      ['PLY in capitals', 'PLY\nformat ascii 1.0\nend_header\n', 1],
+      ['ply with more on its line', 'ply x\nformat ascii 1.0\nend_header\n', 1],
+      ['ply alone', 'ply', 1],
+      ['white space before ply', ' ply\nformat ascii 1.0\nend_header\n', 1],
+      ['no format', 'ply\nelement vertex 0\nproperty float x\nproperty float y\nproperty float z\nend_header\n', 6],
+      ['a second format', 'ply\nformat ascii 1.0\nformat ascii 1.0\nend_header\n', 3],
+      ['an unknown format', 'ply\nformat binary 1.0\nend_header\n', 2],
+      ['version 2.0', 'ply\nformat ascii 2.0\nend_header\n', 2],
+      ['a format without a version', 'ply\nformat ascii\nend_header\n', 2],
+      ['an unknown keyword', 'ply\nformat ascii 1.0\nelements vertex 0\nend_header\n', 3],
+      ['a second ply line', 'ply\nply\nformat ascii 1.0\nend_header\n', 2],
+      ['a keyword in capitals', 'ply\nformat ascii 1.0\nElement vertex 0\nend_header\n', 3],
+      ['a property before any element', 'ply\nformat ascii 1.0\nproperty float x\nend_header\n', 3],
+      ['an unknown type', 'ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\nproperty real y\nproperty float z\nend_header\n', 5],
+      ['an unknown list item type', 'ply\nformat ascii 1.0\nelement other 0\nproperty list uchar long values\nend_header\n', 4],
+      ['an unknown list count type', 'ply\nformat ascii 1.0\nelement other 0\nproperty list byte int values\nend_header\n', 4],
+      ['a float list count type', 'ply\nformat ascii 1.0\nelement other 0\nproperty list float int values\nend_header\n', 4],
+      ['a double list count type', 'ply\nformat ascii 1.0\nelement other 0\nproperty list float64 int values\nend_header\n', 4],
+      ['a float index type', `${vertexHeader('ascii', 0)}element face 0\nproperty list uchar float vertex_indices\nend_header\n`, 7],
+      ['a double index type', `${vertexHeader('ascii', 0)}element face 0\nproperty list uchar double vertex_index\nend_header\n`, 7],
+      ['a property without a name', 'ply\nformat ascii 1.0\nelement other 0\nproperty float\nend_header\n', 4],
+      ['a property with a word too many', 'ply\nformat ascii 1.0\nelement other 0\nproperty float a b\nend_header\n', 4],
+      ['a list without a name', 'ply\nformat ascii 1.0\nelement other 0\nproperty list uchar int\nend_header\n', 4],
+      ['a list with a word too many', 'ply\nformat ascii 1.0\nelement other 0\nproperty list uchar int a b\nend_header\n', 4],
+      ['a property named twice', 'ply\nformat ascii 1.0\nelement other 0\nproperty float a\nproperty int a\nend_header\n', 5],
+      ['an element named twice', 'ply\nformat ascii 1.0\nelement other 0\nelement other 0\nend_header\n', 4],
+      ['an element without a count', 'ply\nformat ascii 1.0\nelement other\nend_header\n', 3],
+      ['an element with a word too many', 'ply\nformat ascii 1.0\nelement other 0 0\nend_header\n', 3],
+      ['a negative count', 'ply\nformat ascii 1.0\nelement other -1\nend_header\n', 3],
+      ['a signed count', 'ply\nformat ascii 1.0\nelement other +1\nend_header\n', 3],
+      ['a fractional count', 'ply\nformat ascii 1.0\nelement other 1.5\nend_header\n', 3],
+      ['an exponent count', 'ply\nformat ascii 1.0\nelement other 1e3\nend_header\n', 3],
+      ['a hex count', 'ply\nformat ascii 1.0\nelement other 0x10\nend_header\n', 3],
+      ['a count that is not a number', 'ply\nformat ascii 1.0\nelement other many\nend_header\n', 3],
+      ['a count of 2^32', 'ply\nformat ascii 1.0\nelement other 4294967296\nend_header\n', 3],
+      ['a count of eleven digits', 'ply\nformat ascii 1.0\nelement other 00000000001\nend_header\n', 3],
+      ['a vertex without z', 'ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\nproperty float y\nend_header\n', 3],
+      ['a vertex whose x is a list', 'ply\nformat ascii 1.0\nelement vertex 0\nproperty list uchar float x\nproperty float y\nproperty float z\nend_header\n', 3],
+      ['a face without an index list', `${vertexHeader('ascii', 0)}element face 0\nproperty list uchar int indices\nend_header\n`, 7],
+      ['a face whose vertex_indices is a scalar', `${vertexHeader('ascii', 0)}element face 0\nproperty int vertex_indices\nend_header\n`, 7],
+      ['end_header with a word after it', 'ply\nformat ascii 1.0\nend_header x\n', 3],
+      ['no end_header', 'ply\nformat ascii 1.0\nelement other 0\n', 4],
+      ['end_header without its line end', 'ply\nformat ascii 1.0\nend_header', 3],
+    ])('rejects %s', async (_, text, line) => {
+      await expect(readText(text)).rejects.toMatchObject({ ...parseFailure, detail: { line } });
+      // The same header with CR LF and with CR line ends.
+      await expect(readText(text.replaceAll('\n', '\r\n'))).rejects.toMatchObject({ ...parseFailure, detail: { line } });
+      await expect(readText(text.replaceAll('\n', '\r'))).rejects.toMatchObject({ ...parseFailure, detail: { line } });
+    });
+
+    it('accepts a count of 2^32 - 1 on an element with no property, and 0 with leading zeros', async () => {
+      for (const format of ['ascii', 'binary_little_endian']) {
+        const text = `ply\nformat ${format} 1.0\nelement other 4294967295\nelement more 0000000000\nproperty int a\n${vertexHeader('', 1).split('\n').slice(2).join('\n')}end_header\n`;
+        const data = format === 'ascii' ? strToU8('1 2 3\n') : new Uint8Array(new Float32Array([1, 2, 3]).buffer);
+        expect([...(await read(concat(strToU8(text), data))).mesh.positions]).toEqual([1, 2, 3]);
+      }
+    });
+
+    it('accepts 64 elements and rejects 65', async () => {
+      const header = (n: number): string => `ply\nformat ascii 1.0\n${Array.from({ length: n }, (_, i) => `element e${i} 0\n`).join('')}end_header\n`;
+      expect((await readText(header(64))).mesh.indices.length).toBe(0);
+      await expect(readText(header(65))).rejects.toMatchObject({ ...parseFailure, detail: { line: 67 } });
+    });
+
+    it('accepts 1,024 properties in an element and rejects 1,025', async () => {
+      const header = (n: number): string =>
+        `ply\nformat ascii 1.0\nelement other 1\n${Array.from({ length: n }, (_, i) => `property uchar p${i}\n`).join('')}element next 0\nproperty int a\nend_header\n${'7 '.repeat(n)}\n`;
+      expect((await readText(header(1024))).mesh.indices.length).toBe(0);
+      await expect(readText(header(1025))).rejects.toMatchObject({ ...parseFailure, detail: { line: 1028 } });
+    });
+
+    it.each(['\n', '\r\n', '\r'])('accepts a header of exactly 1 MiB and rejects one a byte longer: line ends %j', async (eol) => {
+      const lines = (pad: number): string => ['ply', 'format ascii 1.0', `comment ${'c'.repeat(pad)}`, 'end_header'].map((line) => line + eol).join('');
+      const room = 1_048_576 - lines(0).length;
+      expect((await readText(lines(room))).mesh.indices.length).toBe(0);
+      await expect(readText(lines(room + 1))).rejects.toMatchObject({ ...parseFailure, detail: { offset: 1_048_576 } });
+      await expect(readText(`${lines(room + 1)}${'x'.repeat(1000)}`)).rejects.toMatchObject({ ...parseFailure, detail: { offset: 1_048_576 } });
+    });
+
+    it('rejects a header that never ends, whatever fills it', async () => {
+      for (const fill of ['\n', '\r', '\r\n', ' ', 'comment\n', 'a b c d e f g h ']) {
+        for (const eol of ['\n', '\r', '\r\n']) {
+          const text = `ply${eol}format ascii 1.0${eol}${fill.repeat(Math.ceil(1_200_000 / fill.length))}`;
+          await expect(readText(text)).rejects.toMatchObject(parseFailure);
+        }
+      }
+    });
+  });
+
+  describe('hostile counts', () => {
+    const HUGE = 4_294_967_295;
+    // Each is rejected at once: nothing is allocated from, or looped over, a declared count.
+    it.each(BINARY)('rejects %s counts the file does not hold', async (format) => {
+      const end = (header: string, data: number[] = []): Uint8Array => concat(strToU8(header.replace('FORMAT', format)), new Uint8Array(data));
+      const cases: [Uint8Array, number][] = [
+        // Fixed vertex rows, uchar and double.
+        [end(`${vertexHeader('FORMAT', HUGE, 'uchar')}end_header\n`, [1, 2, 3, 4, 5]), 0],
+        [end(`${vertexHeader('FORMAT', HUGE, 'double')}end_header\n`, new Array<number>(48).fill(0)), 0],
+        [end(`${vertexHeader('FORMAT', 3)}end_header\n`, new Array<number>(35).fill(0)), 0],
+        // A fixed row that is skipped.
+        [end('ply\nformat FORMAT 1.0\nelement other 4294967295\nproperty uchar a\nend_header\n', [1, 2, 3]), 0],
+        // Vertex rows with a list, and faces: read until the file ends.
+        [end(`${vertexHeader('FORMAT', HUGE, 'uchar')}property list uchar uchar w\nend_header\n`, [1, 2, 3, 0, 1, 2, 3, 0]), 0],
+        [end(`${vertexHeader('FORMAT', 0)}${faceHeader(HUGE, 'uchar', 'uchar')}end_header\n`, [0, 0, 0, 0]), 0],
+        // A list count the file does not hold: an index list, and one that is skipped.
+        [end(`${vertexHeader('FORMAT', 0)}${faceHeader(1, 'uint', 'uchar')}end_header\n`, [0xff, 0xff, 0xff, 0xff, 0, 0, 0]), 0],
+        [end(`${vertexHeader('FORMAT', 0)}${faceHeader(1, 'uint', 'int')}end_header\n`, [0x7f, 0xff, 0xff, 0x7f, 0, 0, 0]), 0],
+        [end('ply\nformat FORMAT 1.0\nelement other 1\nproperty list uint double values\nend_header\n', [0xff, 0xff, 0xff, 0xff, 0, 0, 0]), 0],
+      ];
+      const started = performance.now();
+      for (const [bytes] of cases) {
+        await expect(read(bytes)).rejects.toMatchObject({ ...parseFailure, detail: { offset: bytes.length } });
+      }
+      expect(performance.now() - started).toBeLessThan(2000);
+    });
+
+    it('rejects ASCII counts the file does not hold', async () => {
+      const cases = [
+        `${vertexHeader('ascii', HUGE)}end_header\n0 0 0\n1 1 1\n`,
+        `${vertexHeader('ascii', 4)}${faceHeader(HUGE)}end_header\n${SQUARE}3 0 1 2\n`,
+        `${vertexHeader('ascii', 4)}${faceHeader(1, 'uint')}end_header\n${SQUARE}4294967295 0 1 2\n`,
+        'ply\nformat ascii 1.0\nelement other 4294967295\nproperty int a\nend_header\n1 2 3\n',
+        'ply\nformat ascii 1.0\nelement other 1\nproperty list uint int values\nend_header\n4294967295 1 2 3\n',
+      ];
+      const started = performance.now();
+      for (const text of cases) await expect(readText(text)).rejects.toMatchObject({ ...parseFailure, detail: { line: expect.any(Number) } });
+      expect(performance.now() - started).toBeLessThan(2000);
+    });
+
+    it('does not allocate the vertices of a count the file does not hold', async () => {
+      const original = globalThis.Float32Array;
+      let largest = 0;
+      globalThis.Float32Array = new Proxy(original, {
+        construct(target, args: unknown[]) {
+          if (typeof args[0] === 'number') largest = Math.max(largest, args[0]);
+          return Reflect.construct(target, args) as object;
+        },
+      });
+      try {
+        // 100,000,000 vertices declared, 40 held.
+        for (const format of BINARY) {
+          const bytes = concat(strToU8(`${vertexHeader(format, 100_000_000)}end_header\n`), new Uint8Array(480));
+          await expect(read(bytes)).rejects.toMatchObject(parseFailure);
+        }
+        await expect(readText(`${vertexHeader('ascii', 100_000_000)}end_header\n${'1 2 3\n'.repeat(40)}`)).rejects.toMatchObject(parseFailure);
+      } finally {
+        globalThis.Float32Array = original;
+      }
+      expect(largest).toBeLessThanOrEqual(1024);
+    });
+  });
+
+  describe('truncation', () => {
+    const small = (format: PlyFormat): Uint8Array => plyFile(format, cubeElements({ coordinate: 'double', extras: true, leading: true }));
+
+    it.each(BINARY)('a %s file cut at any byte is parse-failed', async (format) => {
+      const bytes = small(format);
+      await expectCube(bytes);
+      const header = strToU8(plyHeader(format, cubeElements({ coordinate: 'double', extras: true, leading: true }))).length;
+      for (let length = 0; length < bytes.length; length++) {
+        const error: unknown = await read(bytes.slice(0, length)).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(error, `cut at ${length}`).toBeInstanceOf(AppError);
+        expect(error, `cut at ${length}`).toMatchObject({ code: 'parse-failed' });
+        if (length >= header) expect(error, `cut at ${length}`).toMatchObject({ detail: { offset: length } });
+      }
+    });
+
+    it.each(BINARY)('a %s file of fixed rows cut at any byte is parse-failed', async (format) => {
+      const bytes = plyFile(format, cubeElements().slice(0, 1));
+      for (let length = 0; length < bytes.length; length++) {
+        await expect(read(bytes.slice(0, length)), `cut at ${length}`).rejects.toMatchObject(parseFailure);
+      }
+    });
+
+    it.each(['\n', '\r\n', '\r'])('an ASCII file cut at any byte is parse-failed or a valid result: line ends %j', async (eol) => {
+      const bytes = small('ascii');
+      const text = plyFile('ascii', cubeElements({ coordinate: 'double', extras: true, leading: true }), eol);
+      let read12 = 0;
+      for (const whole of [bytes, text]) {
+        for (let length = 0; length <= whole.length; length++) {
+          const outcome: unknown = await read(whole.slice(0, length)).catch((e: unknown) => e);
+          if (outcome instanceof Error || !(typeof outcome === 'object' && outcome !== null && 'mesh' in outcome)) {
+            expect(outcome, `cut at ${length}`).toBeInstanceOf(AppError);
+            expect(outcome, `cut at ${length}`).toMatchObject({ code: 'parse-failed', detail: { line: expect.any(Number) } });
+            continue;
+          }
+          const { mesh } = outcome as Awaited<ReturnType<typeof read>>;
+          expect(bufferProblems(mesh)).toEqual([]);
+          expect(mesh.indices.length).toBe(36);
+          read12++;
+        }
+      }
+      // Only the cuts within the last face's skipped tokens and line end still read.
+      expect(read12).toBeGreaterThan(0);
+      expect(read12).toBeLessThan(20);
+    });
+
+    it('random bytes after a valid header never throw anything but an AppError', async () => {
+      let seed = 12345;
+      const random = (): number => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed >>> 24;
+      };
+      for (const format of FORMATS) {
+        const header = strToU8(plyHeader(format, cubeElements({ extras: true, leading: true, count: 'int' })));
+        for (let round = 0; round < 200; round++) {
+          const data = Uint8Array.from({ length: random() * 2 }, () => (format === 'ascii' ? (strToU8('0123456789 -.e\n')[random() % 15] ?? 0) : random()));
+          const outcome: unknown = await read(concat(header, data), 1000).catch((e: unknown) => e);
+          if (outcome instanceof Error) expect(outcome).toBeInstanceOf(AppError);
+        }
+      }
+    });
+  });
+
+  describe('pacing', () => {
+    const paces = async (bytes: Uint8Array): Promise<number> => {
+      let n = 0;
+      let pending = false;
+      await parsePly(bytes, LIMITS.maxTriangles, async () => {
+        // A pace that is not awaited would be entered again before it resolves.
+        expect(pending).toBe(false);
+        pending = true;
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        pending = false;
+        n++;
+      });
+      return n;
+    };
+    const vertices = (n: number): PlyElement => ({ name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows: Array.from({ length: n }, (_, i) => [i, 0, 0]) });
+    const faces = (rows: number[][]): PlyElement => ({ name: 'face', properties: [{ name: 'vertex_indices', count: 'int', item: 'int' }], rows: rows.map((row) => [row]) });
+
+    it.each(BINARY)('awaits pace every PACE_EVERY rows and list items: %s', async (format) => {
+      // 2 × 4096 + 1 fixed rows: a pace at rows 0, 4096 and 8192.
+      expect(await paces(plyFile(format, [vertices(2 * PACE_EVERY + 1)]))).toBe(3);
+      // 3 vertex rows, then one face row of 4096 × 3 items: units 0, 4096, 8192 and 12288.
+      expect(await paces(plyFile(format, [vertices(3), faces([Array.from({ length: 3 * PACE_EVERY }, (_, i) => i % 3)])]))).toBe(4);
+      // Rows with a list are counted with their items: 4096 rows of one item each.
+      expect(await paces(plyFile(format, [vertices(1), faces(Array.from({ length: PACE_EVERY }, () => [0]))]))).toBe(3);
+    });
+
+    it('awaits pace every TEXT_PACE_EVERY ASCII rows, list items and skipped tokens', async () => {
+      expect(await paces(plyFile('ascii', [vertices(2 * TEXT_PACE_EVERY + 1)]))).toBe(3);
+      expect(await paces(plyFile('ascii', [vertices(3), faces([Array.from({ length: 3 * TEXT_PACE_EVERY }, (_, i) => i % 3)])]))).toBe(4);
+      const skipped: PlyElement = { name: 'other', properties: [{ name: 'values', count: 'int', item: 'int' }], rows: [[Array.from({ length: 3 * TEXT_PACE_EVERY }, () => 1)]] };
+      expect(await paces(plyFile('ascii', [skipped]))).toBe(4);
+    });
+
+    it('rejects with what pace rejects with', async () => {
+      const stop = new AppError('cancelled', 'Stopped.');
+      for (const format of FORMATS) {
+        await expect(parsePly(plyFile(format, cubeElements()), LIMITS.maxTriangles, () => Promise.reject(stop))).rejects.toBe(stop);
+      }
+    });
+  });
+});

@@ -6,7 +6,7 @@ import { UNIT_LABEL } from '../strings';
 
 export const MODEL_QUESTION = 'Which model do you want to hang?';
 /** The drop card's small print, before its help. */
-export const MODEL_FORMATS = 'Reads STL, 3MF and OBJ.';
+export const MODEL_FORMATS = 'Reads STL, 3MF, OBJ, PLY and GLB.';
 export const MODEL_CONTINUE = 'Continue';
 export const MODEL_STAGES_LABEL = 'Reading your file';
 
@@ -58,4 +58,4 @@ export const notSolidText = (bodies: readonly { readonly included: boolean; read
 export const MODEL_DETAILS = 'File details';
 export const MODEL_UNIT = 'Is this the real size? Answer the question in the Model step.';
 /** A file skadify cannot read (review change 1): the message and what to do, read as one line. */
-export const MODEL_UNREADABLE = { message: 'skadify can’t read this file.', action: 'It reads STL, 3MF and OBJ.' } as const;
+export const MODEL_UNREADABLE = { message: 'skadify can’t read this file.', action: 'It reads STL, 3MF, OBJ, PLY and GLB.' } as const;

@@ -62,14 +62,20 @@ Ordered, top item next, one line per item. Each landing's files and acceptance a
     - Clip: show the ratio d / h with a warning above about 1; never a force (SC 8, 11).
     - Connector cards and the line "Measure your board first: clips are made for one thickness" with its fit-test link (§9.2 E; SC 11).
   - The owner's result goes into `docs/research/print-log.md` and the tuned defaults into §7.2.2 either way.
-- L6 — CAD formats: STEP, IGES, BREP via lazy OCCT; PLY and GLB; "Load everything now" and privacy Flow C.
+- L6 — CAD formats: STEP, IGES, BREP via lazy OCCT; "Load everything now" and privacy Flow C. (PLY and GLB landed ahead of it as L6a, §13.)
+  - `.gltf` (JSON with external buffers) and `data:` URI buffers, in `.gltf` and GLB: a single dropped file cannot carry its `.bin`, so `.gltf` is `unsupported-format` and a GLB bufferView on a buffer with a `uri` is `parse-failed`; nothing is ever fetched. Reading `.gltf` needs a multi-file drop.
+  - PLY `tristrips` elements: skipped today, so a file of strips only answers `empty-model`.
+  - GLB sparse accessors (on POSITION or indices: `parse-failed` today).
+  - GLB morph targets and skinning: the mesh is read in its bind pose, without saying so.
+  - GLB `EXT_mesh_gpu_instancing`: the instances are not read; the mesh appears once per node.
   - Licence audit of the libraries compiled into `manifold.wasm` (Clipper2, BSL-1.0 expected), with the OCCT LGPL material.
   - The f3d-archive action names STEP (best) again (§1.3).
-  - The unsupported-format action names every format L6 makes readable (it names STL, OBJ and 3MF until then).
+  - The unsupported-format action names every format L6 makes readable (it names STL, 3MF, OBJ, PLY and GLB until then).
   - Main routes STEP/IGES/BREP to `occt.worker` before `session.load` (§4.6). L1b1 sniffs in the geometry worker only, and its architecture test lets main import nothing from `src/io` but `io/limits`: decide how main recognises these files without pulling `io/sniff`'s ZIP listing (fflate) into the main chunk, and widen that rule to the module that does it.
-  - The drop target's format line, the file picker's `accept` list and the help page name every readable format (§9.2 A); L1b2 names STL, 3MF and OBJ. `f3d-export.svg`'s dialog frame shows STEP as the best choice again (§1.3).
+  - The drop target's format line, the file picker's `accept` list and the help page name every readable format (§9.2 A); L1b2 names STL, 3MF and OBJ, and L6a adds PLY and GLB. `f3d-export.svg`'s dialog frame shows STEP as the best choice again (§1.3).
   - `repairMesh` keeps `faceOfTri` aligned with its triangles (L2a1 carries only `bodyOfTri`): a split triangle's two halves keep its face id, and fill triangles get their neighbours'.
   - Bambu Studio and Orca Slicer keep object names and part roles in `Metadata/model_settings.config`; L2b1 reads only the geometry, so their bodies are named `Object <id>` and a modifier, negative or support part reads as geometry: enclosed in its object it is a void, overlapping it counts twice. Read that file (one known entry, counted against the byte budget) before the back face reads geometry, after checking its part-id mapping against files the slicers wrote (moved from L3: no slicer-written file is available to check the part-id mapping; an owner-supplied Bambu Studio or Orca Slicer 3MF would unblock it).
+  - `parseObj` keeps its bad (non-finite) vertices in a `Set<number>`: a file under the size limit with more than about 16.7 M such `v` lines may pass V8's Set capacity and throw a `RangeError`, not an `AppError` (suspected while building L6a's PLY reader, untested). `ply.ts` marks a bad vertex in its own x slot instead.
 - L7 — Other systems (Multiconnect-compatible slot, pegboard, French cleat), flat pad, fit-test page and coupons.
   - The fit-test page replaces L1b2's stub.
   - Clip coupon sets on the fit-test page, built in L5b, shown only if the clip is `beta`: size, barb and relief, thickness (its answer sets `boardT`), orientation and cycles, tilt (§7.7; SC 10).

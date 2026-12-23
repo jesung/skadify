@@ -463,6 +463,196 @@ export function objFile({ positions, indices }: TriMesh, parts: readonly Pick<Bo
   return new TextEncoder().encode(lines.join('\n'));
 }
 
+export type PlyFormat = 'ascii' | 'binary_little_endian' | 'binary_big_endian';
+export type PlyProperty = { name: string; type: string } | { name: string; count: string; item: string };
+/** A row holds one value per property: a number for a scalar, the items for a list. */
+export type PlyRow = (number | number[])[];
+export interface PlyElement {
+  name: string;
+  properties: PlyProperty[];
+  rows: PlyRow[];
+  /** The count the header declares, when it is not the number of rows. */
+  declared?: number | string;
+}
+
+/** The bytes of each PLY scalar type, under both of its names. */
+export const PLY_SIZES: Record<string, number> = {
+  char: 1, uchar: 1, short: 2, ushort: 2, int: 4, uint: 4, float: 4, double: 8,
+  int8: 1, uint8: 1, int16: 2, uint16: 2, int32: 4, uint32: 4, float32: 4, float64: 8,
+};
+
+/** The header: `declared` replaces an element's row count, `extra` lines follow the comment. */
+export function plyHeader(format: string, elements: PlyElement[], eol = '\n', extra: string[] = []): string {
+  const lines = ['ply', `format ${format} 1.0`, 'comment made by a test', ...extra];
+  for (const element of elements) {
+    lines.push(`element ${element.name} ${element.declared ?? element.rows.length}`);
+    for (const p of element.properties) lines.push('type' in p ? `property ${p.type} ${p.name}` : `property list ${p.count} ${p.item} ${p.name}`);
+  }
+  lines.push('end_header');
+  return lines.map((line) => line + eol).join('');
+}
+
+/** Writes one scalar of a PLY type at `offset`; the offset after it. */
+export function putPlyScalar(view: DataView, offset: number, type: string, value: number, littleEndian: boolean): number {
+  switch (type) {
+    case 'char':
+    case 'int8':
+      view.setInt8(offset, value);
+      break;
+    case 'uchar':
+    case 'uint8':
+      view.setUint8(offset, value);
+      break;
+    case 'short':
+    case 'int16':
+      view.setInt16(offset, value, littleEndian);
+      break;
+    case 'ushort':
+    case 'uint16':
+      view.setUint16(offset, value, littleEndian);
+      break;
+    case 'int':
+    case 'int32':
+      view.setInt32(offset, value, littleEndian);
+      break;
+    case 'uint':
+    case 'uint32':
+      view.setUint32(offset, value, littleEndian);
+      break;
+    case 'float':
+    case 'float32':
+      view.setFloat32(offset, value, littleEndian);
+      break;
+    default:
+      view.setFloat64(offset, value, littleEndian);
+  }
+  return offset + (PLY_SIZES[type] ?? 8);
+}
+
+/** The data of `elements`; a list is written with its items' length as its count. */
+function plyData(format: PlyFormat, elements: PlyElement[], eol = '\n'): Uint8Array {
+  if (format === 'ascii') {
+    const lines = elements.flatMap((element) => element.rows.map((row) => row.flatMap((value) => (typeof value === 'number' ? [value] : [value.length, ...value])).join(' ')));
+    return new TextEncoder().encode(lines.map((line) => line + eol).join(''));
+  }
+  const littleEndian = format === 'binary_little_endian';
+  let size = 0;
+  for (const { properties, rows } of elements) {
+    for (const row of rows) {
+      properties.forEach((p, i) => {
+        const value = row[i] ?? 0;
+        size += 'type' in p ? (PLY_SIZES[p.type] ?? 8) : (PLY_SIZES[p.count] ?? 8) + (PLY_SIZES[p.item] ?? 8) * (value as number[]).length;
+      });
+    }
+  }
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  let offset = 0;
+  for (const { properties, rows } of elements) {
+    for (const row of rows) {
+      properties.forEach((p, i) => {
+        const value = row[i] ?? 0;
+        if ('type' in p) offset = putPlyScalar(view, offset, p.type, value as number, littleEndian);
+        else {
+          const items = value as number[];
+          offset = putPlyScalar(view, offset, p.count, items.length, littleEndian);
+          for (const item of items) offset = putPlyScalar(view, offset, p.item, item, littleEndian);
+        }
+      });
+    }
+  }
+  return out;
+}
+
+export const concatBytes = (...parts: Uint8Array[]): Uint8Array => {
+  const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+};
+
+/** A PLY file of any elements: ASCII, little or big endian, with `eol` ending each header (and ASCII data) line. */
+export function plyFile(format: PlyFormat, elements: PlyElement[], eol = '\n'): Uint8Array {
+  return concatBytes(new TextEncoder().encode(plyHeader(format, elements, eol)), plyData(format, elements, eol));
+}
+
+/** The mesh as a PLY `vertex` (float x, y, z) and `face` (uchar count, int indices) element. */
+export function plyElements({ positions, indices }: TriMesh): PlyElement[] {
+  const vertices: PlyRow[] = [];
+  for (let i = 0; i < positions.length; i += 3) vertices.push([...positions.subarray(i, i + 3)]);
+  const faces: PlyRow[] = [];
+  for (let i = 0; i < indices.length; i += 3) faces.push([[...indices.subarray(i, i + 3)]]);
+  return [
+    { name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows: vertices },
+    { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: faces },
+  ];
+}
+
+/** The chunk's bytes padded to a multiple of 4 with `pad`. */
+export function glbChunk(data: Uint8Array, pad: number): Uint8Array {
+  const out = new Uint8Array(4 * Math.ceil(data.length / 4)).fill(pad);
+  out.set(data);
+  return out;
+}
+
+/** A GLB container: the JSON chunk (an object, or its text as written), then each further chunk. */
+export function glbFile(json: unknown, bin?: Uint8Array, extra: readonly (readonly [type: number, data: Uint8Array])[] = []): Uint8Array {
+  const text = typeof json === 'string' ? json : JSON.stringify(json);
+  const chunks: (readonly [number, Uint8Array])[] = [[0x4e4f534a, glbChunk(new TextEncoder().encode(text), 0x20)]];
+  if (bin) chunks.push([0x004e4942, glbChunk(bin, 0)]);
+  chunks.push(...extra);
+  const length = 12 + chunks.reduce((sum, [, data]) => sum + 8 + data.length, 0);
+  const bytes = new Uint8Array(length);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x46546c67, true); // 'glTF'
+  view.setUint32(4, 2, true);
+  view.setUint32(8, length, true);
+  let offset = 12;
+  for (const [type, data] of chunks) {
+    view.setUint32(offset, data.length, true);
+    view.setUint32(offset + 4, type, true);
+    bytes.set(data, offset + 8);
+    offset += 8 + data.length;
+  }
+  return bytes;
+}
+
+/**
+ * The mesh (model frame, mm) as a GLB of one node, written in glTF's frame (metres, Y up: x, z, −y, each ÷ 1000):
+ * float32 POSITION and uint32 indices in one BIN chunk. `root` is merged over the document (`extensionsRequired`).
+ */
+export function glbOf(mesh: TriMesh, root: Record<string, unknown> = {}): Uint8Array {
+  const { indices } = mesh;
+  const positions = new Float32Array(mesh.positions.length);
+  for (let i = 0; i < positions.length; i += 3) {
+    positions.set([(mesh.positions[i] ?? 0) / 1000, (mesh.positions[i + 2] ?? 0) / 1000, -(mesh.positions[i + 1] ?? 0) / 1000], i);
+  }
+  const bin = new Uint8Array(positions.byteLength + indices.byteLength);
+  bin.set(new Uint8Array(positions.buffer, positions.byteOffset, positions.byteLength));
+  bin.set(new Uint8Array(indices.buffer, indices.byteOffset, indices.byteLength), positions.byteLength);
+  const json = {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: positions.length / 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5125, count: indices.length, type: 'SCALAR' },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength },
+      { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength },
+    ],
+    buffers: [{ byteLength: bin.length }],
+    ...root,
+  };
+  return glbFile(json, bin);
+}
+
 /**
  * `binOnPlate` refined to exactly `n` triangles (§11.1): n even and at least 704, else it throws. Each of its 44
  * triangles is cut into a k × k grid, k = ⌊√(n / 44)⌋; an edge's inner points are computed from its endpoints in

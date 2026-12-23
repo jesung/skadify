@@ -77,9 +77,9 @@ export const SOURCE_LINK = 'skadify on GitHub';
 
 // The drop zone (§9.2 A). Until L6 the formats are the ones read so far.
 export const DROP_TITLE = 'Drop a 3D model here or click to browse';
-export const DROP_FORMATS = 'STL · 3MF · OBJ — your model never leaves this browser';
+export const DROP_FORMATS = 'STL · 3MF · OBJ · PLY · GLB — your model never leaves this browser';
 export const DROP_OVERLAY = 'Drop to open the model';
-export const ACCEPT = '.stl,.obj,.3mf,.f3d,.f3z';
+export const ACCEPT = '.stl,.3mf,.obj,.ply,.glb,.f3d,.f3z';
 
 export const VIEWER_LOADING = 'Loading the 3D view…';
 export const VIEWER_UNAVAILABLE =

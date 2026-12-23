@@ -3,7 +3,7 @@
 // the next file goes, as the nine-step panels' drop target was.
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { binaryStl, garbage, slab } from '../test/fixtures/gen.ts';
+import { binaryStl, garbage, glbOf, plyElements, plyFile, slab } from '../test/fixtures/gen.ts';
 import { cancelLargeLoad, dropFile, openGuided, pickBoardCard } from './helpers.ts';
 
 const FAKE_F3D = readFileSync(new URL('../test/fixtures/static/fake.f3d', import.meta.url));
@@ -55,13 +55,27 @@ test('a Fusion archive shows the Fusion message', async ({ page }) => {
 
 test('a file of no known format cannot be read, and the drop card stays', async ({ page }) => {
   await dropFile(page, 'garbage.bin', garbage());
-  await expectError(page, 'skadify can’t read this file.', 'It reads STL, 3MF and OBJ.');
+  await expectError(page, 'skadify can’t read this file.', 'It reads STL, 3MF, OBJ, PLY and GLB.');
   await expect(page.getByTestId('load-error')).toBeVisible();
   await expect(page.getByTestId('g-drop')).toBeVisible();
 
   await page.getByTestId('load-error-dismiss').click();
   await expect(page.getByTestId('load-error')).toHaveCount(0);
   await expect(page.getByTestId('status')).toHaveAttribute('data-phase', 'empty');
+});
+
+test('a compressed GLB says so, and how to export it again', async ({ page }) => {
+  await dropFile(page, 'compressed.glb', glbOf(await slab(), { extensionsRequired: ['KHR_draco_mesh_compression'], extensionsUsed: ['KHR_draco_mesh_compression'] }));
+  await expectError(page, 'This GLB file is compressed (Draco or meshopt), which skadify cannot read.', 'Export it again without Draco or meshopt compression.');
+  await expect(page.getByTestId('model-size')).toHaveCount(0);
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+});
+
+test('a PLY cut short could not be read', async ({ page }) => {
+  const whole = plyFile('binary_little_endian', plyElements(await slab()));
+  await dropFile(page, 'cut.ply', whole.subarray(0, whole.length - 20));
+  await expectError(page, 'This file could not be read. It may be damaged or incomplete.', 'Export it again from the program that made it.');
+  await expect(page.getByTestId('g-drop')).toBeVisible();
 });
 
 test('a failed load keeps the model loaded before on screen', async ({ page }) => {

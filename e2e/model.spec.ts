@@ -375,7 +375,7 @@ test('a file skadify cannot read says so, and the drop card stays @phone', async
   await pickBoardCard(page);
   await dropFile(page, 'garbage.bin', garbage());
   await expect(page.getByTestId('load-error-message')).toHaveText('skadify can’t read this file.');
-  await expect(page.getByTestId('load-error-action')).toHaveText('It reads STL, 3MF and OBJ.');
+  await expect(page.getByTestId('load-error-action')).toHaveText('It reads STL, 3MF, OBJ, PLY and GLB.');
   // The drop card, with its samples, is where the next file goes (the nine-step panel's drop target and sample button).
   await expect(page.getByTestId('g-drop')).toBeVisible();
   await expect(page.getByTestId('g-samples')).toBeVisible();

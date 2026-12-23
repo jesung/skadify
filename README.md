@@ -10,7 +10,7 @@ browser: the site is static files with no backend. It is live at
 
 - **Boards**: IKEA SKÅDIS (Skadis-compatible hooks), and Multiboard and openGrid
   (Multiconnect-compatible slots, marked Beta).
-- **Models**: STL, 3MF and OBJ, up to 5 million triangles, or one of three sample models to try. skadify
+- **Models**: STL, 3MF, OBJ, PLY and GLB, up to 5 million triangles, or one of three sample models to try. skadify
   repairs small mesh faults, checks that each body is a closed solid, and asks about the unit
   when the file does not say and the size looks wrong.
 - **How it goes**: pick your board, then drop a file or try a sample. skadify picks the side

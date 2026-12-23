@@ -91,6 +91,27 @@ export const floatBuilder = (): ArrayBuilder<Float32Array> => new ArrayBuilder((
 export const float64Builder = (): ArrayBuilder<Float64Array> => new ArrayBuilder((n) => new Float64Array(n));
 export const uintBuilder = (): ArrayBuilder<Uint32Array> => new ArrayBuilder((n) => new Uint32Array(n));
 
+/** The indices without the triangles that use a bad vertex; the bodies' ranges are updated. */
+export function dropTriangles(indices: Uint32Array, bodies: Body[], bad: { has(vertex: number): boolean }): Uint32Array {
+  const out = new Uint32Array(indices.length);
+  let n = 0;
+  for (const body of bodies) {
+    const first = n / 3;
+    for (let i = 3 * body.triStart; i < 3 * (body.triStart + body.triCount); i += 3) {
+      const a = indices[i] ?? 0;
+      const b = indices[i + 1] ?? 0;
+      const c = indices[i + 2] ?? 0;
+      if (bad.has(a) || bad.has(b) || bad.has(c)) continue;
+      out[n++] = a;
+      out[n++] = b;
+      out[n++] = c;
+    }
+    body.triStart = first;
+    body.triCount = n / 3 - first;
+  }
+  return out.slice(0, n);
+}
+
 /** Space, tab, LF, VT, FF, CR. */
 export function isSpace(byte: number): boolean {
   return byte === 0x20 || (byte >= 0x09 && byte <= 0x0d);
