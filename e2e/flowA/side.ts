@@ -1,9 +1,9 @@
 // Flow A, step 3 Side at `/`: the seat card's side. "No, this isn't right", then a side clicked in the list (Side's
 // panel, in the drawer), which is the answer; the suggested one again by keyboard; a side picked in the view. And, from
-// the same detour, the card that removes the connectors a part already has (DESIGN §8.2): its list, its click on the
-// part, "Remove them" and "Put them back".
+// the line about connectors skadify found on the part (DESIGN §8.4) and the card that removes them (§8.2), opened by
+// the line's link and from the same detour: its list, its click on the part, "Remove them" and "Put them back".
 import { expect } from '@playwright/test';
-import { markOnPart, oldMountReady, openOldMount } from '../helpers.ts';
+import { found, markOnPart, oldMountReady, openOldMount, showFound } from '../helpers.ts';
 import { inDrawer, pointOnPart, seated, type FlowA } from './context.ts';
 
 export async function pass(a: FlowA): Promise<void> {
@@ -65,17 +65,28 @@ export async function pass(a: FlowA): Promise<void> {
       return;
     }
     case 'old-connectors': {
-      // Every action of the card is a worker round trip or a store change (analyze.surfaces, build.removal, pick.ray,
-      // analyze.surfaceAt, session.removeMount, session.load of the model main kept): no bytes on the wire (§13 rule 1).
+      // The scan and every action of the card is a worker round trip or a store change (analyze.mounts,
+      // analyze.surfaces, build.removal, pick.ray, analyze.surfaceAt, session.removeMount, session.load of the model
+      // main kept): no bytes on the wire (§13 rule 1).
       const before = a.requests();
       const canvas = page.getByTestId('viewer-canvas');
       const status = page.getByTestId('g-old-mount-status');
       const [surfaceA, surfaceB] = [page.getByTestId('g-old-mount-row-0'), page.getByTestId('g-old-mount-row-1')];
       const ofB = 'This removes 3 pieces that stick out up to 10.6 mm.';
-      await openOldMount(page);
+      // skadify looked for connectors itself (analyze.mounts, a worker round trip) and says what it found on the seat
+      // card; "Show what would come off" opens the card on the surface found, the back wall.
+      await found(page, 'maybe');
+      await expect(page.getByTestId('g-found')).toContainText('This part may already have connectors.');
+      await showFound(page);
+      await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
+      await expect(status).toHaveText(ofB);
+      // Surface A and back to B by the arrow keys and Space.
+      await surfaceB.focus();
+      await page.keyboard.press('ArrowLeft');
+      await expect(surfaceA).toBeFocused();
+      await page.keyboard.press('Space');
+      await expect(surfaceA).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText('This removes 2 pieces that stick out up to 2.6 mm.');
-      // Surface B by the arrow keys and Space.
-      await surfaceA.focus();
       await page.keyboard.press('ArrowRight');
       await expect(surfaceB).toBeFocused();
       await page.keyboard.press('Space');

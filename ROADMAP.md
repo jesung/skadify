@@ -9,9 +9,11 @@ Ideas and votes are welcome in the repository's issues.
 
 ## Now
 
-- **Find the connectors a model already has.** Today you point at the surface that carries a
-  model's own connectors (a part made for another board, or with hooks you don't want), and
-  skadify removes them and adds its own in their place. Next it finds them without being shown.
+- **Find and replace every connector skadify makes.** Today skadify finds SKÅDIS-style hooks
+  that stand on the board's grid, shows what would come off, removes them and adds its own
+  in their place; for any other connector you point at the surface it stands on. Next it
+  finds the slots cut into a part (the Multiconnect slot of Multiboard and openGrid), then
+  a single hook, and hooks that are off the grid.
 
 ## Next
 

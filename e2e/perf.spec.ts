@@ -254,6 +254,38 @@ async function clickTimed(page: Page, testId: string, until: 'preview' | 'ready'
   return elapsed;
 }
 
+/**
+ * Runs `act` (a file chosen) and resolves once the seat card's "Looks good!" can be pressed: ms from the first change of
+ * the page that shows the seat card to the one that draws its example (`example`: `place.suggest` and `build.preview`),
+ * to the one that gives its line about old connectors the scan's answer (`scan`, with what it found; the scan goes to
+ * the worker once the example is drawn, so the scan alone is `scan` less `example`), and to the one that enables
+ * "Looks good!" (`good`). The scan sets no `busy`, so the strip the other rows read never shows it.
+ */
+async function seatTimed(page: Page, act: () => Promise<void>): Promise<{ example: number; scan: number; found: string; good: number }> {
+  await page.evaluate(() => {
+    const marks: { seat?: number; example?: number; scan?: number; good?: number; found?: string } = {};
+    Reflect.set(window, '__seat', marks);
+    new MutationObserver(() => {
+      const now = performance.now();
+      if (!document.querySelector('[data-testid="g-seat"]')) return;
+      marks.seat ??= now;
+      if ((document.querySelector('[data-testid="viewer-canvas"]')?.getAttribute('data-example-triangles') ?? '0') !== '0') marks.example ??= now;
+      const found = document.querySelector('[data-testid="g-found"]')?.getAttribute('data-found');
+      if (found) {
+        marks.scan ??= now;
+        marks.found ??= found;
+      }
+      if (document.querySelector<HTMLButtonElement>('[data-testid="g-seat-good"]')?.disabled === false) marks.good ??= now;
+    }).observe(document.body, { attributes: true, characterData: true, childList: true, subtree: true });
+  });
+  await act();
+  type Marks = { seat: number; example: number; scan: number; good: number; found: string };
+  const marks = (): Promise<Partial<Marks>> => page.evaluate(() => Reflect.get(window, '__seat') as Partial<Marks>);
+  await expect.poll(async () => Object.keys(await marks()), { timeout: 120_000 }).toEqual(expect.arrayContaining(['seat', 'example', 'scan', 'good']));
+  const { seat, example, scan, good, found } = (await marks()) as Marks;
+  return { example: Math.round(example - seat), scan: Math.round(scan - seat), found, good: Math.round(good - seat) };
+}
+
 /** Chooses `path` through the drop card's Choose a file, the path a user's file takes. */
 async function choose(page: Page, path: string): Promise<void> {
   // The drop card comes after the board pictures (B1): on a first visit Board is answered first, by a picture's click.
@@ -361,6 +393,40 @@ test.describe('performance @perf', () => {
         await seated(page);
         await expect(page.getByTestId('viewer-canvas')).not.toHaveAttribute('data-model-triangles', '1000000');
         record('removal1M', { preview, remove, rendererHwm: memoryOf(renderer)?.hwm ?? null, wasmHeap: await wasmHeap(worker) });
+      },
+      { name: 'pegs-1000000.stl', bytes: () => bigWithPegs(1_000_000) },
+    );
+  });
+
+  // perf-budget.json's recorded detect1M (not gated; R1b2): what the scan for a part's own connectors (§8.1) adds
+  // between the seat card and its "Looks good!", on §11.4's part, which has none, and on one that has four; and the
+  // line's link, "Show what would come off", to the marking card's first preview sentence.
+  test('scans big(1_000_000) and bigWithPegs(1_000_000) for old connectors: the seat card to its line, to Looks good!, and the link to the first preview', async ({ browser }) => {
+    test.setTimeout(240_000);
+    let plain: Awaited<ReturnType<typeof seatTimed>> | null = null;
+    await withBig(browser, 1_000_000, async (path, { page }) => {
+      plain = await seatTimed(page, () => choose(page, path));
+      expect(plain.found).toBe('none');
+      await expect(page.getByTestId('g-found-show')).toHaveCount(0);
+      await seated(page);
+    });
+    await withBig(
+      browser,
+      1_000_000,
+      async (path, { page, renderer, worker }) => {
+        const pegs = await seatTimed(page, () => choose(page, path));
+        expect(pegs.found).toBe('sure');
+        await expect(page.getByTestId('g-found')).toContainText('skadify found connectors this part already has.');
+        await seated(page);
+        const show = await clickTimed(page, 'g-found-show', 'preview');
+        await expect(page.getByTestId('g-old-mount-status')).toHaveText('This removes 4 pieces that stick out up to 10 mm.');
+        record('detect1M', {
+          big: plain,
+          pegs,
+          show,
+          rendererHwm: memoryOf(renderer)?.hwm ?? null,
+          wasmHeap: await wasmHeap(worker),
+        });
       },
       { name: 'pegs-1000000.stl', bytes: () => bigWithPegs(1_000_000) },
     );

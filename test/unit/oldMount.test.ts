@@ -1,7 +1,9 @@
 // The card that removes the connectors a part already has, the part that acts (DESIGN §8.2, §8.4): `OldMount` on a
 // real Controller over a client that records each call and leaves it pending, and, for what must not abort, over the
 // real RpcClient on a worker in this thread that holds a call. With it, what the first load's cards draw of it from
-// those states: the link that opens the card and the line said afterwards (ui/steps/OldMount.tsx).
+// those states: the link that opens the card, the line said afterwards, the seat card's line about the connectors the
+// scan found (app/foundMount.ts, whose own rules are foundMount.test's) and the "Looks good!" that waits for it
+// (ui/steps/OldMount.tsx, ui/Guided.tsx).
 import { h } from 'preact';
 import { renderToString } from 'preact-render-to-string';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,16 +11,18 @@ import { frameOf } from '../../src/analysis/mountFrame';
 import { Controller, type GeomClient } from '../../src/app/controller';
 import { oldMountHelp, statusText } from '../../src/app/copy/oldMount';
 import { flowView, reconcile } from '../../src/app/flow';
-import { guidedScreen } from '../../src/app/guided';
+import { CHECKING_AFTER_MS, foundMountOf } from '../../src/app/foundMount';
+import { guidedScreen, setGuidedFlags } from '../../src/app/guided';
 import { oldMountOf } from '../../src/app/oldMount';
 import { createStore, initialState, type AppState, type RemovalState } from '../../src/app/store';
 import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, Vec3 } from '../../src/geom/types';
 import { HARD_CANCEL_MS, RpcClient, type CallOptions, type ReplayCall, type WorkerLike } from '../../src/rpc/client';
-import { AppError, type ErrorCode, type GeomOps, type OpArgs, type OpName, type OpResult, type RemovalBlock, type RemovalPreview, type Req, type Res } from '../../src/rpc/protocol';
+import { AppError, type ErrorCode, type FoundMount, type GeomOps, type OpArgs, type OpName, type OpResult, type RemovalBlock, type RemovalPreview, type Req, type Res } from '../../src/rpc/protocol';
 import { serve, type Handlers, type ServerPort } from '../../src/rpc/server';
 import { Guided } from '../../src/ui/Guided';
 import type { Later } from '../../src/ui/LaterSteps';
-import { OldMountLink, RemovedNote } from '../../src/ui/steps/OldMount';
+import { OldMountCard, OldMountLink, RemovedNote, SeatNote } from '../../src/ui/steps/OldMount';
+import type { Suggestion, SuggestResult } from '../../src/systems/types';
 
 interface Call {
   op: string;
@@ -824,7 +828,7 @@ describe('ui/steps/OldMount: the link and the line said afterwards, drawn from t
     // No side selected: the card that asks for one (no fixture reaches it in a browser).
     const back = analysed().back as NonNullable<AppState['back']>;
     const { store, client, controller, card, removal } = setup(analysed({ back: { ...back, picked: null }, up: null, mount: null }));
-    const later = { OldMountLink, RemovedNote } as unknown as Later;
+    const later = { OldMountLink, SeatNote } as unknown as Later;
     const page = (chunk: Later | null): string => renderToString(h(Guided, { state: store.get(), view: flowView(store.get()), controller, later: chunk, laterFailed: false, onFile: () => {} }));
     const screen = (): string => guidedScreen(store.get(), flowView(store.get()), { fixing: false, manual: false });
     expect(screen()).toBe('pick-side');
@@ -848,6 +852,364 @@ describe('ui/steps/OldMount: the link and the line said afterwards, drawn from t
     card.end();
     expect(screen()).toBe('pick-side');
     expect(button(page(later), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: false });
+  });
+});
+
+describe('app/oldMount: the card opened on the surface skadify found', () => {
+  /** The link pressed with `found`, the list answered `surfaces`. */
+  async function openedOn(found: MarkedSurface | undefined, surfaces: readonly MarkedSurface[], initial?: AppState) {
+    const s = setup(initial);
+    s.card.start(found);
+    await flush();
+    s.client.last('analyze.surfaces').resolve(surfaces);
+    await flush();
+    return s;
+  }
+  /** The found wall as the scan answers it: the plane of row C, as another object. */
+  const FOUND: MarkedSurface = { plane: { n: [0, 1, 0], d: 30 }, area: 6000, depth: 10.6 };
+
+  it('the found surface in the list: its chip is selected, and the plane previewed is the row’s own', async () => {
+    const { client, removal } = await openedOn(FOUND, [A, B, C]);
+    expect(removal()).toMatchObject({ surfaces: [A, B, C], selected: 2, picked: null, working: 'preview' });
+    expect(removal().plane).toBe(C.plane);
+    expect(removal().plane).not.toBe(FOUND.plane);
+    expect((client.last('build.removal').args as { plane: Plane }).plane).toBe(C.plane);
+    expect(client.last('build.removal').options.signal).toBeUndefined();
+    client.last('build.removal').resolve(previewOf(C.plane, 2));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 2, preview: { pieces: 2 }, working: null, failed: null });
+  });
+
+  it('not in the list, or the list empty: the extra chip, previewed at the found plane', async () => {
+    const off: MarkedSurface = { plane: { n: [1, 0, 0], d: 50 }, area: 1800, depth: 10 };
+    for (const surfaces of [[A, B, C], []]) {
+      const { client, removal } = await openedOn(off, surfaces);
+      expect(removal()).toMatchObject({ surfaces, selected: 'picked', working: 'preview' });
+      expect(removal().picked).toBe(off);
+      expect(removal().plane).toBe(off.plane);
+      expect((client.last('build.removal').args as { plane: Plane }).plane).toBe(off.plane);
+      client.last('build.removal').resolve(previewOf(off.plane, 3));
+      await flush();
+      expect(removal()).toMatchObject({ selected: 'picked', preview: { pieces: 3 }, working: null });
+    }
+  });
+
+  it('a surface within the list’s own tolerance of a row is that row; just past it, the extra chip', async () => {
+    const near: MarkedSurface = { ...A, plane: { n: A.plane.n, d: A.plane.d + 0.04 } };
+    expect((await openedOn(near, [B, A])).removal()).toMatchObject({ selected: 1, plane: A.plane });
+    const far: MarkedSurface = { ...A, plane: { n: A.plane.n, d: A.plane.d + 0.5 } };
+    expect((await openedOn(far, [B, A])).removal()).toMatchObject({ selected: 'picked', picked: far });
+  });
+
+  it('without a found surface the card opens as it always did; without a listed side it does not open at all', async () => {
+    expect((await openedOn(undefined, [A, B, C])).removal()).toMatchObject({ selected: 0, plane: A.plane, picked: null });
+    expect((await openedOn(undefined, [])).removal()).toMatchObject({ surfaces: [], selected: null, plane: null, working: null });
+    // A part that picked its side in Side's drawer has no listed side: neither link opens the card there.
+    const back = analysed().back as NonNullable<AppState['back']>;
+    const { store, client, card } = setup(analysed({ back: { ...back, candidates: [] } }));
+    card.start(FOUND);
+    await flush();
+    expect(store.get().removal ?? null).toBeNull();
+    expect(client.calls).toHaveLength(0);
+  });
+
+  it('the extra chip is named for who chose it: skadify’s find, then the user’s own click', async () => {
+    const off: MarkedSurface = { plane: { n: [1, 0, 0], d: 50 }, area: 1800, depth: 10 };
+    const found: FoundMount = { surface: off, tier: 'sure', confidence: 0.9, matched: 4, others: 0 };
+    const s = await openedOn(off, [A]);
+    s.client.last('build.removal').resolve(previewOf(off.plane));
+    await flush();
+    const chips = (): string[] => {
+      const html = renderToString(h(OldMountCard, { removal: s.removal(), found, controller: s.controller }));
+      return [...html.matchAll(/<button[^>]*role="radio"[^>]*>(?:<span[^>]*>[^<]*<\/span>)?\s*([^<]*)<\/button>/g)].map((m) => (m[1] ?? '').trim());
+    };
+    expect(chips()).toEqual(['Surface A', 'The surface skadify found']);
+    // A click on the part, even on the very wall skadify found, is the user's own surface from then on.
+    const clicked: MarkedSurface = { ...off, plane: { ...off.plane } };
+    await marked(s, clicked);
+    expect(s.removal()).toMatchObject({ selected: 'picked', plane: clicked.plane });
+    expect(s.removal().picked).toBe(clicked);
+    expect(chips()).toEqual(['Surface A', 'The surface you picked']);
+    s.client.last('build.removal').resolve(previewOf(clicked.plane));
+    await flush();
+    // A click on a listed surface selects its chip, and the picked one stays as the user left it.
+    await marked(s, { ...A, plane: { ...A.plane } });
+    expect(s.removal()).toMatchObject({ selected: 0, plane: A.plane });
+    // With no find on the part, the extra chip is always the user's.
+    expect(renderToString(h(OldMountCard, { removal: s.removal(), found: null, controller: s.controller }))).toContain('The surface you picked');
+  });
+});
+
+describe('ui/steps/OldMount: the seat card’s line about connectors skadify found (§8.4)', () => {
+  afterEach(() => {
+    setGuidedFlags({ fixing: false });
+    vi.useRealTimers();
+  });
+
+  const WALL: MarkedSurface = surface(10);
+  const find = (tier: FoundMount['tier']): FoundMount => ({ surface: WALL, tier, confidence: tier === 'sure' ? 0.9 : 0.6, matched: tier === 'sure' ? 4 : 2, others: 0 });
+  /** Hangs, the side answered: the seat card as "Here’s how it will hang". */
+  const hangs = (over: Partial<AppState> = {}): AppState => analysed({ flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null }, ...over });
+  /** `state` with the scan of its model ended as `mount`. */
+  const scanned = (state: AppState, mount: FoundMount | null): AppState => ({ ...state, found: { model: state.model as ModelData, mount } });
+  const SUGGESTION = { id: 'top', key: 'top', label: 'top', style: 'top', placement: { t: [0, 0], items: [] } } as unknown as Suggestion;
+  const layouts = (suggestions: Suggestion[]): SuggestResult => ({ connectorId: 'skadis.hook', attach: 'fused', suggestions, failure: null });
+  /** The seat card's example, answered: drawn with one layout, or ready with none (no hook fits). */
+  async function exampled({ client, controller }: Pick<ReturnType<typeof setup>, 'client' | 'controller'>, fits = true): Promise<void> {
+    void controller.exampleFor();
+    await flush();
+    client.last('place.suggest').resolve(layouts(fits ? [SUGGESTION] : []));
+    await flush();
+    if (fits) client.last('build.preview').resolve({ connectors: SOLID, removed: null });
+    await flush();
+    expect(controller.example()).toMatchObject({ status: 'ready' });
+  }
+  const note = (state: AppState, controller: Controller): string => renderToString(h(SeatNote, { state, controller }));
+  const attr = (html: string, name: string): string | null => new RegExp(`data-testid="g-found"[^>]*\\s${name}="([^"]*)"`).exec(html)?.[1] ?? null;
+  /** The Beta mark as a find carries it: after a space, inside the sentence's element. */
+  const BETA = ' <span class="g-beta">Beta</span>';
+  /** The found line's sentence, without its Beta mark, and whether its element is a live region. */
+  const said = (html: string): { text: string; live: boolean } => {
+    const m = /data-testid="g-found"[^>]*><span( role="status")?>([^<]*?)(?: <span class="g-beta">Beta<\/span>)?<\/span>/.exec(html);
+    if (!m) throw new Error(`no found line in ${html}`);
+    return { text: m[2] ?? '', live: m[1] !== undefined };
+  };
+  const button = (html: string, testId: string): { text: string; disabled: boolean } | null => {
+    const found = new RegExp(`<button([^>]*data-testid="${testId}"[^>]*)>([^<]*)</button>`).exec(html);
+    return found ? { text: found[2] ?? '', disabled: /\sdisabled(\s|=|$)/.test(found[1] ?? '') } : null;
+  };
+
+  it('says a sure find as a statement and a maybe hedged, each with the Beta mark and the link', async () => {
+    const s = setup(hangs());
+    await exampled(s);
+    const sure = note(scanned(s.store.get(), find('sure')), s.controller);
+    expect(said(sure).text).toBe('skadify found connectors this part already has.');
+    expect(attr(sure, 'data-found')).toBe('sure');
+    // The mark is in the sentence's element, so a find that arrives is announced with it, and a space apart, so the
+    // sentence wraps whole and copies apart from it; the link follows outside.
+    expect(sure).toContain(`<span>skadify found connectors this part already has.${BETA}</span> <button`);
+    expect(sure.match(/g-beta/g)).toHaveLength(1);
+    expect(button(sure, 'g-found-show')).toEqual({ text: 'Show what would come off', disabled: false });
+    expect(sure).not.toContain('g-removed');
+    const maybe = note(scanned(s.store.get(), find('maybe')), s.controller);
+    expect(said(maybe).text).toBe('This part may already have connectors.');
+    expect(attr(maybe, 'data-found')).toBe('maybe');
+    expect(maybe).toContain(`<span>This part may already have connectors.${BETA}</span> <button`);
+    expect(button(maybe, 'g-found-show')).toEqual({ text: 'Show what would come off', disabled: false });
+    // While something is in flight the link waits, as the bar's link does.
+    expect(button(note({ ...scanned(s.store.get(), find('sure')), busy: { stage: 'frame', frac: null } }, s.controller), 'g-found-show')?.disabled).toBe(true);
+  });
+
+  it('says nothing when nothing was found or the scan could not finish, and before the scan has ended', async () => {
+    const s = setup(hangs());
+    await exampled(s);
+    const none = note(scanned(s.store.get(), null), s.controller);
+    expect(said(none).text).toBe('');
+    expect(attr(none, 'data-found')).toBe('none');
+    expect(none).not.toContain('g-beta');
+    expect(none).not.toContain('g-found-show');
+    // Not ended: the element is there, empty, with no `data-found`.
+    const waiting = note(s.store.get(), s.controller);
+    expect(said(waiting).text).toBe('');
+    expect(attr(waiting, 'data-found')).toBeNull();
+    expect(waiting).toMatch(/^<span class="g-note g-found" data-testid="g-found"><span role="status"><\/span><\/span>$/);
+    // The answer of another part is no answer for this one.
+    const other = note({ ...s.store.get(), found: { model: model('Other'), mount: find('sure') } }, s.controller);
+    expect(said(other).text).toBe('');
+    expect(attr(other, 'data-found')).toBeNull();
+  });
+
+  it('a note drawn before the scan ended is a live region; one drawn with the answer in hand is not', async () => {
+    const s = setup(hangs());
+    await exampled(s);
+    expect(said(note(s.store.get(), s.controller))).toEqual({ text: '', live: true });
+    expect(said(note(scanned(s.store.get(), find('sure')), s.controller))).toEqual({ text: 'skadify found connectors this part already has.', live: false });
+    expect(said(note(scanned(s.store.get(), null), s.controller)).live).toBe(false);
+    // The link is outside the sentence's element either way: the element ends with the Beta mark, then the link.
+    expect(note(scanned(s.store.get(), find('sure')), s.controller)).toMatch(/<span>[^<]*<span class="g-beta">Beta<\/span><\/span> <button[^>]*data-testid="g-found-show"/);
+  });
+
+  it('after a removal that left connectors: one sentence for either tier, under the removed line', async () => {
+    const s = await removedOnce(hangs());
+    await exampled(s);
+    for (const tier of ['sure', 'maybe'] as const) {
+      const html = note(scanned(s.store.get(), find(tier)), s.controller);
+      expect(html.indexOf('data-testid="g-removed"')).toBeGreaterThanOrEqual(0);
+      expect(html.indexOf('data-testid="g-removed"')).toBeLessThan(html.indexOf('data-testid="g-found"'));
+      expect(html).toContain('skadify removed the old connectors.');
+      expect(button(html, 'g-put-back')).toEqual({ text: 'Put them back', disabled: false });
+      expect(said(html).text).toBe('This part may still have connectors.');
+      expect(attr(html, 'data-found')).toBe(tier);
+      expect(html).toContain(`<span>This part may still have connectors.${BETA}</span> <button`);
+      expect(button(html, 'g-found-show')).toEqual({ text: 'Show what would come off', disabled: false });
+      expect(html).not.toContain('already ha');
+    }
+    // After a cut at the found wall nothing is found, and only the removed line is said.
+    const clean = note(scanned(s.store.get(), null), s.controller);
+    expect(clean).toContain('skadify removed the old connectors.');
+    expect(said(clean).text).toBe('');
+  });
+
+  it('the link is left out where the bar has its own or it could not open the card: the sentence stays', async () => {
+    const s = setup(hangs());
+    await exampled(s);
+    const state = scanned(s.store.get(), find('sure'));
+    expect(button(note(state, s.controller), 'g-found-show')).not.toBeNull();
+    // The detour ("No, this isn't right"): its bar has "Remove connectors the part already has".
+    setGuidedFlags({ fixing: true });
+    const detour = note(state, s.controller);
+    expect(said(detour).text).toBe('skadify found connectors this part already has.');
+    expect(detour).toContain(`has.${BETA}</span></span>`);
+    expect(detour).not.toContain('g-found-show');
+    setGuidedFlags({ fixing: false });
+    // A part with no listed side: the marking card does not open there.
+    const back = state.back as NonNullable<AppState['back']>;
+    const unlisted = note({ ...state, back: { ...back, candidates: [] } }, s.controller);
+    expect(said(unlisted).text).toBe('skadify found connectors this part already has.');
+    expect(unlisted).not.toContain('g-found-show');
+    // No hook fits: the card shows the detour's bar without being the detour.
+    const none = setup(hangs());
+    await exampled(none, false);
+    const noFit = note(scanned(none.store.get(), find('maybe')), none.controller);
+    expect(said(noFit).text).toBe('This part may already have connectors.');
+    expect(noFit).not.toContain('g-found-show');
+  });
+
+  it('the bar’s link opens the card on the found surface too once an answer stands, and on the first row before', async () => {
+    const off: MarkedSurface = { plane: { n: [1, 0, 0], d: 50 }, area: 1800, depth: 10 };
+    for (const answered of [true, false]) {
+      const s = setup(hangs());
+      await exampled(s);
+      if (answered) s.store.set({ found: { model: s.store.get().model as ModelData, mount: { ...find('sure'), surface: off } } });
+      (OldMountLink({ state: s.store.get(), controller: s.controller }) as { props: { onClick: () => void } }).props.onClick();
+      await flush();
+      s.client.last('analyze.surfaces').resolve([A, B]);
+      await flush();
+      if (answered) {
+        expect(s.removal()).toMatchObject({ selected: 'picked', plane: off.plane });
+        expect(s.removal().picked).toBe(off);
+      } else expect(s.removal()).toMatchObject({ selected: 0, plane: A.plane, picked: null });
+    }
+  });
+
+  it('“Checking…” is said only once the scan has been out for 300 ms, and goes with the answer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const s = setup(hangs());
+    await exampled(s);
+    const scans = foundMountOf(s.controller);
+    const line = (): { text: string; live: boolean } => said(note(s.store.get(), s.controller));
+    scans.want();
+    expect(s.client.count('analyze.mounts')).toBe(1);
+    vi.advanceTimersByTime(CHECKING_AFTER_MS - 1);
+    expect(line()).toEqual({ text: '', live: true });
+    vi.advanceTimersByTime(1);
+    expect(line()).toEqual({ text: 'Checking for connectors the part already has…', live: true });
+    // No Beta mark and no link while it checks: there is nothing to act on yet.
+    expect(note(s.store.get(), s.controller)).not.toMatch(/g-beta|g-found-show/);
+    expect(attr(note(s.store.get(), s.controller), 'data-found')).toBeNull();
+    s.client.last('analyze.mounts').resolve(find('maybe'));
+    await flush();
+    expect(line().text).toBe('This part may already have connectors.');
+    expect(scans.checking()).toBe(false);
+  });
+});
+
+describe('ui/Guided: “Looks good!” waits for the scan of the part shown (§8.4)', () => {
+  const later = { OldMountLink, SeatNote } as unknown as Later;
+  const SUGGESTION = { id: 'top', key: 'top', label: 'top', style: 'top', placement: { t: [0, 0], items: [] } } as unknown as Suggestion;
+  const button = (html: string, testId: string): { disabled: boolean } | null => {
+    const found = new RegExp(`<button([^>]*data-testid="${testId}"[^>]*)>`).exec(html);
+    return found ? { disabled: /\sdisabled(\s|=|$)/.test(found[1] ?? '') } : null;
+  };
+  /** The seat card on Hangs with its example answered: drawn (`fits`), or ready with no layout. */
+  async function seat(fits = true) {
+    const s = setup(analysed({ flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null } }));
+    void s.controller.exampleFor();
+    await flush();
+    s.client.last('place.suggest').resolve({ connectorId: 'skadis.hook', attach: 'fused', suggestions: fits ? [SUGGESTION] : [], failure: null });
+    await flush();
+    if (fits) s.client.last('build.preview').resolve({ connectors: SOLID, removed: null });
+    await flush();
+    const page = (over: Partial<AppState> = {}, chunk: Later | null = later, laterFailed = false): string => {
+      const state = { ...s.store.get(), ...over };
+      return renderToString(h(Guided, { state, view: flowView(state), controller: s.controller, later: chunk, laterFailed, onFile: () => {} }));
+    };
+    return { ...s, page, part: s.store.get().model as ModelData };
+  }
+  const SURE: FoundMount = { surface: surface(10), tier: 'sure', confidence: 0.9, matched: 4, others: 0 };
+
+  it('disabled while the scan of the part on screen has not ended; enabled once it has, whatever its end', async () => {
+    const { controller, page, part } = await seat();
+    expect(controller.canConfirmHangs()).toBe(true);
+    expect(page()).toContain('data-testid="g-seat"');
+    expect(button(page(), 'g-seat-good')).toEqual({ disabled: true });
+    // The answer of another part does not count.
+    expect(button(page({ found: { model: model('Other'), mount: SURE } }), 'g-seat-good')).toEqual({ disabled: true });
+    expect(button(page({ found: null }), 'g-seat-good')).toEqual({ disabled: true });
+    // Something found, nothing found, or a scan that failed twice (written as nothing to say): the wait is over.
+    expect(button(page({ found: { model: part, mount: SURE } }), 'g-seat-good')).toEqual({ disabled: false });
+    expect(button(page({ found: { model: part, mount: null } }), 'g-seat-good')).toEqual({ disabled: false });
+    // What else it waited for still holds.
+    expect(button(page({ found: { model: part, mount: null }, busy: { stage: 'frame', frac: null } }), 'g-seat-good')).toEqual({ disabled: true });
+  });
+
+  it('a scan that fails twice ends the wait: the chunk writes it as nothing to say', async () => {
+    const { store, client, controller, page } = await seat();
+    const scans = foundMountOf(controller);
+    scans.want();
+    expect(button(page(), 'g-seat-good')).toEqual({ disabled: true });
+    client.last('analyze.mounts').reject(failure('cancelled'));
+    await flush();
+    expect(button(page(), 'g-seat-good')).toEqual({ disabled: true });
+    client.last('analyze.mounts').reject(failure('cancelled'));
+    await flush();
+    expect(store.get().found).toEqual({ model: store.get().model, mount: null });
+    expect(button(page(), 'g-seat-good')).toEqual({ disabled: false });
+    expect(page()).toContain('data-found="none"');
+  });
+
+  it('before the chunk has arrived the button waits for it; a chunk that failed is not waited for', async () => {
+    const { page, part } = await seat();
+    expect(button(page({}, null), 'g-seat-good')).toEqual({ disabled: true });
+    expect(page({}, null)).not.toContain('g-found');
+    // Even an answer in the store does not count without the chunk that draws its line.
+    expect(button(page({ found: { model: part, mount: SURE } }, null), 'g-seat-good')).toEqual({ disabled: true });
+    expect(button(page({}, null, true), 'g-seat-good')).toEqual({ disabled: false });
+  });
+
+  it('the card draws the note in its heading, with the link, and the bar has no second link', async () => {
+    const { page, part } = await seat();
+    const html = page({ found: { model: part, mount: SURE } });
+    expect(html).toContain('skadify found connectors this part already has.');
+    expect(html.match(/data-testid="g-found-show"/g)).toHaveLength(1);
+    expect(html).not.toContain('g-old-mount-link');
+    // The note is in the heading's part that minimizing hides, before the key.
+    const head = html.slice(html.indexOf('id="g-head-more"'), html.indexOf('class="g-bar"'));
+    expect(head.indexOf('data-testid="g-found"')).toBeGreaterThan(0);
+    expect(head.indexOf('data-testid="g-found"')).toBeLessThan(head.indexOf('data-testid="g-key"'));
+  });
+
+  it('when no hook fits, exactly one link opens the card: the bar’s, and the note keeps its sentence', async () => {
+    const { page, part } = await seat(false);
+    const html = page({ found: { model: part, mount: SURE } });
+    expect(html).toContain('skadify found connectors this part already has.');
+    expect(html).not.toContain('g-found-show');
+    expect(html.match(/data-testid="g-old-mount-link"/g)).toHaveLength(1);
+    // "Looks good!" stays disabled there, as before: no hook fits.
+    expect(button(html, 'g-seat-good')).toEqual({ disabled: true });
+  });
+
+  it('on the detour, exactly one link opens the card too', async () => {
+    const { page, part } = await seat();
+    setGuidedFlags({ fixing: true });
+    try {
+      const html = page({ found: { model: part, mount: SURE } });
+      expect(html).toContain('skadify found connectors this part already has.');
+      expect(html).not.toContain('g-found-show');
+      expect(html.match(/data-testid="g-old-mount-link"/g)).toHaveLength(1);
+    } finally {
+      setGuidedFlags({ fixing: false });
+    }
   });
 });
 

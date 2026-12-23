@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { TriMesh } from '../../src/geom/types';
@@ -8,6 +8,7 @@ import {
   big,
   bigMesh,
   bigWithPegs,
+  binaryStl,
   binOnPlate,
   box,
   boundsOf,
@@ -75,6 +76,25 @@ describe('test fixtures (DESIGN §11.1)', () => {
     const run = spawnSync(process.execPath, [script, '--check'], { encoding: 'utf8' });
     expect(run.stderr).toBe('');
     expect(run.status).toBe(0);
+  });
+
+  // `withSkadisHooks()` is built by the registry's own connector, which Playwright cannot load (mountFixtures.ts), so
+  // the browser tests read it from a committed file. Pinned to the function by what it holds, not by its bytes (a
+  // manifold-3d or connector change may reorder triangles); SKADIFY_RECORD=1 writes it again.
+  it('static/withSkadisHooks.stl is withSkadisHooks() written out', async () => {
+    const path = fileURLToPath(new URL('../fixtures/static/withSkadisHooks.stl', import.meta.url));
+    const made = await withSkadisHooks();
+    if (process.env.SKADIFY_RECORD === '1') writeFileSync(path, binaryStl(made));
+    const bytes = new Uint8Array(readFileSync(path));
+    expect(bytes.byteLength).toBe(84 + 50 * 868);
+    const session = createSession();
+    const ctx = { progress: () => {}, yield: async () => {}, check: () => {} };
+    const model = await session.load({ file: bytes.slice().buffer, name: 'withSkadisHooks.stl' }, ctx);
+    expect(model.mesh.indices.length / 3).toBe(made.indices.length / 3);
+    expect(model.mesh.indices.length / 3).toBe(868);
+    expect(model.bodies).toMatchObject([{ solid: true, included: true }]);
+    expect(model.volume).toBeCloseTo(120969.419, 2);
+    expect(boundsOf(model.mesh)).toEqual(boundsOf(made));
   });
 
   it.each([

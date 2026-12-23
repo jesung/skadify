@@ -332,8 +332,12 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
   const pieces: Piece[] = [];
   // Per standing vertex, used only for a vertex at or above its piece's height, whose triangles are all that piece's:
   // whether it was met, how its triangles lie with the first one's normal, and its neighbours' numbers xor-ed, each
-  // once per triangle: 0 when every edge at the vertex is on two of its triangles, and not 0 when one edge or more
-  // is on one only and the rest on two.
+  // once per triangle. An edge on two of the vertex's triangles cancels, so the xor is 0 when every edge at the vertex
+  // is on two, and otherwise the xor of the far ends of its open edges (on one triangle only). A vertex has an even
+  // number of those: two never cancel, being two different vertices, but four or more can (0 ^ 1 ^ 2 ^ 3 is 0), where
+  // two boundary loops of an open mesh touch. Such a vertex is taken for one inside a face, and where its triangles
+  // lie flat the outline loses that corner: the piece can only look less like a connector (DESIGN §8.1's known
+  // limits; TODO R1f).
   const met = new Uint8Array(verts.length);
   const lies = new Uint8Array(verts.length);
   const firsts = new Float64Array(3 * verts.length);

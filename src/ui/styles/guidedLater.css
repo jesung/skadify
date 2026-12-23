@@ -95,12 +95,17 @@
   cursor: default;
 }
 
-/* The hooks card's lock-plug notes, under its help line (GF14), and the seat card's line after a removal (§8.4). The card lets the pointer through to the view; the
-   notes take it, for their link. */
+/* The hooks card's lock-plug notes, under its help line (GF14), and the seat card's two lines (§8.4): after a removal,
+   and what the scan found. The card lets the pointer through to the view; the notes take it, for their link. */
 .g-head .lock-notes,
-.g-removed {
+.g-note {
   margin-top: 6px;
   pointer-events: auto;
+}
+/* The found line reads as the help line above it, without being a second `.g-help` of the card. */
+.g-found {
+  color: var(--text-muted);
+  font-size: 13px;
 }
 .g-head .lock-notes p:last-child {
   margin-bottom: 0;
@@ -116,7 +121,7 @@
   }
   /* A link on the card is a target of 44 px (decision 8), as in the comparison's cards. */
   .g-head .lock-notes a,
-  .g-removed .g-link {
+  .g-note .g-link {
     min-height: var(--tap);
     padding: 12px 0;
   }

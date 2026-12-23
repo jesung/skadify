@@ -1,7 +1,7 @@
 // App state (DESIGN §4.7). Later landings add fields and reshape none.
 import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, TriMesh, UpCandidate, Vec2, Vec3 } from '../geom/types';
 import { rolled } from '../geom/vec';
-import type { AppErrorJSON, RemovalPreview, StageName } from '../rpc/protocol';
+import type { AppErrorJSON, FoundMount, RemovalPreview, StageName } from '../rpc/protocol';
 import type { AttachMode, Placement, Suggestion, SuggestResult } from '../systems/types';
 import type { BuildSummary } from '../build/apply';
 import type { Orientation } from '../export/orient';
@@ -193,6 +193,17 @@ export interface RemovalState {
   failed: AppErrorJSON | null;
 }
 
+/**
+ * The scan for the connectors a part already has (§8.1), once it has ended for `model`. Written by the later steps'
+ * chunk (`app/foundMount.ts`). It means something only while `model` is the store's model.
+ */
+export interface FoundState {
+  /** The model the scan read. */
+  model: ModelData;
+  /** What it found; null when nothing, or when the scan could not finish. */
+  mount: FoundMount | null;
+}
+
 export interface AppState {
   phase: Phase;
   busy: { stage: StageName; frac: number | null } | null;
@@ -249,6 +260,11 @@ export interface AppState {
   removal?: RemovalState | null;
   /** The model before the first removal, while it can be put back (§8.4). Absent or null otherwise. */
   restore?: ModelData | null;
+  /**
+   * The scan of `model` for its own connectors has ended (§8.4) while `found.model` is `model`: the seat card's
+   * "Looks good!" waits for it. Absent or null otherwise; set only by the later steps' chunk.
+   */
+  found?: FoundState | null;
   /** The comparison column pointed at or focused, previewed on the model (B3a); null for none. */
   comparePreview: number | null;
   /** The layout kind (style id) the user picked at Hooks (B3a, B6); null before a pick. */

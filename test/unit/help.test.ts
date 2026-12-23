@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { FIT_ADJUST, FIT_HELP, FIT_TEST_FIRST } from '../../src/app/copy/fitPanel';
 import { fitTestWhat } from '../../src/app/copy/fitTestPieces';
 import { G_NOT_RIGHT, G_STEPS } from '../../src/app/copy/guided';
-import { OLD_MOUNT_GO, OLD_MOUNT_LINK } from '../../src/app/copy/oldMountNames';
+import { FOUND_SHOW, OLD_MOUNT_GO, OLD_MOUNT_LINK } from '../../src/app/copy/oldMountNames';
 import { SIDE_REASON_LARGEST, SIDE_REASON_OPENING } from '../../src/app/copy/side';
 import { HelpPage } from '../../src/pages/help';
 
@@ -47,17 +47,17 @@ describe('the help page', () => {
     expect(side).toMatch(/opens to the front, like a cubby.*skadify then suggests a side that turns the opening up\..*For a cubby, click its closed back panel/);
   });
 
-  it('says, under Your part, how the connectors a part already has are removed, in the app’s own words (§8.2)', () => {
+  it('says, under Your part, how the connectors a part already has are found and removed, in the app’s own words (§8.2, §8.4)', () => {
     const list = all.find((e) => e.props['data-testid'] === 'help-steps');
     const items = elements(list?.props.children as Node).filter((e) => e.type === 'li' && e !== list);
     // The five items and their order are as before.
     expect(items.map((li) => (textOf(li).split(/[:(]/)[0] ?? '').trim())).toEqual([G_STEPS.board, G_STEPS.part, G_STEPS.use, G_STEPS.hooks, G_STEPS.download]);
     const part = textOf(items[1] as Node).replace(/\s+/g, ' ');
-    const said = part.slice(part.indexOf('If your part already has connectors'));
+    const said = part.slice(part.indexOf('If your part already has'));
     expect(said).toBe(
-      `If your part already has connectors (it was made for another board, or has connectors you don’t want), press “${G_NOT_RIGHT}” when skadify shows how the part hangs, then “${OLD_MOUNT_LINK}”. skadify shows in red what it will take off and removes nothing until you press “${OLD_MOUNT_GO}”.`,
+      `If your part already has SKÅDIS-style connectors, skadify says so when it shows how the part hangs: press “${FOUND_SHOW}”. For any other connectors you don’t want, press “${G_NOT_RIGHT}”, then “${OLD_MOUNT_LINK}”, and click the surface they stand on. skadify shows in red what it will take off and removes nothing until you press “${OLD_MOUNT_GO}”. Both are marked Beta.`,
     );
-    expect([OLD_MOUNT_LINK, OLD_MOUNT_GO, G_NOT_RIGHT]).toEqual(['Remove connectors the part already has', 'Remove them', 'No, this isn’t right']);
+    expect([FOUND_SHOW, OLD_MOUNT_LINK, OLD_MOUNT_GO, G_NOT_RIGHT]).toEqual(['Show what would come off', 'Remove connectors the part already has', 'Remove them', 'No, this isn’t right']);
     // Slot boards read it too: connectors, never hooks.
     expect(said).not.toMatch(/hooks/i);
   });

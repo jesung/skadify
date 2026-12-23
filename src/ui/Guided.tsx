@@ -261,7 +261,10 @@ export function Guided({
   } else if (screen === 'seat') {
     const example = exampleOf(state, controller.example());
     const none = example?.status === 'ready' && (example.place?.result.suggestions.length ?? 0) === 0;
-    const can = shown === 'hangs' && phase === 'ready' && busy === null && controller.canConfirmHangs();
+    // "Looks good!" also waits until the scan for connectors the part already has has ended for the part shown (§8.4:
+    // the chunk writes `found` at every end, a failure too), so its line is on the card before a side is accepted. The
+    // chunk asks for the scan, so before it has arrived the button waits for it; a chunk that failed is not waited for.
+    const can = shown === 'hangs' && phase === 'ready' && busy === null && controller.canConfirmHangs() && (later ? state.found?.model === state.model : laterFailed);
     const fixing = flags.fixing || none;
     const suggested = back !== null && seatIsOwn(back, state.up);
     body = (
@@ -269,8 +272,9 @@ export function Guided({
         title={fixing ? G.G_FIX_TITLE : G.G_SEAT_TITLE}
         help={none ? G.G_SEAT_NO_HOOKS : fixing ? G.G_FIX_HELP : suggested ? G.seatHelp(sideReason(back.candidates, slotBoard(state.choice.system))) : G.G_SEAT_CHOSEN}
         testId="g-seat"
-        // What skadify took off the part is said where the part is shown again (owner decision 20; §8.4).
-        notes={later && state.model?.removed ? <later.RemovedNote state={state} controller={controller} /> : null}
+        // Two lines, both the chunk's (§8.4): what skadify took off the part, said where the part is shown again (owner
+        // decision 20), and what its scan found on the part, with the link that shows what would come off.
+        notes={later && <later.SeatNote state={state} controller={controller} />}
         attention={none}
         // Back leaves the detour first; from the card itself it is the file.
         back={() => (flags.fixing ? setGuidedFlags({ fixing: false }) : controller.openStep('model'))}

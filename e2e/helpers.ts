@@ -166,6 +166,21 @@ export async function openOldMount(page: Page): Promise<void> {
   await oldMountReady(page);
 }
 
+/**
+ * The seat card's line about connectors the part already has (DESIGN §8.4), once the scan of the part shown has ended:
+ * found for sure, maybe, or not at all (also a scan that could not finish).
+ */
+export async function found(page: Page, tier: 'sure' | 'maybe' | 'none', timeout = 60_000): Promise<void> {
+  await expect(page.getByTestId('g-found')).toHaveAttribute('data-found', tier, { timeout });
+}
+
+/** The marking card opened by that line's link, "Show what would come off", and ready. */
+export async function showFound(page: Page): Promise<void> {
+  await cardReady(page, 'g-found-show');
+  await page.getByTestId('g-found-show').click();
+  await oldMountReady(page);
+}
+
 /** The marking card shown with nothing of it working: its status line has its sentence. */
 export async function oldMountReady(page: Page, timeout = 30_000): Promise<void> {
   await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'old-mount', { timeout });

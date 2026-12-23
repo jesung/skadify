@@ -1,12 +1,17 @@
-// The card that removes the connectors a part already has (DESIGN §8.2), its link and the line said afterwards (§8.4):
-// in the `steps` chunk. What the card does is app/oldMount.ts; its words are app/copy/oldMount.ts.
-import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
+// The card that removes the connectors a part already has (DESIGN §8.2), its link, and the seat card's lines (§8.4):
+// what skadify removed, and what its scan found. In the `steps` chunk. What the card does is app/oldMount.ts, what the
+// scan does app/foundMount.ts; their words are app/copy/oldMount.ts.
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Controller } from '../../app/controller';
 import { BOARD_BETA } from '../../app/copy/board';
 import { G_CANCEL } from '../../app/copy/guided';
 import * as C from '../../app/copy/oldMount';
+import { foundMountOf, foundOf } from '../../app/foundMount';
+import { guidedFlags } from '../../app/guided';
 import { oldMountOf } from '../../app/oldMount';
+import { exampleOf } from '../../app/side';
 import type { AppState, RemovalState } from '../../app/store';
+import type { FoundMount } from '../../rpc/protocol';
 import { Card, Go, Key } from '../GuidedParts';
 import { usePointerVerb } from '../usePointer';
 
@@ -23,9 +28,10 @@ function onChipKey(e: KeyboardEvent): void {
 
 /**
  * The marking card: the list of surfaces as chips, the status line, "Remove them", and Cancel while it removes. A click
- * on the part reaches `markAt` through the view (App's service).
+ * on the part reaches `markAt` through the view (App's service). `found`: what the scan found on this part, which names
+ * the extra chip while it is that surface.
  */
-export function OldMountCard({ removal, controller }: { removal: RemovalState; controller: Controller }) {
+export function OldMountCard({ removal, found, controller }: { removal: RemovalState; found?: FoundMount | null; controller: Controller }) {
   const mount = oldMountOf(controller);
   const verb = usePointerVerb();
   const { surfaces, picked, selected, working, failed, preview } = removal;
@@ -92,7 +98,7 @@ export function OldMountCard({ removal, controller }: { removal: RemovalState; c
               onClick={() => mount.select(id)}
             >
               {/* The radio mark tells the checked chip from a hovered or focused one without colour. */}
-              <span aria-hidden="true">{selected === id ? '●' : '○'}</span> {id === 'picked' ? C.OLD_MOUNT_PICKED : C.surfaceName(id)}
+              <span aria-hidden="true">{selected === id ? '●' : '○'}</span> {id !== 'picked' ? C.surfaceName(id) : found && picked === found.surface ? C.OLD_MOUNT_FOUND : C.OLD_MOUNT_PICKED}
             </button>
           ))}
         </div>
@@ -106,11 +112,14 @@ export function OldMountCard({ removal, controller }: { removal: RemovalState; c
   );
 }
 
-/** The link that opens the card, on the seat card's detour and on the pick-side card, once a side was found. */
+/**
+ * The link that opens the card, on the seat card's detour and on the pick-side card, once a side was found. The card
+ * opens on what skadify found, when the scan of this part has found something.
+ */
 export function OldMountLink({ state, controller }: { state: AppState; controller: Controller }) {
   if (!state.back?.candidates.length) return null;
   return (
-    <button type="button" class="g-link" data-testid="g-old-mount-link" disabled={state.busy !== null} onClick={() => oldMountOf(controller).start()}>
+    <button type="button" class="g-link" data-testid="g-old-mount-link" disabled={state.busy !== null} onClick={() => oldMountOf(controller).start(foundOf(state)?.surface)}>
       {C.OLD_MOUNT_LINK}
     </button>
   );
@@ -124,7 +133,7 @@ export function OldMountLink({ state, controller }: { state: AppState; controlle
 export function RemovedNote({ state, controller }: { state: AppState; controller: Controller }) {
   const mount = oldMountOf(controller);
   return (
-    <p class="g-help g-removed" data-testid="g-removed">
+    <p class="g-help g-note" data-testid="g-removed">
       {C.REMOVED_LINE}{' '}
       {state.restore && (
         <button type="button" class="g-link" data-testid="g-put-back" disabled={state.busy !== null} onClick={() => void mount.putBack()}>
@@ -132,5 +141,61 @@ export function RemovedNote({ state, controller }: { state: AppState; controller
         </button>
       )}
     </p>
+  );
+}
+
+/**
+ * The seat card's notes (§8.4): the line after a removal, and what the scan found on the part shown (app/foundMount.ts),
+ * with the link that opens the marking card on it. This component asks for the scan, once per part, and "Looks good!"
+ * waits for its end.
+ *
+ * The found line is one inline element, there from the first render and empty until there is something to say, so it
+ * adds no height before. It looks like the help line and is not one (`.g-help` stays the card's one help line). Its
+ * sentence: by the find's tier; after a removal that left connectors one sentence for either tier ("found … already
+ * has" under "removed the old connectors" would read as a contradiction); while a scan takes long, that skadify is
+ * checking. The find carries the Beta mark, as the marking card does: after a space, so the sentence wraps whole and
+ * reads apart from it, and inside the sentence's element, so it is announced with it. That element is a live region
+ * only on a note first drawn before the scan ended, so its arrival is announced; one drawn with the answer in hand is
+ * read with the card, as the removed line is. The link is left out where it would be a second one or a dead one: on
+ * the detour and when no hook fits (the bar has the link that opens the same card), and on a part with no listed side
+ * (the card does not open there).
+ */
+export function SeatNote({ state, controller }: { state: AppState; controller: Controller }) {
+  const scans = foundMountOf(controller);
+  // "Checking…" comes and goes by the scan's own clock, not by the store. Watched from before the scan is asked for,
+  // in the same commit: a page too busy to run a later effect within the scan's first 300 ms still draws it.
+  const [, draw] = useState(0);
+  useLayoutEffect(() => scans.watch(() => draw((n) => n + 1)), []);
+  useLayoutEffect(() => scans.want());
+  const found = foundOf(state);
+  const live = useRef(false);
+  if (found === undefined) live.current = true;
+  const removed = Boolean(state.model?.removed);
+  const example = exampleOf(state, controller.example());
+  // The bar has its own link: the detour's, shown too when the example is ready and no hook fits (ui/Guided.tsx).
+  const inBar = guidedFlags().fixing || (example?.status === 'ready' && (example.place?.result.suggestions.length ?? 0) === 0);
+  return (
+    <>
+      {removed && <RemovedNote state={state} controller={controller} />}
+      <span class="g-note g-found" data-testid="g-found" data-found={found === undefined ? undefined : (found?.tier ?? 'none')}>
+        <span role={live.current ? 'status' : undefined}>
+          {found ? (removed ? C.FOUND_STILL : found.tier === 'sure' ? C.FOUND_SURE : C.FOUND_MAYBE) : found === undefined && scans.checking() ? C.FOUND_CHECKING : ''}
+          {found && (
+            <>
+              {' '}
+              <span class="g-beta">{BOARD_BETA}</span>
+            </>
+          )}
+        </span>
+        {found && !inBar && Boolean(state.back?.candidates.length) && (
+          <>
+            {' '}
+            <button type="button" class="g-link" data-testid="g-found-show" disabled={state.busy !== null} onClick={() => oldMountOf(controller).start(found.surface)}>
+              {C.FOUND_SHOW}
+            </button>
+          </>
+        )}
+      </span>
+    </>
   );
 }

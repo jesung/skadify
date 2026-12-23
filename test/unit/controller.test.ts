@@ -687,7 +687,8 @@ class FakeGeomWorker implements WorkerLike {
       'build.removal': () => {
         throw new AppError('internal', 'Not used by the controller yet.');
       },
-      // Finding a part's own connectors (§8.1) has no caller on the main thread yet (R1b2).
+      // Finding a part's own connectors (§8.1) is never the controller's call: the steps chunk asks the client for it
+      // (app/foundMount.ts; foundMount.test).
       'analyze.mounts': () => {
         throw new AppError('internal', 'Not used by the controller yet.');
       },

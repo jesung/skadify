@@ -1,8 +1,8 @@
 // The flat surface a part's old connectors stand on (DESIGN §8.3): the wall under a picked triangle, fitted so that a
 // cut on its plane shaves none of it, and the card's list of walls with something sticking out of them. Pure and
-// paced, no manifold-3d. Not detection: what is to run unasked is analysis/detectMount.ts (§8.1; nothing calls it
-// until R1b2), which shares the list's binning (`wallLevels`) and fits what it finds with `surfaceAt`. Every answer is
-// previewed before a cut.
+// paced, no manifold-3d. Not detection: what runs unasked is analysis/detectMount.ts (§8.1; asked for the part the
+// seat card shows by app/foundMount.ts), which shares the list's binning (`wallLevels`) and fits what it finds with
+// `surfaceAt`. Every answer is previewed before a cut.
 import { adjacency } from '../geom/adjacency';
 import { triNormal } from '../geom/contact';
 import { PACE_EVERY, type Pace } from '../geom/pace';

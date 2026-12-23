@@ -1,11 +1,10 @@
 # Release notes
 
-## 1.1.0 (not released yet)
+## 1.1.0
 
-The version number changes to 1.1.0 when finding connectors without being shown (TODO R1b) goes to main.
-
-- **Replace the connectors a part came with.** Point at the surface they stand on; skadify shows what it will take
-  off, removes it and adds its own. Beta.
+- **Replace the connectors a part came with.** skadify notices the SKÅDIS-style connectors a part already has and says
+  so when it shows how the part hangs. "Show what would come off" marks them in red, and nothing is removed until you
+  press "Remove them". For any other kind of connector, point at the surface they stand on. Beta.
 
 ## 1.0.0
 

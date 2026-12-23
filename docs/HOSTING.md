@@ -156,6 +156,26 @@ Nothing here touches a repository before step 5, and only the owner says go.
 12. **Feedback**: the repository is public from step 5d. Check that the site's Feedback link opens the new
     repository's issue form.
 
+This checklist is the 1.0.0 release's own. What every release since has after it, for each feature it brings, is the
+next section: the feature goes out marked Beta, and the owner's check on the live site takes the mark off.
+
+## After a release: verify live, then a patch bump
+
+The standing process since 1.1.0 (owner, 2026-12-23; DESIGN §13's third rule). A new feature can only be tested for
+real on the live site, so it goes out marked Beta, and losing the mark is a release step of its own:
+
+1. A feature the owner has not yet verified on skadify.app lands with the **Beta** mark on what the user sees of it,
+   and its lines in `RELEASE-NOTES.md` and on the help page say Beta. `TODO.md` holds one line per feature awaiting
+   the owner's live check.
+2. The owner **verifies the feature on skadify.app**, with real files, once its deploy is live (the footer's version
+   line names the commit).
+3. A small landing then **removes that feature's Beta mark** (the mark on screen, the help page's and the README's
+   word) and **bumps the patch number** (1.1.0 → 1.1.1) in `package.json` and `package-lock.json` (both places), with
+   one line under a new heading in `RELEASE-NOTES.md` and the feature's line struck from `TODO.md`. The item under the
+   earlier heading keeps its "Beta.": it says what that version was, and the new heading's line says the feature is
+   verified. Nothing else rides in that landing.
+4. After its deploy the footer reads the new version: the mark is gone for visitors from that version on.
+
 ## Rollback
 
 What was live before 1.0.0 is dd9c7dd. Two ways back, in order of preference:

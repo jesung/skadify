@@ -27,8 +27,10 @@ const PREFETCH_REL = /dns-prefetch|preconnect|prefetch|prerender/i;
 // gzip level 9, 1 KB = 1000 bytes; a file's size is its own gzip size.
 // A page's size: its module script, every chunk that script imports statically (transitively) and its
 // stylesheets. Every HTML file in dist/ needs an entry here (DESIGN §3.4).
-// index.html: 70 (owner decision 44: 75 while the nine-step panels were in the first load, until GF1 took them out).
-const PAGE_BUDGET_KB = { 'index.html': 70, 'privacy/index.html': 30, 'help/index.html': 30, 'fit-test/index.html': 35 };
+// index.html: 75 (owner, 2026-12-23, with R1b2: 0.3 KB of room under 70 was bending plans; the rule that a later
+// step's code lives in the steps chunk stays). Before it 70, since GF1 took the nine-step panels out of the first load
+// (owner decision 44: 75 while they were in it).
+const PAGE_BUDGET_KB = { 'index.html': 75, 'privacy/index.html': 30, 'help/index.html': 30, 'fit-test/index.html': 35 };
 // viewer, steps: the chunk plus what it imports that index.html does not already load; geom.worker: its chunk.
 const CHUNK_BUDGET_KB = { viewer: 250, steps: 40, 'geom.worker': 340, sampleShapes: 4 };
 // The site's address: the pages' canonical links and the sitemap use it (each URL is also in tools/url-allowlist.txt).

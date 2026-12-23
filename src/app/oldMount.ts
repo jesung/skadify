@@ -125,10 +125,13 @@ export class OldMount {
   }
 
   /**
-   * The link: opens the card, lists the surfaces with something standing on them, selects the first and previews it.
-   * No effect unless a ready model with at least one side is on screen, nothing is in flight and no card is open.
+   * The link: opens the card, lists the surfaces with something standing on them, selects one and previews it. With
+   * `found`, the surface the scan found (app/foundMount.ts), the card opens on it: on its chip when the list has it,
+   * previewed at the row's own plane, else on the extra chip at the found plane, as a click on the part chooses
+   * (`markAt`). Without it, on the first row. No effect unless a ready model with at least one side is on screen,
+   * nothing is in flight and no card is open.
    */
-  start(): void {
+  start(found?: MarkedSurface): void {
     const s = this.host.store.get();
     if (s.phase !== 'ready' || s.busy !== null || !s.model || !s.back?.candidates.length || s.removal) return;
     const n = (this.since = ++this.seq);
@@ -138,9 +141,11 @@ export class OldMount {
     this.run(async () => {
       try {
         const surfaces = await this.ask(n, 'analyze.surfaces', {});
-        const first = surfaces[0];
-        if (!first) this.done(n, { surfaces });
-        else if (this.write(n, { surfaces, selected: 0, plane: first.plane, working: 'preview' })) await this.preview(n, first.plane);
+        const listed = found ? surfaces.findIndex((row) => samePlane(row.plane, found.plane)) : 0;
+        const row = surfaces[listed];
+        const patch: Partial<RemovalState> | null = row ? { selected: listed, plane: row.plane } : found ? { selected: 'picked', picked: found, plane: found.plane } : null;
+        if (!patch?.plane) this.done(n, { surfaces });
+        else if (this.write(n, { surfaces, ...patch, working: 'preview' })) await this.preview(n, patch.plane);
       } catch (e) {
         this.fail(n, e, true);
       }

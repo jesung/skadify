@@ -13,6 +13,7 @@ import { BUILD_FAILURE, EXPORT_FAILED_SHORT, EXPORT_FORMAT_LABEL, NO_LAYOUT, WEI
 import { USE_ANSWER, USE_QUESTION } from '../app/copy/use';
 import * as G from '../app/copy/guidedLater';
 import { DOWNLOAD_REMOVED } from '../app/copy/oldMount';
+import { foundOf } from '../app/foundMount';
 import { DeviceNote } from './DeviceNote';
 import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
 import { GuidedTips } from './GuidedTips';
@@ -60,7 +61,7 @@ export function GuidedLater({
   const { mount, place, busy, use } = state;
   let body: ComponentChildren = null;
   if (screen === 'old-mount') {
-    if (state.removal) body = <OldMountCard removal={state.removal} controller={controller} />;
+    if (state.removal) body = <OldMountCard removal={state.removal} found={foundOf(state)} controller={controller} />;
   } else if (screen === 'use') {
     const pick = (answer: Use): void => {
       // Another answer than the one the hooks were picked for: they are picked again for it.

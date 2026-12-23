@@ -6,6 +6,8 @@ import { REMEMBER_OFF, SETTINGS_KEY } from '../src/app/settings.ts';
 import { dropFile, openGuided, openModelDrawer, pickBoardCard, viewerReady, workspace } from './helpers.ts';
 
 const FAKE_F3D = readFileSync(new URL('../test/fixtures/static/fake.f3d', import.meta.url));
+/** package.json's version: the number the build writes into the header (tools/build-info.ts; version.test). */
+const { version: VERSION } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 
 const FOOTER = 'skadify runs entirely in your browser. Nothing you open here is uploaded.';
 const PAGES = [
@@ -20,8 +22,9 @@ const PAGES = [
  */
 async function expectHeaderExtras(page: Page): Promise<void> {
   const version = page.getByTestId('header-version');
-  await expect(version).toHaveText(/^v\d+\.\d+\.\d+$/);
-  await expect(version).toHaveAttribute('title', /^Version \d+\.\d+\.\d+ \(([0-9a-f]{7}(\+dirty)?|unknown)\)$/);
+  expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+  await expect(version).toHaveText(`v${VERSION}`);
+  await expect(version).toHaveAttribute('title', new RegExp(`^Version ${VERSION.replaceAll('.', '\\.')} \\(([0-9a-f]{7}(\\+dirty)?|unknown)\\)$`));
   const brand = await page.getByTestId('wordmark').boundingBox();
   const at = await version.boundingBox();
   // Beside the wordmark, on its line, at the left.
