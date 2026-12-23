@@ -186,7 +186,9 @@ What was live before 1.0.0 is dd9c7dd. Two ways back, in order of preference:
 - **What the public tree leaves out**: `docs/research/` and everything under `.mergereceipt/` but `config.json`
   (`--public`, step 6). mergereceipt is published (PyPI 1.1.0, https://mergereceipt.com), so a cloner who installs it
   gets a working loop from `config.json` (checked: `mergereceipt status` runs in a checkout of the `--public` commit);
-  `checks/` and `receipts/` are the private working history. `docs/launch/`, `AGENTS.md`, `CLAUDE.md`, `TODO.md` and
+  `checks/` and `receipts/` are the private working history. Since 2026-12-23 they are also git-ignored (owner: "leave out the
+  check records"), so work in the public repository after the launch does not commit them; AGENTS.md's "commit with
+  the staged receipt" then means the work alone. `docs/launch/`, `AGENTS.md`, `CLAUDE.md`, `TODO.md` and
   `.mergereceipt/config.json` stay. What now points at nothing in the public tree: DESIGN's citations of
   `docs/research/…`, and the source comments and notes that cite it (`src/app/copy/printadvice.ts`, `remember.ts`,
   `src/build/printOrient.ts`, `src/systems/skadis.ts`'s `lipT` and `coreHole` notes,
