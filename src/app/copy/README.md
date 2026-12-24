@@ -142,6 +142,14 @@ a listener.
   (`BOARD_T_REFUSED`, `copy/boardThickness.ts`). Leaving 5 mm is asked in the pop-up
   (`src/ui/BoardThicknessAsk.tsx`). A thickness that is not 5 mm is named with `boardTBuilt` in
   `class="card-warning" role="note"` wherever a build is named. All of it is in the `steps` chunk.
+- A remembered thickness is asked about again once per load of the page (L4c2b; owner, 2026-12-24: "Use it, ask
+  again, with the option to dismiss this popup"), by the one host `<BoardThicknessAgain />`
+  (`src/ui/BoardThicknessAgain.tsx`, rendered by `GuidedLater` beside its card), over the first card that names it.
+  Give a card the line only through `GuidedLater`'s `thickNote()`, which is what tells the host the card names it. The
+  pop-up adjusts nothing by opening or closing; only "Use the standard 5 mm" changes the thickness. "Don't ask me
+  again on this device" is its own stored item, `thicknessAsk`, named "thickness question off" in the paragraph; it
+  stands only beside the thickness it was pressed for, and every `applyBoardThickness` clears it. Do not add a second
+  host, and never one inside a `Panel` (hidden, not unmounted: `showModal()` under a hidden ancestor).
 
 The "Did you know?" tips (owner decisions 29, 58 and 72; `src/ui/GuidedTips.tsx`, `copy/tips.ts`) are on the after
 card, in the `steps` chunk; their rules are in `styles/guidedLater.css`, with the later cards'.

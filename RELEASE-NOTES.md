@@ -12,7 +12,9 @@
   pop-up: measure your board, and only 5 mm hooks have been printed and tried. The hooks card, the download card, Fit
   and the fit test then say "Not the standard board: built for a board 4 mm thick." It is remembered on this device
   with your other choices (named "board thickness", listed on the Privacy page, gone with Forget) and is in use, and
-  said, on your next visit; Reset goes back to 5 mm. The fit test on the fit-test page is still for a 5 mm board.
+  said, on your next visit; Reset goes back to 5 mm. On your next visit it asks once whether your board is still that
+  thick. “Don’t ask me again on this device” turns that question off until you change the thickness or press Forget.
+  The fit test on the fit-test page is still for a 5 mm board.
   Checked by geometry only; no hook has been printed for a board that is not 5 mm.
 
 ## 1.0.0

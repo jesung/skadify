@@ -47,3 +47,16 @@ export const boardTAskLines = (v: number): readonly string[] => [
 ];
 export const boardTAskUse = (v: number): string => `Build for a ${mm(v)} board`;
 export const BOARD_T_ASK_KEEP = `Keep the standard ${mm(BOARD_T.default)}`;
+
+// The pop-up of a return visit with a remembered thickness (L4c2b; owner, 2026-12-24: "Use it, ask again").
+export const boardTAgainTitle = (v: number): string => `Still a ${mm(v)} board?`;
+/** Its first line, then the typed pop-up's second and third. */
+export const boardTAgainLines = (v: number): readonly string[] => [
+  `Last time you set a board ${mm(v)} thick, and it is in use again. A SKÅDIS board is ${mm(BOARD_T.default)} thick.`,
+  ...boardTAskLines(v).slice(1),
+];
+export const boardTAgainKeep = (v: number): string => `Keep ${mm(v)}`;
+export const BOARD_T_AGAIN_STANDARD = `Use the standard ${mm(BOARD_T.default)}`;
+export const BOARD_T_AGAIN_NEVER = 'Don’t ask me again on this device';
+/** "Don't ask" could not be stored: the record went meanwhile, or the write failed. */
+export const boardTAgainUnsaved = (v: number): string => `That could not be saved on this device. ${mm(v)} stays in use for this visit.`;

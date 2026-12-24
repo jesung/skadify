@@ -13,6 +13,10 @@ describe('remembering copy (owner decision 28)', () => {
     expect(deviceRemembered(['board', 'fit', 'use'].map((k) => STORED_WORD[k] ?? k))).toBe('Your choices are remembered here too (board, fit, use).');
     // L4c2: the stored board thickness is named in the paragraph's words.
     expect(deviceRemembered(['board', 'fit', 'thickness'].map((k) => STORED_WORD[k] ?? k))).toBe('Your choices are remembered here too (board, fit, board thickness).');
+    // L4c2b: and its "Don't ask me again on this device".
+    expect(deviceRemembered(['board', 'fit', 'thickness', 'thicknessAsk'].map((k) => STORED_WORD[k] ?? k))).toBe(
+      'Your choices are remembered here too (board, fit, board thickness, thickness question off).',
+    );
     expect(DEVICE_WILL_REMEMBER).toBe('Your choices will be remembered here.');
     expect(DEVICE_NOT_REMEMBERED).toBe('Your choices are not remembered.');
     expect(REMEMBER_OFF_LINE).toBe('Not remembered on this device.');

@@ -6,6 +6,7 @@
 //   { board?: 'skadis' | 'multiboard' | 'opengrid',
 //     fit?:   { [board]: { value: number, testedOn: 'YYYY-MM-DD' | null, spacing?: number } },
 //     thickness?: number,                   // the Skadis board's thickness, mm, when it is not the standard 5 (L4c2)
+//     thicknessAsk?: 'off',                 // "Don't ask me again on this device", for that thickness (L4c2b)
 //     use?:   'pulled-often' | 'stays-put' | 'light-moved',
 //     tips?:  'off',                        // "Don't show tips again" (owner, 2026-12-17)
 //     changed: 'YYYY-MM-DD' }                 // the local day of the last change, for the 12-month limit
@@ -63,6 +64,7 @@
 //
 // `thickness` is its own item beside `fit` (only Skadis has one): 3 to 6 mm, to 0.01 mm, never 5 (the standard board
 // is stored as absent). A value that is anything else is dropped on read and on write, never moved into range.
+// `thicknessAsk` stands only beside a `thickness`: without one it is dropped on read and on write.
 //
 // This module imports nothing, so the e2e tests can import it without the registry or a DOM.
 
@@ -89,6 +91,8 @@ export interface Settings {
   fit?: Partial<Record<BoardId, BoardFit>>;
   /** The Skadis board's thickness as the user set it, mm (L4c2; see the header); absent for the standard 5. */
   thickness?: number;
+  /** "Don't ask me again on this device" for the stored thickness (L4c2b); absent while the return visit asks. */
+  thicknessAsk?: 'off';
   use?: Use;
   /** "Don't show tips again" in the after card's Did you know? (owner, 2026-12-17; decision 72); absent while tips show. */
   tips?: 'off';
@@ -102,14 +106,14 @@ export const KEEP_MONTHS = 12;
 
 /** The keys allowed at each level of the stored JSON. `marker` is the whole of REMEMBER_OFF's keys. */
 export const ALLOWED_KEYS = {
-  top: ['board', 'fit', 'thickness', 'use', 'tips', 'changed'],
+  top: ['board', 'fit', 'thickness', 'thicknessAsk', 'use', 'tips', 'changed'],
   marker: ['remember'],
   fit: BOARD_IDS,
   boardFit: ['value', 'testedOn', 'spacing'],
 } as const;
 
 /** The settings themselves, in the stored order: ALLOWED_KEYS.top without the record's `changed` day. */
-const SETTING_KEYS = ['board', 'fit', 'thickness', 'use', 'tips'] as const satisfies ReadonlyArray<keyof Settings>;
+const SETTING_KEYS = ['board', 'fit', 'thickness', 'thicknessAsk', 'use', 'tips'] as const satisfies ReadonlyArray<keyof Settings>;
 
 /** The range of a board's fit value (see the header): Skadis hook width in mm, else Slot fit in percent. */
 export const FIT_RANGE: Readonly<Record<BoardId, { min: number; max: number }>> = {
@@ -186,6 +190,7 @@ export function sanitizeSettings(v: unknown): Settings {
   // 3, 6 and 5 are `BOARD_T`'s min, max and default (app/boardThickness.ts; a unit test keeps them equal).
   const t = v.thickness;
   if (typeof t === 'number' && t >= 3 && t <= 6 && t !== 5 && Math.round(t * 100) / 100 === t) out.thickness = t;
+  if (out.thickness && v.thicknessAsk === 'off') out.thicknessAsk = 'off';
   if (isUse(v.use)) out.use = v.use;
   if (v.tips === 'off') out.tips = 'off';
   return out;
@@ -228,7 +233,7 @@ export function serializeSettings(settings: Settings, changed: string): string {
   const fit = s.fit
     ? Object.fromEntries(BOARD_IDS.flatMap((b) => (s.fit?.[b] ? [[b, { value: s.fit[b].value, testedOn: s.fit[b].testedOn, spacing: s.fit[b].spacing }]] : [])))
     : undefined;
-  return JSON.stringify({ board: s.board, fit, thickness: s.thickness, use: s.use, tips: s.tips, changed: isDay(changed) ? changed : undefined });
+  return JSON.stringify({ board: s.board, fit, thickness: s.thickness, thicknessAsk: s.thicknessAsk, use: s.use, tips: s.tips, changed: isDay(changed) ? changed : undefined });
 }
 
 /** The last day a record changed on `changed` is kept: KEEP_MONTHS calendar months on (29 Feb + 12 → 1 Mar). */
@@ -372,7 +377,7 @@ export type SettingsPatch = { [K in keyof Omit<Settings, 'fit'>]?: Settings[K] |
 
 function merged(base: Settings, patch: SettingsPatch, fit?: { board: BoardId; fit: BoardFit | undefined }): Settings {
   const next: Settings = { ...base, fit: base.fit ? { ...base.fit } : undefined };
-  for (const key of ['board', 'thickness', 'use', 'tips'] as const) {
+  for (const key of ['board', 'thickness', 'thicknessAsk', 'use', 'tips'] as const) {
     if (key in patch) (next as Record<string, unknown>)[key] = patch[key];
   }
   if (fit) {

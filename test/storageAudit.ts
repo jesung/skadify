@@ -25,11 +25,14 @@ function schemaProblems(parsed: unknown): string[] {
   }
   const problems = keysProblems(parsed, ALLOWED_KEYS.top, 'the settings');
   if (problems.length > 0 || typeof parsed !== 'object' || parsed === null) return problems;
-  const { board, use, fit, thickness, tips, changed } = parsed as Record<string, unknown>;
+  const { board, use, fit, thickness, thicknessAsk, tips, changed } = parsed as Record<string, unknown>;
   const scalars = [
     board !== undefined && typeof board !== 'string' && 'board is not a string',
     use !== undefined && typeof use !== 'string' && 'use is not a string',
     thickness !== undefined && typeof thickness !== 'number' && 'thickness is not a number',
+    thicknessAsk !== undefined && thicknessAsk !== 'off' && 'thicknessAsk is not "off"',
+    // "Don't ask" stands only beside the thickness it was pressed for (L4c2b).
+    thicknessAsk !== undefined && typeof thickness !== 'number' && 'thicknessAsk has no thickness',
     tips !== undefined && tips !== 'off' && 'tips is not "off"',
     changed !== undefined && typeof changed !== 'string' && 'changed is not a string',
   ].filter((p): p is string => p !== false);

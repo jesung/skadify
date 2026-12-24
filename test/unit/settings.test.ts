@@ -148,7 +148,32 @@ describe('settings schema', () => {
     expect(parseSettings(raw)).toEqual({ settings, ok: true, changed: DAY });
     // Alone, it is a record.
     expect(parseSettings(serializeSettings({ thickness: 4 }, DAY))).toEqual({ settings: { thickness: 4 }, ok: true, changed: DAY });
-    expect([...ALLOWED_KEYS.top]).toEqual(['board', 'fit', 'thickness', 'use', 'tips', 'changed']);
+    expect([...ALLOWED_KEYS.top]).toEqual(['board', 'fit', 'thickness', 'thicknessAsk', 'use', 'tips', 'changed']);
+  });
+
+  it('round-trips "don\'t ask" beside the thickness, after it in the stored order (L4c2b)', () => {
+    const settings = { board: 'skadis', fit: { skadis: { value: 4.6, testedOn: '2026-12-16' } }, thickness: 4.83, thicknessAsk: 'off', use: 'pulled-often', tips: 'off' } as const;
+    const raw = serializeSettings(settings, DAY);
+    expectOnlyAllowedKeys(raw);
+    expect(Object.keys(JSON.parse(raw) as object)).toEqual(['board', 'fit', 'thickness', 'thicknessAsk', 'use', 'tips', 'changed']);
+    expect(parseSettings(raw)).toEqual({ settings, ok: true, changed: DAY });
+    expect(parseSettings(serializeSettings({ thickness: 4, thicknessAsk: 'off' }, DAY))).toEqual({ settings: { thickness: 4, thicknessAsk: 'off' }, ok: true, changed: DAY });
+  });
+
+  it('drops "don\'t ask" on read and on write without a valid thickness, and for any value but off', () => {
+    // Without a thickness, or beside one the codec drops: the rest of the record stands.
+    for (const thickness of [undefined, 5, 2.9, 4.834, '4', null]) {
+      const record = { board: 'skadis', thickness, thicknessAsk: 'off', changed: DAY };
+      expect(parseSettings(JSON.stringify(record)).settings, String(thickness)).toEqual({ board: 'skadis' });
+      expect(JSON.parse(serializeSettings(record as never, DAY)), String(thickness)).toEqual({ board: 'skadis', changed: DAY });
+    }
+    // Alone it is no record at all.
+    expect(JSON.parse(serializeSettings({ thicknessAsk: 'off' }, DAY))).toEqual({ changed: DAY });
+    expect(sanitizeSettings({ thicknessAsk: 'off' })).toEqual({});
+    for (const thicknessAsk of ['on', 'OFF', true, false, 0, 1, null, ['off'], { off: true }, '']) {
+      expect(parseSettings(JSON.stringify({ thickness: 4, thicknessAsk, changed: DAY })).settings, String(thicknessAsk)).toEqual({ thickness: 4 });
+      expect(JSON.parse(serializeSettings({ thickness: 4, thicknessAsk } as never, DAY)), String(thicknessAsk)).toEqual({ thickness: 4, changed: DAY });
+    }
   });
 
   it('keeps a thickness of 3 to 6 mm to 0.01 mm, never 5; anything else is dropped on read and on write, never moved into range', () => {
@@ -345,6 +370,48 @@ describe('createSettingsStore', () => {
     expect(store.storedKeys()).toEqual(['board', 'fit', 'use', 'tips']);
   });
 
+  it('stores "don\'t ask" beside the thickness: named after it, kept by a fit change, gone with the thickness (L4c2b)', () => {
+    const s = new MemoryStorage();
+    const store = createSettingsStore(s, null);
+    // Without a thickness it is not stored.
+    expect(store.update({ board: 'skadis', thicknessAsk: 'off' })).toBe('saved');
+    expect(stored(s)).toEqual({ board: 'skadis' });
+    store.update({ thickness: 4, thicknessAsk: 'off', use: 'stays-put', tips: 'off' });
+    store.setFit('skadis', { value: 4.6, testedOn: null });
+    expect(store.storedKeys()).toEqual(['board', 'fit', 'thickness', 'thicknessAsk', 'use', 'tips']);
+    expect(stored(s)).toEqual({ board: 'skadis', fit: { skadis: { value: 4.6, testedOn: null } }, thickness: 4, thicknessAsk: 'off', use: 'stays-put', tips: 'off' });
+    expectOnlyAllowedKeys(s.getItem(SETTINGS_KEY) ?? '');
+    // Another item's change keeps it.
+    store.update({ use: 'light-moved' });
+    expect(stored(s)).toMatchObject({ thickness: 4, thicknessAsk: 'off' });
+    // The thickness removed: the flag goes with it, though the patch did not name it.
+    expect(store.update({ thickness: undefined })).toBe('saved');
+    expect(store.storedKeys()).toEqual(['board', 'fit', 'use', 'tips']);
+    expect(stored(s)).toEqual({ board: 'skadis', fit: { skadis: { value: 4.6, testedOn: null } }, use: 'light-moved', tips: 'off' });
+  });
+
+  it('"don\'t ask" goes with the rest: Forget, the switch, and the 12-month limit', () => {
+    const s = new MemoryStorage();
+    const store = createSettingsStore(s, null);
+    store.update({ thickness: 4, thicknessAsk: 'off' });
+    expect(store.settings).toEqual({ thickness: 4, thicknessAsk: 'off' });
+    expect(store.forget()).toBe('forgotten');
+    expect(s.getItem(SETTINGS_KEY)).toBeNull();
+    expect(store.settings).toEqual({});
+    store.update({ thickness: 4, thicknessAsk: 'off' });
+    expect(setRemembering(false, s)).toBe('off');
+    expect(s.getItem(SETTINGS_KEY)).toBe(REMEMBER_OFF);
+    expect(store.storedKeys()).toEqual([]);
+    expect(store.update({ thicknessAsk: 'off' })).toBe('off');
+    expect(s.getItem(SETTINGS_KEY)).toBe(REMEMBER_OFF);
+    const old = new MemoryStorage();
+    old.data.set(SETTINGS_KEY, serializeSettings({ thickness: 4, thicknessAsk: 'off' }, '2025-12-17'));
+    const late = createSettingsStore(old, null, () => at(DAY));
+    expect(late.loadStatus).toBe('expired');
+    expect(late.settings).toEqual({});
+    expect(old.getItem(SETTINGS_KEY)).toBeNull();
+  });
+
   it('the thickness goes with the rest: Forget, the switch, and the 12-month limit', () => {
     const s = new MemoryStorage();
     const store = createSettingsStore(s, null);
@@ -445,6 +512,14 @@ describe('storageProblems (Flow A’s oracle)', () => {
     expect(storageProblems({ [SETTINGS_KEY]: '{"thickness":"4"}' }, forbidden)).toEqual(['thickness is not a number']);
     expect(storageProblems({ [SETTINGS_KEY]: '{"thickness":{"mm":4}}' }, forbidden)).toEqual(['thickness is not a number']);
     expect(storageProblems({ [SETTINGS_KEY]: '{"boardT":4}' }, forbidden)).toEqual(['the settings has the key "boardT"']);
+    // L4c2b: "don't ask" is 'off' beside a numeric thickness, or absent.
+    store.update({ thicknessAsk: 'off' });
+    expect(JSON.parse(s.getItem(SETTINGS_KEY) ?? '{}')).toMatchObject({ thickness: 4.83, thicknessAsk: 'off' });
+    expect(storageProblems(Object.fromEntries(s.data), forbidden)).toEqual([]);
+    expect(storageProblems({ [SETTINGS_KEY]: '{"thickness":4,"thicknessAsk":"on"}' }, forbidden)).toEqual(['thicknessAsk is not "off"']);
+    expect(storageProblems({ [SETTINGS_KEY]: '{"thickness":4,"thicknessAsk":true}' }, forbidden)).toEqual(['thicknessAsk is not "off"']);
+    expect(storageProblems({ [SETTINGS_KEY]: '{"thicknessAsk":"off"}' }, forbidden)).toEqual(['thicknessAsk has no thickness']);
+    expect(storageProblems({ [SETTINGS_KEY]: '{"thickness":"4","thicknessAsk":"off"}' }, forbidden)).toEqual(['thickness is not a number', 'thicknessAsk has no thickness']);
   });
 
   it('passes the tips’ tips: off (Don’t show tips again, owner decision 72), and flags any other value', () => {

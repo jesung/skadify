@@ -1,8 +1,9 @@
 // The board thickness as the control reads, asks about and applies it (L4c2): nothing typed is changed, a value is
-// refused or used exactly; leaving the standard is asked; an applied value is remembered.
+// refused or used exactly; leaving the standard is asked; an applied value is remembered. L4c2b: a remembered one is
+// asked about again once per visit, unless "don't ask" stands for that value.
 import { describe, expect, it } from 'vitest';
 import { BOARD_T } from '../../src/app/boardThickness';
-import { applyBoardThickness, asksFor, readBoardT } from '../../src/app/boardThicknessAsk';
+import { applyBoardThickness, asksAgain, asksFor, boardTConfirmed, neverAskAgain, neverAsked, readBoardT } from '../../src/app/boardThicknessAsk';
 import { Controller, type GeomClient } from '../../src/app/controller';
 import { createSettingsStore, REMEMBER_OFF, SETTINGS_KEY, today, type SaveStatus, type SettingsPatch, type StorageLike } from '../../src/app/settings';
 import { createStore, initialState, type AppState } from '../../src/app/store';
@@ -178,5 +179,100 @@ describe('applyBoardThickness', () => {
     expect(store.get().boardT).toBe(4);
     expect(store.get().model).not.toBeNull();
     expect(stored()).toBe(REMEMBER_OFF);
+  });
+
+  // L4c2b.
+  const record = (settings: Record<string, unknown>): string => JSON.stringify({ ...settings, changed: today() });
+
+  it('asksAgain: only for a thickness in use, on a card that names it, unconfirmed, with no "don\'t ask"', () => {
+    expect(asksAgain(4, true, false, false)).toBe(true);
+    expect(asksAgain(null, true, false, false)).toBe(false);
+    expect(asksAgain(4, false, false, false)).toBe(false);
+    expect(asksAgain(4, true, true, false)).toBe(false);
+    expect(asksAgain(4, true, false, true)).toBe(false);
+  });
+
+  it('boardTConfirmed: not by start-up restoring a thickness, by every applied value, never by a refused one, per controller', () => {
+    const { store, controller } = setup(loaded, record({ thickness: 4 }));
+    expect(boardTConfirmed(controller)).toBe(false);
+    controller.restoreFit();
+    expect(store.get().boardT).toBe(4);
+    expect(boardTConfirmed(controller)).toBe(false);
+    applyBoardThickness(controller, 45);
+    expect(boardTConfirmed(controller)).toBe(false);
+    const other = setup(loaded, record({ thickness: 4 }));
+    other.controller.restoreFit();
+    applyBoardThickness(controller, 4.5);
+    expect(boardTConfirmed(controller)).toBe(true);
+    expect(boardTConfirmed(other.controller)).toBe(false);
+    // Back to the standard confirms too.
+    applyBoardThickness(other.controller, 5);
+    expect(boardTConfirmed(other.controller)).toBe(true);
+  });
+
+  it('neverAsked: only for the value "don\'t ask" was pressed for, and not after Forget', () => {
+    const { controller, settings } = setup(loaded, record({ thickness: 4, thicknessAsk: 'off' }));
+    expect(neverAsked(controller, 4)).toBe(true);
+    expect(neverAsked(controller, 4.5)).toBe(false);
+    settings.forget();
+    expect(neverAsked(controller, 4)).toBe(false);
+    expect(neverAsked(setup(loaded, record({ thickness: 4 })).controller, 4)).toBe(false);
+  });
+
+  it('an applied thickness clears "don\'t ask": a new value keeps none, the standard leaves neither', () => {
+    const changed = setup(loaded, record({ board: 'skadis', thickness: 4, thicknessAsk: 'off' }));
+    changed.controller.restoreFit();
+    applyBoardThickness(changed.controller, 4.5);
+    expect(JSON.parse(changed.stored() ?? '{}')).toEqual({ board: 'skadis', thickness: 4.5, changed: today() });
+    expect(neverAsked(changed.controller, 4.5)).toBe(false);
+    const standard = setup(loaded, record({ board: 'skadis', thickness: 4, thicknessAsk: 'off' }));
+    standard.controller.restoreFit();
+    applyBoardThickness(standard.controller, 5);
+    expect(JSON.parse(standard.stored() ?? '{}')).toEqual({ board: 'skadis', changed: today() });
+  });
+
+  it('neverAskAgain: stored beside the thickness it was pressed for, named as stored, and the panels drawn again', () => {
+    const { store, controller, stored } = setup(loaded, record({ thickness: 4 }));
+    controller.restoreFit();
+    let calls = 0;
+    store.subscribe(() => calls++);
+    expect(neverAskAgain(controller, 4)).toBe(true);
+    expect(JSON.parse(stored() ?? '{}')).toEqual({ thickness: 4, thicknessAsk: 'off', changed: today() });
+    expect(controller.savedKeys()).toEqual(['thickness', 'thicknessAsk']);
+    expect(calls).toBeGreaterThan(0);
+    expect(neverAsked(controller, 4)).toBe(true);
+    expect(store.get().boardT).toBe(4);
+  });
+
+  it('neverAskAgain: nothing is written and it says so when that thickness is not the one stored', () => {
+    // Remembering off, nothing stored, and another value stored (with and without its own "don't ask").
+    for (const raw of [REMEMBER_OFF, undefined, record({ thickness: 4.5 }), record({ thickness: 4.5, thicknessAsk: 'off' })]) {
+      const { store, controller, stored } = setup({ ...loaded, boardT: 4 }, raw);
+      let calls = 0;
+      store.subscribe(() => calls++);
+      expect(neverAskAgain(controller, 4), String(raw)).toBe(false);
+      expect(stored(), String(raw)).toBe(raw ?? null);
+      expect(store.get().boardT).toBe(4);
+      expect(calls, String(raw)).toBeGreaterThan(0);
+    }
+  });
+
+  it('neverAskAgain: a write that fails is not saved, and the thickness stays in use for the visit', () => {
+    const store = createStore(loaded);
+    const controller = new Controller(store, () => client, () => {});
+    let raw: string | null = record({ thickness: 4 });
+    const storage: StorageLike = {
+      getItem: () => raw,
+      setItem: () => {
+        throw new DOMException('no', 'QuotaExceededError');
+      },
+      removeItem: () => void (raw = null),
+    };
+    controller.useSettings(createSettingsStore(storage, null));
+    controller.restoreFit();
+    expect(store.get().boardT).toBe(4);
+    expect(neverAskAgain(controller, 4)).toBe(false);
+    expect(store.get().boardT).toBe(4);
+    expect(controller.savedKeys()).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ import type { AppState, Use } from '../app/store';
 import { BUILD_FAILURE, EXPORT_FAILED_SHORT, EXPORT_FORMAT_LABEL, NO_LAYOUT, WEIGHT_UNTESTED } from '../app/strings';
 import { USE_ANSWER, USE_QUESTION } from '../app/copy/use';
 import * as G from '../app/copy/guidedLater';
+import { BoardThicknessAgain } from './BoardThicknessAgain';
 import { DeviceNote } from './DeviceNote';
 import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
 import { GuidedTips } from './GuidedTips';
@@ -67,6 +68,12 @@ export function GuidedLater({
         {boardTBuilt(thick)}
       </p>
     );
+  // Whether the card shown was given the line: the return visit's pop-up opens over such a card only (L4c2b).
+  let named = false;
+  const thickNote = (): typeof thickLine => {
+    named = true;
+    return thickLine;
+  };
   let body: ComponentChildren = null;
   if (screen === 'use') {
     const pick = (answer: Use): void => {
@@ -133,7 +140,7 @@ export function GuidedLater({
         <Card
           title={G.G_ALTS_TITLE}
           help={G.G_ALTS_HELP}
-          notes={thickLine}
+          notes={thickNote()}
           testId="g-alts"
           back={() => setAlts(false)}
           primary={<Go testId="g-hooks-good" disabled={attention !== null} onClick={() => controller.confirmHooks()} />}
@@ -157,16 +164,17 @@ export function GuidedLater({
       // After "I pull things out of it often", the lock-plug notes of the layout as it stands, while it has room (GF14).
       // The drawer's summary reads the same (ui/steps/steps.tsx), so the two cannot differ.
       const lockLine = use === 'often' ? lockLineNow(state, state.phase === 'ready' ? editView(state) : null) : null;
+      const thickHere = thickNote();
       body = (
         <Card
           title={G.hooksTitle(slots)}
           help={attention ?? G.hooksLine(layoutName(place.result, state.choice.system, picked), autoReason(picked, use))}
           attention={attention !== null}
           notes={
-            (lockLine !== null || thickLine !== null) && (
+            (lockLine !== null || thickHere !== null) && (
               <>
                 {lockLine !== null && <LockNotes line={lockLine} testId="g-hooks-lock" />}
-                {thickLine}
+                {thickHere}
               </>
             )
           }
@@ -224,7 +232,7 @@ export function GuidedLater({
         <Card
           title={summary ? G.G_READY : G.G_JOINING}
           help={`${G.G_AS_FILED} ${WEIGHT_UNTESTED}`}
-          notes={thickLine}
+          notes={thickNote()}
           testId="g-download"
           back={() => controller.openStep('hooks')}
           primary={
@@ -266,5 +274,10 @@ export function GuidedLater({
       />
     );
   }
-  return <>{body}</>;
+  return (
+    <>
+      {body}
+      <BoardThicknessAgain controller={controller} thick={thick} named={named} />
+    </>
+  );
 }

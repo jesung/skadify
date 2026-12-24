@@ -8,7 +8,7 @@ import { REMEMBER_OFF, SETTINGS_KEY } from '../src/app/settings.ts';
 import { binaryStl, binOnPlate } from '../test/fixtures/gen.ts';
 import { storageProblems } from '../test/storageAudit.ts';
 import { download, modelOf, objectNames } from './flowA/context.ts';
-import { answerUse, built, cardReady, dropTo, engineReady, inDrawer, layoutRuns, looksGood, openFit, openGuided, pickBoardCard, relaid, shot, toDownload, workspace } from './helpers.ts';
+import { answerUse, built, cardReady, dropFile, dropTo, engineReady, inDrawer, layoutRuns, looksGood, openFit, openGuided, pickBoardCard, relaid, seated, shot, toDownload, workspace } from './helpers.ts';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Today as the fit lines write it (`17 Dec`) and as it is stored (`2026-12-17`), in the browser's own time. */
@@ -456,10 +456,8 @@ async function returnVisit(page: Page, record: Record<string, unknown>): Promise
   await engineReady(page);
 }
 
-/** binOnPlate dropped and the cards answered as far as the hooks card, ready. */
-async function toHooksCard(page: Page, board: 'skadis' | 'opengrid' = 'skadis'): Promise<void> {
-  if (await page.getByTestId('g-board').isVisible()) await pickBoardCard(page, board);
-  await dropTo(page, { name: 'binOnPlate.stl', bytes: binaryStl(await binOnPlate()) });
+/** The cards answered as far as the hooks card, ready. */
+async function onToHooksCard(page: Page): Promise<void> {
   const guided = page.getByTestId('guided');
   for (let guard = 0; guard < 12; guard++) {
     const screen = await guided.getAttribute('data-screen');
@@ -467,10 +465,25 @@ async function toHooksCard(page: Page, board: 'skadis' | 'opengrid' = 'skadis'):
     if (screen === 'seat') await looksGood(page);
     else if (screen === 'use') await answerUse(page);
     else if (screen === 'wait' || screen === 'reading') await expect(guided).not.toHaveAttribute('data-screen', screen, { timeout: 60_000 });
-    else throw new Error(`toHooksCard: stuck at the ${screen} screen`);
+    else throw new Error(`onToHooksCard: stuck at the ${screen} screen`);
   }
-  throw new Error('toHooksCard: too many cards');
+  throw new Error('onToHooksCard: too many cards');
 }
+
+/** binOnPlate dropped and the cards answered as far as the hooks card, ready. */
+async function toHooksCard(page: Page, board: 'skadis' | 'opengrid' = 'skadis'): Promise<void> {
+  if (await page.getByTestId('g-board').isVisible()) await pickBoardCard(page, board);
+  await dropTo(page, { name: 'binOnPlate.stl', bytes: binaryStl(await binOnPlate()) });
+  await onToHooksCard(page);
+}
+
+// L4c2b: the pop-up of a return visit, asked once per visit over the first card that names the remembered thickness.
+const AGAIN_LINES_4 = [
+  'Last time you set a board 4 mm thick, and it is in use again. A SKÅDIS board is 5 mm thick.',
+  'Measure your board first: hooks built for the wrong thickness may not go in, or may hang loose.',
+  'Only 5 mm hooks have been printed and tried. Other thicknesses were checked on a computer model, at sample sizes from 3 to 6 mm.',
+];
+const title = (page: Page): Locator => page.locator('#g-title');
 
 test('board thickness: the slider and the box are drafts; only Use or Enter applies, and leaving the standard is asked once', async ({ page }) => {
   test.setTimeout(120_000);
@@ -573,6 +586,7 @@ test('board thickness: the slider and the box are drafts; only Use or Enter appl
   await page.getByTestId('fit-primary').click();
   await built(page);
   await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  await expect(page.getByTestId('board-t-again')).toHaveCount(0);
   await openFit(page);
   await expect(page.getByTestId('board-t-use')).toHaveCount(0);
   await expect(line).toHaveCount(0);
@@ -580,32 +594,61 @@ test('board thickness: the slider and the box are drafts; only Use or Enter appl
   await expect(box).toHaveValue('5');
 });
 
-test('a return visit with a stored thickness: in use with no pop-up, named as a warning on every screen that names a build; Reset removes it', async ({ page }) => {
+test('a return visit with a stored thickness: asked once over the first card that names it; Keep changes nothing, and it is named as a warning on every screen that names a build; Reset removes it', async ({ page }) => {
   test.setTimeout(120_000);
   await returnVisit(page, { thickness: 4 });
   const ask = page.getByTestId('board-t-ask');
+  const again = page.getByTestId('board-t-again');
   const card = page.getByTestId('g-board-t');
   await expect(ask).toHaveCount(0);
-  // The hooks card, where the layout is judged, and the other arrangements.
-  await toHooksCard(page);
-  await expect(ask).toHaveCount(0);
+  // The cards that name no thickness: board, seat and use. Nothing is asked there.
+  await expect(page.getByTestId('g-board')).toBeVisible();
+  await expect(again).toHaveCount(0);
+  await pickBoardCard(page);
+  await expect(again).toHaveCount(0);
+  await dropTo(page, { name: 'binOnPlate.stl', bytes: binaryStl(await binOnPlate()) });
+  await expect(again).toHaveCount(0);
+  await looksGood(page);
+  await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
+  await expect(again).toHaveCount(0);
+  await answerUse(page);
+  // The hooks card, where the layout is judged: the pop-up is over it, on the button that changes nothing.
+  await cardReady(page, 'g-hooks-good');
+  await expect(again).toBeVisible();
+  await expect(again.getByTestId('board-t-again-title')).toHaveText('Still a 4 mm board?');
+  await expect(again).toHaveAccessibleName('Still a 4 mm board?');
+  await expect(again.locator('p')).toHaveText(AGAIN_LINES_4);
+  await expect(again.locator('button')).toHaveText(['Keep 4 mm', 'Use the standard 5 mm', 'Don’t ask me again on this device']);
+  await expect(again.getByTestId('board-t-again-keep')).toBeFocused();
   await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
   await expect(card).toHaveClass('card-warning');
   await expect(card).toHaveAttribute('role', 'note');
+  const before = (await stored(page)).raw;
+  await again.getByTestId('board-t-again-keep').click();
+  await expect(again).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  expect((await stored(page)).raw).toEqual(before);
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(ask).toHaveCount(0);
+  // The other arrangements.
   await page.getByTestId('g-hooks-no').click();
   await expect(page.getByTestId('g-alts')).toBeVisible();
   await expect(page.getByTestId('g-alts').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
   await expect(card).toHaveClass('card-warning');
+  await expect(again).toHaveCount(0);
   await page.getByTestId('g-back').click();
   await expect(page.getByTestId('g-hooks')).toBeVisible();
+  await expect(again).toHaveCount(0);
   // The download card.
   await toDownload(page);
   await expect(page.getByTestId('g-download').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
   await expect(card).toHaveClass('card-warning');
   await expect(ask).toHaveCount(0);
+  await expect(again).toHaveCount(0);
   // Fit: the panel's line, and the control open on the value in use, with Reset.
   await openFit(page);
   await expect(ask).toHaveCount(0);
+  await expect(again).toHaveCount(0);
   await expect(page.getByTestId('fit-board-t')).toHaveText('Not the standard board: built for a board 4 mm thick, set below.');
   await expect(page.getByTestId('fit-board-t')).toHaveClass('card-warning');
   await expect(page.getByTestId('board-t-box')).toBeVisible();
@@ -613,12 +656,14 @@ test('a return visit with a stored thickness: in use with no pop-up, named as a 
   await expect(page.getByTestId('board-t-use')).toHaveCount(0);
   await expect(page.getByTestId('board-t-reset')).toBeVisible();
   await expect(page.getByTestId('panel-fit').getByTestId('device-note')).toContainText('board thickness');
+  await expect(page.getByTestId('panel-fit').getByTestId('device-note')).not.toContainText('thickness question off');
   // The fit test is built for it, and says so in its pop-up.
   await page.getByTestId('fit-test-open').click();
   await expect(page.getByTestId('fit-details').getByTestId('fit-test-built')).toHaveText(PROMINENT_4);
   await expect(page.getByTestId('fit-details').getByTestId('fit-test-built')).toHaveClass('card-warning');
   await page.getByTestId('fit-details').getByTestId('fit-details-close').click();
   await expect(page.getByTestId('fit-board-t')).toHaveText(PROMINENT_4);
+  await expect(again).toHaveCount(0);
   await page.getByTestId('fit-test-back').click();
   // The control is back on the screen: what is typed the moment it is there stays typed, and Enter applies it
   // (between two values off the standard, unasked).
@@ -632,6 +677,7 @@ test('a return visit with a stored thickness: in use with no pop-up, named as a 
   await inDrawer(page, 'fit');
   expect((await stored(page)).settings?.thickness).toBe(4.5);
   await expect(ask).toHaveCount(0);
+  await expect(again).toHaveCount(0);
   // Reset: the standard at once, unasked; the line goes everywhere and the stored item with it.
   await page.getByTestId('board-t-reset').click();
   await expect(ask).toHaveCount(0);
@@ -640,12 +686,228 @@ test('a return visit with a stored thickness: in use with no pop-up, named as a 
   await inDrawer(page, 'fit');
   await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
   expect((await stored(page)).settings?.thickness).toBeUndefined();
+  await expect(again).toHaveCount(0);
   await page.getByTestId('fit-primary').click();
   await built(page);
   await expect(card).toHaveCount(0);
+  await expect(again).toHaveCount(0);
   await page.getByTestId('g-back').click();
   await expect(page.getByTestId('g-hooks')).toBeVisible();
   await expect(card).toHaveCount(0);
+  await expect(again).toHaveCount(0);
+});
+
+test('the return visit’s pop-up: Escape is Keep, and a reload asks again; it fits a phone @phone', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const phone = info.project.name === 'phone';
+  await returnVisit(page, { thickness: 4 });
+  const again = page.getByTestId('board-t-again');
+  await toHooksCard(page);
+  await expect(again).toBeVisible();
+  await expect(again.getByTestId('board-t-again-keep')).toBeFocused();
+  // Inside the screen, nothing scrolls sideways, and each button is a target of at least 44 px.
+  const box = await again.boundingBox();
+  const view = page.viewportSize();
+  expect(box && view && box.x >= 0 && box.y >= 0 && box.x + box.width <= view.width && box.y + box.height <= view.height, 'the pop-up is inside the screen').toBe(true);
+  await expect(again.locator('button')).toHaveCount(3);
+  await expectTargets(page, phone, [again.getByTestId('board-t-again-keep'), again.getByTestId('board-t-again-standard'), again.getByTestId('board-t-again-never')]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
+  await shot(page, info, 'L4c2b', 'board-thickness-again');
+  const before = (await stored(page)).raw;
+  await page.keyboard.press('Escape');
+  await expect(again).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  expect((await stored(page)).raw).toEqual(before);
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  // Once per visit is once per load of the page.
+  await page.reload();
+  await engineReady(page);
+  await toHooksCard(page);
+  await expect(again).toBeVisible();
+  await expect(again.getByTestId('board-t-again-title')).toHaveText('Still a 4 mm board?');
+});
+
+test('the return visit’s pop-up: Use the standard 5 mm puts 5 mm in use and removes the stored thickness', async ({ page }) => {
+  test.setTimeout(120_000);
+  await returnVisit(page, { board: 'skadis', thickness: 4 });
+  const again = page.getByTestId('board-t-again');
+  await toHooksCard(page);
+  await expect(again).toBeVisible();
+  await again.getByTestId('board-t-again-standard').click();
+  await expect(again).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  await relaid(page);
+  await cardReady(page, 'g-hooks-good');
+  await expect(page.getByTestId('g-hooks')).toBeVisible();
+  await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  const { settings } = await stored(page);
+  expect(settings).toMatchObject({ board: 'skadis' });
+  expect(settings?.thickness).toBeUndefined();
+  expect(settings?.thicknessAsk).toBeUndefined();
+  await toDownload(page);
+  await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  await expect(again).toHaveCount(0);
+});
+
+test('the return visit’s pop-up: Don’t ask me again on this device is stored beside the thickness, named as stored, and ends with a new thickness', async ({ page, baseURL }) => {
+  test.setTimeout(240_000);
+  await returnVisit(page, { thickness: 4 });
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  await page.reload();
+  await engineReady(page);
+  const again = page.getByTestId('board-t-again');
+  await toHooksCard(page);
+  await expect(again).toBeVisible();
+  await again.getByTestId('board-t-again-never').click();
+  await expect(again).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  expect((await stored(page)).settings).toMatchObject({ thickness: 4, thicknessAsk: 'off' });
+  expect(storageProblems((await stored(page)).raw, { fileNames: ['binOnPlate.stl'], dimensions: [] })).toEqual([]);
+  // Still named: the thickness is never in use unsaid.
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await toDownload(page);
+  await openFit(page);
+  await expect(page.getByTestId('panel-fit').getByTestId('device-note')).toContainText('(board, board thickness, thickness question off)');
+  // Every request was for one of the site's own files.
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.filter((url) => !url.startsWith(`${baseURL}/`) && !url.startsWith('blob:'))).toEqual([]);
+
+  // The next visit: not asked, and named on both cards.
+  await page.reload();
+  await engineReady(page);
+  await toHooksCard(page);
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(again).toHaveCount(0);
+  await toDownload(page);
+  await expect(page.getByTestId('g-download').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(again).toHaveCount(0);
+  // A new thickness: "don't ask" was for 4 mm and goes with it, so the visit after asks about 4.5 mm.
+  await openFit(page);
+  await page.getByTestId('board-t-box').fill('4.5');
+  await page.getByTestId('board-t-box').press('Enter');
+  await relaid(page);
+  await inDrawer(page, 'fit');
+  const { settings } = await stored(page);
+  expect(settings?.thickness).toBe(4.5);
+  expect(settings?.thicknessAsk).toBeUndefined();
+  await expect(page.getByTestId('panel-fit').getByTestId('device-note')).not.toContainText('thickness question off');
+  await page.reload();
+  await engineReady(page);
+  await toHooksCard(page);
+  await expect(again).toBeVisible();
+  await expect(again.getByTestId('board-t-again-title')).toHaveText('Still a 4.5 mm board?');
+});
+
+test('the return visit’s pop-up: a Don’t ask that cannot be saved is said, and the pop-up stays', async ({ page }) => {
+  test.setTimeout(120_000);
+  await returnVisit(page, { thickness: 4 });
+  const again = page.getByTestId('board-t-again');
+  await toHooksCard(page);
+  await expect(again.getByTestId('board-t-again-never')).toBeVisible();
+  // The record goes while the pop-up is open (no `storage` event in the tab that removed it).
+  await page.evaluate((key) => localStorage.removeItem(key), SETTINGS_KEY);
+  await again.getByTestId('board-t-again-never').click();
+  await expect(again).toBeVisible();
+  await expect(again.getByTestId('board-t-again-unsaved')).toHaveText('That could not be saved on this device. 4 mm stays in use for this visit.');
+  await expect(again.getByTestId('board-t-again-unsaved')).toHaveAttribute('role', 'alert');
+  await expect(again.getByTestId('board-t-again-never')).toHaveCount(0);
+  await expect(again.getByTestId('board-t-again-keep')).toBeFocused();
+  expect((await stored(page)).settings).toBeNull();
+  await again.getByTestId('board-t-again-keep').click();
+  await expect(again).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+});
+
+test('the return visit’s pop-up never opens over Feedback: it waits, and is raised as Feedback closes', async ({ page }) => {
+  test.setTimeout(120_000);
+  await returnVisit(page, { thickness: 4 });
+  const again = page.getByTestId('board-t-again');
+  await pickBoardCard(page);
+  await dropTo(page, { name: 'binOnPlate.stl', bytes: binaryStl(await binOnPlate()) });
+  await looksGood(page);
+  await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('header-feedback').click();
+  const feedback = page.getByTestId('header-feedback-dialog');
+  await expect(feedback).toBeVisible();
+  // A real press cannot reach a card under a modal: this stands in for a card that arrives while Feedback is open.
+  await page.getByTestId('g-use-unsure').dispatchEvent('click');
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4, { timeout: 60_000 });
+  await expect(again).toBeAttached();
+  await expect(again).toBeHidden();
+  await expect(feedback).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(feedback).toBeHidden();
+  await expect(again).toBeVisible();
+  await expect(again.getByTestId('board-t-again-keep')).toBeFocused();
+  await again.getByTestId('board-t-again-keep').click();
+  await expect(again).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+});
+
+test('the return visit’s pop-up, removed by a file dropped under it, is asked again at the new part’s hooks card', async ({ page }) => {
+  test.setTimeout(120_000);
+  await returnVisit(page, { thickness: 4 });
+  const again = page.getByTestId('board-t-again');
+  await toHooksCard(page);
+  await expect(again).toBeVisible();
+  const guided = page.getByTestId('guided');
+  await dropFile(page, 'second.stl', binaryStl(await binOnPlate()));
+  // The card of the new part: no pop-up over it, and nothing was confirmed.
+  await expect(guided).not.toHaveAttribute('data-screen', 'hooks', { timeout: 30_000 });
+  await expect(again).toHaveCount(0);
+  await seated(page);
+  await expect(again).toHaveCount(0);
+  await onToHooksCard(page);
+  await expect(again).toBeVisible();
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  expect((await stored(page)).settings?.thickness).toBe(4);
+});
+
+test('the return visit’s pop-up while remembering is off: Keep and the standard, and no Don’t ask', async ({ page }) => {
+  test.setTimeout(120_000);
+  await returnVisit(page, { thickness: 4 });
+  // Switched off after start-up restored the thickness: 4 mm stays in use for the visit, and nothing is stored.
+  await page.evaluate(([key, off]) => localStorage.setItem(key, off), [SETTINGS_KEY, REMEMBER_OFF] as const);
+  const again = page.getByTestId('board-t-again');
+  await toHooksCard(page);
+  await expect(again).toBeVisible();
+  await expect(again.locator('button')).toHaveText(['Keep 4 mm', 'Use the standard 5 mm']);
+  await expect(again.getByTestId('board-t-again-never')).toHaveCount(0);
+  await expect(again.getByTestId('board-t-again-unsaved')).toHaveCount(0);
+  await again.getByTestId('board-t-again-keep').click();
+  await expect(again).toHaveCount(0);
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  expect((await stored(page)).raw[SETTINGS_KEY]).toBe(REMEMBER_OFF);
+});
+
+test('Forget in this tab while “don’t ask” was in effect: the thickness stays in use, so the next card that names it asks', async ({ page }) => {
+  test.setTimeout(180_000);
+  await returnVisit(page, { thickness: 4, thicknessAsk: 'off' });
+  const again = page.getByTestId('board-t-again');
+  await toHooksCard(page);
+  await expect(again).toHaveCount(0);
+  await toDownload(page);
+  await expect(again).toHaveCount(0);
+  await openFit(page);
+  const fit = page.getByTestId('panel-fit');
+  await fit.getByTestId('saved-forget').click();
+  await fit.getByTestId('saved-forget-yes').click();
+  expect((await stored(page)).settings).toBeNull();
+  // No host in a drawer; with a model loaded Forget keeps the thickness in use, now with nothing standing for it.
+  await expect(again).toHaveCount(0);
+  await page.getByTestId('fit-primary').click();
+  await expect(page.getByTestId('g-download').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(again).toBeVisible();
+  // Nothing is stored to hang "don't ask" on.
+  await expect(again.locator('button')).toHaveText(['Keep 4 mm', 'Use the standard 5 mm']);
+  await expect(again.getByTestId('board-t-again-keep')).toBeFocused();
+  await again.getByTestId('board-t-again-keep').click();
+  await expect(again).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  await expect(page.getByTestId('g-download').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  expect((await stored(page)).settings).toBeNull();
 });
 
 test('Forget with no model loaded: the control, not yet shown, goes back to the standard with the thickness', async ({ page }) => {
@@ -653,6 +915,7 @@ test('Forget with no model loaded: the control, not yet shown, goes back to the 
   // Fit's panel is in the page before any model, hidden: its control holds the stored thickness.
   const box = page.getByTestId('board-t-box');
   await expect(box).toHaveValue('4');
+  await expect(page.getByTestId('board-t-again')).toHaveCount(0);
   await expect(page.getByTestId('fit-board-t')).toHaveCount(1);
   const card = page.getByTestId('g-board');
   await card.getByTestId('saved-forget').click();
@@ -669,15 +932,35 @@ test('Forget with no model loaded: the control, not yet shown, goes back to the 
 test('a stored thickness on openGrid: it waits in the record, unused and unnamed', async ({ page }) => {
   test.setTimeout(120_000);
   await returnVisit(page, { board: 'opengrid', thickness: 4 });
+  const again = page.getByTestId('board-t-again');
   await toHooksCard(page, 'opengrid');
   await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  await expect(again).toHaveCount(0);
   await toDownload(page);
   await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  await expect(again).toHaveCount(0);
   await openFit(page);
   await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
   await expect(page.getByTestId('board-t')).toHaveCount(0);
   await expect(page.getByTestId('board-t-ask')).toHaveCount(0);
+  await expect(again).toHaveCount(0);
   expect((await stored(page)).settings).toMatchObject({ board: 'opengrid', thickness: 4 });
+});
+
+test('a stored thickness that waited on openGrid is asked about the first time a Skadis card names it', async ({ page }) => {
+  test.setTimeout(120_000);
+  await returnVisit(page, { thickness: 4 });
+  const again = page.getByTestId('board-t-again');
+  await toHooksCard(page, 'opengrid');
+  await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  await expect(again).toHaveCount(0);
+  await page.getByTestId('g-step-board').click();
+  await page.getByTestId('g-board-skadis').click();
+  await expect(page.getByTestId('g-board')).toBeHidden({ timeout: 30_000 });
+  await onToHooksCard(page);
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(again).toBeVisible();
+  await expect(again.getByTestId('board-t-again-title')).toHaveText('Still a 4 mm board?');
 });
 
 test('a typed thickness applied is in the record after a reload while remembering is on; while it is off it is used for the visit and not stored', async ({ page }) => {
@@ -713,6 +996,11 @@ test('a typed thickness applied is in the record after a reload while rememberin
   await page.getByTestId('fit-primary').click();
   await built(page);
   await expect(page.getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  // Typed and applied in this visit: answered already, so nothing asks, on the download card or the hooks card.
+  await expect(page.getByTestId('board-t-again')).toHaveCount(0);
+  await page.getByTestId('g-back').click();
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(page.getByTestId('board-t-again')).toHaveCount(0);
   await page.reload();
   await engineReady(page);
   expect((await stored(page)).raw[SETTINGS_KEY]).toBe(REMEMBER_OFF);
