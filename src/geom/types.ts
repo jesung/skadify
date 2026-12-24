@@ -58,8 +58,10 @@ export interface ModelData {
   report: RepairReport;
   /** Null at or below PROXY_ABOVE triangles. */
   proxy: Proxy | null;
-  /** Set once session.removeMount has cut old connectors off (§8.3): the indices of the bodies that were cut. */
-  removed?: { bodies: number[] };
+  /** Set once session.removeMount has cut old connectors off (§8.3): the indices of the bodies that were cut, and
+   *  the plane of the last cut, at the positions' unit (session.setUnit scales its `d` with them). It is on the model
+   *  so that a worker replayed from the model gives the same first side (§6.6). */
+  removed?: { bodies: number[]; plane: Plane };
 }
 
 /** n unit, outward from the part; points on the plane satisfy n·p = d. */
@@ -126,6 +128,9 @@ export interface BackCandidate {
   reasons: BackTerm[];
   /** The opening this row's reading keeps up (§6.6); absent on every row when the part has no opening. */
   seat?: Seat;
+  /** Only on the first row, and only after a removal (§6.6): this side lies on the plane the old connectors were cut
+   *  at and was moved first for it; the number is the place the analysis itself gave it (0: it was first anyway). */
+  cut?: number;
 }
 
 /**

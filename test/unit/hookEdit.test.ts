@@ -968,7 +968,7 @@ describe('app/controller: a new file’s load cancelled returns to where you wer
     controller.confirmHooks();
     controller.openStep('hangs');
     expect(store.get()).toMatchObject({ flow: { answered: { use: true, hooks: true }, open: 'hangs' }, hookEdit: { placement: {} } });
-    const next: ModelData = { ...model(), removed: { bodies: [0] } };
+    const next: ModelData = { ...model(), removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } };
     const update = controller.modelHost().replace(() => async (options) => {
       const result = await client.call('session.removeMount', { plane: { n: [0, -1, 0], d: 0 } }, options);
       return () => result;

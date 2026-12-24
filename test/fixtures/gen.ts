@@ -398,6 +398,24 @@ export function withPegsAt(sites: readonly (readonly [x: number, z: number])[], 
 }
 
 /**
+ * `slab` with a headed tab at each (x, z) of `sites` on its −Y face: a stem `w` (X) × `stem` (Z) reaching `reach` past
+ * the wall and fused 0.6 in, and at its tip a head `head` thick, as wide as the stem, standing `over` past the stem's
+ * +Z end and `under` past its −Z end. A T seen along X when both are given, an L with one of them 0: a flanged boss, a
+ * button, a tab with a head. One solid by manifold. The section higher up is `over + under` longer than the stem's,
+ * and reaches the larger of the two past one end of it.
+ */
+export function withHeadedTabs(
+  sites: readonly (readonly [x: number, z: number])[],
+  { w = 5, stem = 6, reach = 10, head = 3, over = 2, under = over }: { w?: number; stem?: number; reach?: number; head?: number; over?: number; under?: number } = {},
+): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    sites
+      .flatMap(([x, z]) => [boxAt(top, keep, [w, reach + 0.6, stem], [x - w / 2, -10 - reach, z - stem / 2]), boxAt(top, keep, [w, head, stem + over + under], [x - w / 2, -10 - reach, z - stem / 2 - under])])
+      .reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/**
  * `withOldHooks`' four sites (±40, ±20), each with a peg 4.6 × 12 reaching 10 and, at its root, a flare 6.6 × 14 that
  * is 1 mm high: at the wall a piece is 6.6 wide, a quarter of the way up it is 4.6. One solid, 140 triangles, bbox
  * (−50, −20, −30)–(50, 10, 30), volume 122 356.8 (four times 552 + 37.2 past the wall).
@@ -688,6 +706,199 @@ export function pegField(n: number): TriMesh {
   const [cols, rows] = [Math.min(n, 50), Math.ceil(n / 50)];
   const plate: [Vec3, Vec3] = [[-20, -10, -20], [40 * cols - (rows > 1 ? 0 : 20), 10, 20 * rows]];
   return shells([plate, ...Array.from({ length: n }, (_, k) => pegBox(40 * (k % 50) + 20 * (Math.floor(k / 50) % 2), 20 * Math.floor(k / 50)))]);
+}
+
+// Parts with hooks that have a lip, modelled by hand (DESIGN §8.1, §11.1): the shapes the scan was widened for after
+// it was tried on parts published by others. Each reproduces one measured feature (a width on a bound, a short stem,
+// a hook as wide as the slot, fine fillets, two pieces on one site, a lean that is no lip) and nothing else of any
+// part. As `shells`: the plate, then each hook as a closed shell of its own standing on the plate's −Y face.
+
+/** `slab`'s box, for `shells`. */
+const SLAB_BOX: readonly [Vec3, Vec3] = [[-50, -10, -30], [50, 10, 30]];
+
+/** One hook for `lippedHook`: X from `x0` to `x1`; the stem from `z0` up, `stem` long (Z), reaching `reach` past the
+ *  wall; the lip `lip` thick (Y) at the tip, hanging `hang` below the stem. */
+export interface HookShape {
+  x0: number;
+  x1: number;
+  z0: number;
+  stem: number;
+  reach?: number;
+  lip?: number;
+  hang?: number;
+}
+
+/**
+ * One closed hook on the wall y = −10: a stem x ∈ [x0, x1], z ∈ [z0, z0 + stem] reaching `reach` (10) past the wall,
+ * and at its tip a lip `lip` (4) thick hanging `hang` (8) below the stem: an L seen along X. 12 vertices, 20
+ * triangles, none folded. With `hang` 0 it is a plain peg (the lip's faces have no area then).
+ */
+export function lippedHook({ x0, x1, z0, stem, reach = 10, lip = 4, hang = 8 }: HookShape): TriMesh {
+  const [z1, zl, tip] = [z0 + stem, z0 - hang, -10 - reach];
+  const profile: [z: number, y: number][] = [[zl, tip], [zl, tip + lip], [z0, tip + lip], [z0, -10], [z1, -10], [z1, tip]];
+  const face = [[0, 1, 2], [0, 2, 5], [2, 3, 4], [2, 4, 5]] as const;
+  const n = profile.length;
+  const positions = [x1, x0].flatMap((x) => profile.flatMap(([z, y]) => [x, y, z]));
+  const indices: number[] = [];
+  for (const [a, b, c] of face) indices.push(a, b, c, n + a, n + c, n + b);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    indices.push(i, n + i, n + j, i, n + j, j);
+  }
+  return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+}
+
+/** `plate` (`slab`'s box unless given) as a shell and each of `hooks` after it, each cut `fine` times by `quartered`:
+ *  12 + 20 · 4^fine triangles a hook. Not unioned. */
+export function withLippedHooks(hooks: readonly HookShape[], fine = 0, plate: readonly [Vec3, Vec3] = SLAB_BOX): TriMesh {
+  return hooks.reduce((mesh, hook) => join(mesh, quartered(lippedHook(hook), fine)), shells([plate]));
+}
+
+/** A hook's X faces for a hook `w` wide about `x`. */
+const about = (x: number, w: number): { x0: number; x1: number } => ({ x0: x - w / 2, x1: x + w / 2 });
+
+/** Two hooks whose X faces are at ±37.9 and ±42.1: 4.2 wide as drawn, 4.1999969 as float32 stores the difference.
+ *  Stem 6.3, 14.3 long with the lip (lip 8). */
+export const hooksOnTheBound = (): TriMesh => withLippedHooks([{ x0: 37.9, x1: 42.1, z0: 14, stem: 6.3 }, { x0: -42.1, x1: -37.9, z0: 14, stem: 6.3 }]);
+
+/** Two hooks 4.5 wide at x = ±40 with a stem `stem` (4) long and a lip hanging `hang` (8): 4.5 × 4 / 12 as given. */
+export const hooksShortStem = (stem = 4, hang = 8): TriMesh => withLippedHooks([-40, 40].map((x) => ({ ...about(x, 4.5), z0: 20, stem, hang })));
+
+/** Two hooks `w` (4.99) wide at x = ±40 with a stem 7.5 and a lip hanging `hang` (8): 4.9899979 × 7.5 / 15.5 as given. */
+export const hooksSlotWide = (w = 4.99, hang = 8): TriMesh => withLippedHooks([-40, 40].map((x) => ({ ...about(x, w), z0: 14, stem: 7.5, hang })));
+
+/** Three hooks 40 apart, 4.9927, 4.9927 and 4.8911 wide, stem 7.5, lip 8: widths measured on one part published by
+ *  another, of which only the third is inside the plain band. Stored 4.9926987, 4.9927001 and 4.891098. */
+export const hooksMeasuredWidths = (): TriMesh => withLippedHooks(([[-40, 4.9927], [0, 4.9927], [40, 4.8911]] as const).map(([x, w]) => ({ ...about(x, w), z0: 14, stem: 7.5 })));
+
+/**
+ * `n` hooks 4.8 wide (stem 6.4, lip hanging 6) on Skadis lattice sites of a plate 200 × 20, each cut into
+ * 20 · 4^`fine` triangles (20 480 at the default 5): hooks with fine fillets, by their triangle count alone. Hook k is
+ * at x = 40 · (k mod 4) + 20 · (row mod 2), z = 20 · row, row = ⌊k / 4⌋.
+ */
+export function hooksFine(n: number, fine = 5): TriMesh {
+  const sites = Array.from({ length: n }, (_, k): [number, number] => [40 * (k % 4) + 20 * (Math.floor(k / 4) % 2), 20 * Math.floor(k / 4)]);
+  const rows = Math.ceil(n / 4);
+  return withLippedHooks(sites.map(([x, z]) => ({ ...about(x, 4.8), z0: z, stem: 6.4, hang: 6 })), fine, [[-20, -10, -20], [180, 10, 20 * rows + 10]]);
+}
+
+/** Two lipped hooks 4.6 wide 80 apart (x = ±40, stem 6) and, on each one's lattice site, a plain peg 4.6 × 6 reaching
+ *  6, 0.4 higher: four slot-like pieces on two sites. */
+export const hooksDoubled = (): TriMesh =>
+  withLippedHooks([
+    { ...about(-40, 4.6), z0: 14, stem: 6 },
+    { ...about(40, 4.6), z0: 14, stem: 6 },
+    { ...about(-40, 4.6), z0: 14.4, stem: 6, reach: 6, hang: 0 },
+    { ...about(40, 4.6), z0: 14.4, stem: 6, reach: 6, hang: 0 },
+  ]);
+
+/**
+ * A plate 160 × 20 × 80 with a round pin of `dia` (`segments` sides) at each (x, z) of `sites` on its −Y face, leaning
+ * `leanDeg` degrees towards +Z and standing `reach` past the wall: one solid by manifold, as `withRoundPins`. A lean
+ * makes the silhouette longer than the section and every section the same length.
+ */
+export function withLeaningPins(sites: readonly (readonly [x: number, z: number])[], dia: number, leanDeg: number, reach = 12, segments = 48): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    sites
+      .map(([x, z]) => keep(keep(keep(top.Manifold.cylinder((reach + 4) / Math.cos((leanDeg * Math.PI) / 180), dia / 2, dia / 2, segments)).rotate([90 + leanDeg, 0, 0])).translate([x, -6, z])))
+      .reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([160, 20, 80], true))),
+  );
+}
+
+/** The same plate with bars `w` (X) × `h` leaning `leanDeg` degrees towards +Z. */
+export function withLeaningBars(sites: readonly (readonly [x: number, z: number])[], w: number, h: number, leanDeg: number, reach = 12): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    sites
+      .map(([x, z]) => keep(keep(keep(keep(top.Manifold.cube([w, h, (reach + 4) / Math.cos((leanDeg * Math.PI) / 180)], false)).translate([-w / 2, -h / 2, 0])).rotate([90 + leanDeg, 0, 0])).translate([x, -6, z])))
+      .reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube([160, 20, 80], true))),
+  );
+}
+
+/** A closed prism along Z from z0 to z1 whose section (x, y) is the chain `top` (left to right, facing −Y) closed by a
+ *  flat bottom at y = 10. */
+function stripPrism(top: readonly (readonly [number, number])[], z0: number, z1: number): TriMesh {
+  const [first, last] = [top[0] ?? [0, 0], top[top.length - 1] ?? [0, 0]];
+  const section: (readonly [number, number])[] = [...top, [last[0], 10], [first[0], 10]];
+  const n = section.length;
+  const positions: number[] = [];
+  for (const z of [z0, z1]) for (const [x, y] of section) positions.push(x, y, z);
+  const indices: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    indices.push(i, n + i, n + j, i, n + j, j);
+  }
+  for (let i = 1; i + 1 < n; i++) indices.push(0, i, i + 1, n, n + i + 1, n + i);
+  return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+}
+
+/** A closed ball of radius `r` about `c`, of about `tris` triangles (bands of latitude and longitude). */
+function ballOf(c: Vec3, r: number, tris: number): TriMesh {
+  const lat = Math.max(3, Math.round(Math.sqrt(tris / 4)));
+  const lon = Math.max(3, Math.floor(tris / (2 * (lat - 1))));
+  const positions: number[] = [c[0], c[1] - r, c[2]];
+  for (let i = 1; i < lat; i++) {
+    for (let j = 0; j < lon; j++) {
+      const [a, b] = [(Math.PI * i) / lat, (2 * Math.PI * j) / lon];
+      positions.push(c[0] + r * Math.sin(a) * Math.cos(b), c[1] - r * Math.cos(a), c[2] + r * Math.sin(a) * Math.sin(b));
+    }
+  }
+  positions.push(c[0], c[1] + r, c[2]);
+  const indices: number[] = [];
+  const at = (i: number, j: number): number => 1 + (i - 1) * lon + (j % lon);
+  const last = 1 + (lat - 1) * lon;
+  for (let j = 0; j < lon; j++) {
+    indices.push(0, at(1, j), at(1, j + 1));
+    for (let i = 1; i < lat - 1; i++) indices.push(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1));
+    indices.push(last, at(lat - 1, j + 1), at(lat - 1, j));
+  }
+  return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+}
+
+/**
+ * A faceted back with a fine ball on it, for the scan's work bound: 12 flat strips 1.5° apart (convex towards −Y, 120
+ * wide, the middle at y = −10) in two tiers along Z, the second 1 mm lower, each a closed prism, and a ball of radius 5
+ * and about `tris` triangles with its centre 3 mm outside the first tier (so 2 mm of it is sunk in). Many candidate
+ * walls, each with most of the ball standing on it. 94 972 triangles at the default.
+ */
+export function facetedWithBall(tris = 95_000): TriMesh {
+  const half = (12 * 1.5 * Math.PI) / 360;
+  const R = 60 / Math.sin(half);
+  const chain = (drop: number): [number, number][] =>
+    Array.from({ length: 13 }, (_, i) => {
+      const a = -half + (2 * half * i) / 12;
+      return [R * Math.sin(a), -10 + drop + R * (1 - Math.cos(a))];
+    });
+  return join(join(stripPrism(chain(0), 0, 60), stripPrism(chain(1), 60, 120)), ballOf([0, -13, 30], 5, tris));
+}
+
+/** Two lipped hooks 4.5 wide 40 apart, stem 6.3, at z = `z0`: the pair the three parts below hang by. */
+const hookPair = (z0: number, shape: Partial<HookShape> = {}): HookShape[] => [-20, 20].map((x) => ({ ...about(x, 4.5), z0, stem: 6.3, ...shape }));
+
+/** A shelf 100 × 80 × 40 (the box (−50, −10, −20)–(50, 70, 20)) with two lipped hooks on its 100 × 40 wall y = −10:
+ *  the hooked wall is not the part's largest side. */
+export const hooksOnSmallSide = (): TriMesh => withLippedHooks(hookPair(4), 0, [[-50, -10, -20], [50, 70, 20]]);
+
+/** A bar 100 × 80 × 12 (the box (−50, −10, −6)–(50, 70, 6)) with two hooks (stem 4, lip hanging 4) on its 100 × 12
+ *  wall y = −10: once the hooks are cut off, no hook of ours fits that wall. */
+export const hooksOnThinSide = (): TriMesh => withLippedHooks(hookPair(-2, { stem: 4, hang: 4 }), 0, [[-50, -10, -6], [50, 70, 6]]);
+
+/** A plate 100 × 10 × 60 (the box (−50, −10, −30)–(50, 0, 30)) with two lipped hooks on its back y = −10 and a peg
+ *  6 × 25 × 6 standing on the middle of its front, as a shell of its own: before the hooks are cut off, the first side
+ *  the analysis gives (the 100 × 10 edge z = 30, up +Y) takes no hook. Its 10 × 60 ends x = ±50 take three layouts
+ *  standing up (Z up) and none lying down, which is how a click on one leaves it: a pick keeps the way up. With the
+ *  hooks cut off the back takes three. */
+export const hooksNoSeat = (): TriMesh => join(withLippedHooks(hookPair(10), 0, [[-50, -10, -30], [50, 0, 30]]), shells([[[-3, 0, -3], [3, 25, 3]]]));
+
+/**
+ * `slab` (as a shell) and a closed ridge through its −Y face as a shell of its own: a prism along Z, 20 long, with a
+ * triangular section whose base (12 wide) is 5 behind the wall and whose ridge is 6 past it. 6 vertices, 8 triangles,
+ * and every triangle has a vertex behind the wall: something crosses the wall, nothing stands wholly beyond it.
+ */
+export function withRidge(): TriMesh {
+  const section: [number, number][] = [[-6, -5], [6, -5], [0, -16]];
+  const positions = [10, -10].flatMap((z) => section.flatMap(([x, y]) => [x, y, z]));
+  const indices = [0, 2, 1, 3, 4, 5, 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 2, 0, 3, 2, 3, 5];
+  return join(shells([SLAB_BOX]), { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
 }
 
 /** The mesh moved by `d` (float32). */

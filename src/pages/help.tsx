@@ -48,7 +48,8 @@ export function HelpPage() {
           closed back panel. If your part already has SKÅDIS-style connectors, skadify says so when it shows how the
           part hangs: press {q(FOUND_SHOW)}. For any other connectors you don’t want, press {q(G_NOT_RIGHT)}, then{' '}
           {q(OLD_MOUNT_LINK)}, and click the surface they stand on. skadify shows in red what it will take off and
-          removes nothing until you press {q(OLD_MOUNT_GO)}. Both are marked Beta.
+          removes nothing until you press {q(OLD_MOUNT_GO)}. The side they stood on then goes on the board, if new
+          connectors fit there. Both are marked Beta.
         </li>
         <li>
           <strong>{G_STEPS.use}</strong> (Skadis only): {q(USE_QUESTION)} {G_USE_HELP} {q(G_USE_SKIP)} leaves it to

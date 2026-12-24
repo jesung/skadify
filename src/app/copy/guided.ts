@@ -28,6 +28,9 @@ export const G_NOT_RIGHT = 'No, this isn’t right';
 export const G_SEAT_TITLE = 'Here’s how it will hang';
 /** The seat as skadify chose it, with the side's own reason (`side.sideReason`: the opening, the largest side, …). */
 export const seatHelp = (reason: string): string => `skadify picked this side and this way up: ${reason}`;
+/** The seat after old connectors were removed, on the side they stood on (§6.6): it claims the side only, not the way
+ *  up, which may differ from how the old connectors held the part (owner's word awaited, TODO). */
+export const G_SEAT_CUT = 'skadify picked this side: it is where the old connectors were.';
 export const G_SEAT_CHOSEN = 'This is the side and the way up you chose.';
 export const G_BACK = 'Back';
 /** The guided card's minimize button (owner decision 74), its accessible name while the card is whole, then small. */

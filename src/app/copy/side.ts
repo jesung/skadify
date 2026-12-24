@@ -3,7 +3,10 @@ import type { PointerVerb } from './pointer';
 
 export const SIDE_QUESTION = 'Which side goes against the board?';
 export const SIDE_PRIMARY = 'Use this side';
-/** The Suggested mark's reason, in the list and on the seat card (`side.sideReason`): a wall of the part's opening; */
+/** The Suggested mark's reason, in the list and on the seat card (`side.sideReason`): the side old connectors were
+ *  removed from, which goes first when hooks fit it (§6.6; owner's word awaited, TODO); */
+export const SIDE_REASON_CUT = 'it is where the old connectors were.';
+/** a wall of the part's opening; */
 export const SIDE_REASON_OPENING = 'it keeps the opening facing up.';
 /** no opening, and no listed side has more contact; */
 export const SIDE_REASON_LARGEST = 'it is the largest flat side.';

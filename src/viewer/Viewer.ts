@@ -112,8 +112,9 @@ export const zoomOf = (step: ViewStep): number => (step === 'hangs' ? HANGS_ZOOM
 export const HOVER_MAX_TRIS = 1_000_000;
 
 /**
- * A back face exists and nothing is in flight. Hover and click pick only then, and only while the frame shows the Side
- * step (`ViewerServices.sidePicking`, L1): a reopened Side picks too, and a tap on Hangs never changes the side.
+ * A back face exists and nothing is in flight. Hover and click pick only then, and only where the app says a click
+ * picks a side (`ViewerServices.sidePicking`, L1): on Side, a reopened one too, and on Hangs only on the seat card's
+ * detour and on the seat card that no hook fits (`guided.takesSideClick`). Any other tap on Hangs changes no side.
  */
 export const pickable = ({ phase, busy, back }: Pick<AppState, 'phase' | 'busy' | 'back'>): boolean =>
   phase === 'ready' && busy === null && back !== null;

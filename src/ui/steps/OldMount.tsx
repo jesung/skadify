@@ -7,9 +7,7 @@ import { BOARD_BETA } from '../../app/copy/board';
 import { G_CANCEL } from '../../app/copy/guided';
 import * as C from '../../app/copy/oldMount';
 import { foundMountOf, foundOf } from '../../app/foundMount';
-import { guidedFlags } from '../../app/guided';
 import { oldMountOf } from '../../app/oldMount';
-import { exampleOf } from '../../app/side';
 import type { AppState, RemovalState } from '../../app/store';
 import type { FoundMount } from '../../rpc/protocol';
 import { Card, Go, Key } from '../GuidedParts';
@@ -156,9 +154,10 @@ export function RemovedNote({ state, controller }: { state: AppState; controller
  * checking. The find carries the Beta mark, as the marking card does: after a space, so the sentence wraps whole and
  * reads apart from it, and inside the sentence's element, so it is announced with it. That element is a live region
  * only on a note first drawn before the scan ended, so its arrival is announced; one drawn with the answer in hand is
- * read with the card, as the removed line is. The link is left out where it would be a second one or a dead one: on
- * the detour and when no hook fits (the bar has the link that opens the same card), and on a part with no listed side
- * (the card does not open there).
+ * read with the card, as the removed line is. A find's sentence always has its link, on the detour and when no hook
+ * fits too, where the bar has the link that opens the same card: the line without it sat under a title that asks for
+ * another side, and a minimized card, whose notes are folded away, keeps the bar's. On a part with no listed side the
+ * card cannot open, so neither the sentence nor the link is drawn there.
  */
 export function SeatNote({ state, controller }: { state: AppState; controller: Controller }) {
   const scans = foundMountOf(controller);
@@ -171,26 +170,25 @@ export function SeatNote({ state, controller }: { state: AppState; controller: C
   const live = useRef(false);
   if (found === undefined) live.current = true;
   const removed = Boolean(state.model?.removed);
-  const example = exampleOf(state, controller.example());
-  // The bar has its own link: the detour's, shown too when the example is ready and no hook fits (ui/Guided.tsx).
-  const inBar = guidedFlags().fixing || (example?.status === 'ready' && (example.place?.result.suggestions.length ?? 0) === 0);
+  // What is said of a find: nothing where the link could not open the card (no listed side).
+  const said = found && state.back?.candidates.length ? found : null;
   return (
     <>
       {removed && <RemovedNote state={state} controller={controller} />}
       <span class="g-note g-found" data-testid="g-found" data-found={found === undefined ? undefined : (found?.tier ?? 'none')}>
         <span role={live.current ? 'status' : undefined}>
-          {found ? (removed ? C.FOUND_STILL : found.tier === 'sure' ? C.FOUND_SURE : C.FOUND_MAYBE) : found === undefined && scans.checking() ? C.FOUND_CHECKING : ''}
-          {found && (
+          {said ? (removed ? C.FOUND_STILL : said.tier === 'sure' ? C.FOUND_SURE : C.FOUND_MAYBE) : found === undefined && scans.checking() ? C.FOUND_CHECKING : ''}
+          {said && (
             <>
               {' '}
               <span class="g-beta">{BOARD_BETA}</span>
             </>
           )}
         </span>
-        {found && !inBar && Boolean(state.back?.candidates.length) && (
+        {said && (
           <>
             {' '}
-            <button type="button" class="g-link" data-testid="g-found-show" disabled={state.busy !== null} onClick={() => oldMountOf(controller).start(found.surface)}>
+            <button type="button" class="g-link" data-testid="g-found-show" disabled={state.busy !== null} onClick={() => oldMountOf(controller).start(said.surface)}>
               {C.FOUND_SHOW}
             </button>
           </>

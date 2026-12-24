@@ -9,14 +9,21 @@ import {
   BEHIND_DIST,
   DETECT_DEPTH,
   DETECT_FLAT_DEG,
+  DETECT_HEAD,
   DETECT_LIP,
+  DETECT_LIP_NECK,
+  DETECT_LIP_STRONG,
+  DETECT_LIP_WIDTH,
   DETECT_MAX_LENGTH,
+  DETECT_MAX_PIECES,
   DETECT_MAX_TRIS,
+  DETECT_MAX_WORK,
   DETECT_NECK,
   DETECT_NECK_LENGTH,
   DETECT_PARALLEL_DEG,
   DETECT_PITCH_TOL,
   DETECT_SHALLOW_DEG,
+  DETECT_SLACK,
   DETECT_WIDTH,
   MIN_WALL_AREA,
   REMOVE_MIN_VOLUME,
@@ -49,6 +56,14 @@ export interface Measures {
   neck: number;
   /** The silhouette's extent along the long axis. */
   length: number;
+  /** The longest of the sections at DETECT_HEAD of the depth, along the long axis: what a lip is measured by. The
+   *  section's own length (`neck`) where the silhouette is not DETECT_LIP longer than the section: such a piece has no
+   *  lip by either measure, and is not cut again. */
+  head: number;
+  /** How far that longest section reaches past an end of the section at DETECT_NECK, the further of its two ends,
+   *  along the long axis: a hook's lip hangs to one side, a T's head stands half to each. 0 where `head` is the
+   *  section's own length. */
+  hang: number;
   /** The narrow axis, unit: the lattice's x when this piece is the anchor. */
   axis: Vec2;
   /** Where the lattice fit places the piece: the middle of its width and, along the long axis, of its section. */
@@ -88,7 +103,9 @@ const DEG = Math.PI / 180;
 const PARALLEL_COS = Math.cos(DETECT_PARALLEL_DEG * DEG);
 const SHALLOW_COS = Math.cos(DETECT_SHALLOW_DEG * DEG);
 const FLAT_SIN = Math.sin(DETECT_FLAT_DEG * DEG);
-const within = (x: number, [lo, hi]: readonly [number, number]): boolean => x >= lo && x <= hi;
+/** Every comparison with a band's end gives DETECT_SLACK: a size drawn on the bound is inside it wherever on the part
+ *  it is drawn. */
+const within = (x: number, [lo, hi]: readonly [number, number]): boolean => x >= lo - DETECT_SLACK && x <= hi + DETECT_SLACK;
 /** How the triangles round one point of a piece lie (`piecesOf`): none with a plane yet, one, two or more all in one
  *  plane, or two that are not. */
 const [NONE, ONE, FLAT, BENT] = [0, 1, 2, 3];
@@ -104,13 +121,26 @@ export function planeAxes(n: Vec3): [Vec3, Vec3] {
   return [u, [n[1] * u[2] - n[2] * u[1] + 0, n[2] * u[0] - n[0] * u[2] + 0, n[0] * u[1] - n[1] * u[0] + 0]];
 }
 
-/** §8.1 step 5: a piece a Skadis slot would take, by its width, its section, its length and its depth. */
+/** How much longer the piece is higher up than at its section (mm): a lean, whose sections are all one length, has 0. */
+const lipOf = (m: Measures): number => m.head - m.neck;
+/** A lip of DETECT_LIP_STRONG or more, all of it to one side: the section higher up is that much longer and reaches
+ *  that far past one end of the section. Both, because each alone is something else: a head that stands 2 over each
+ *  side of a tab is 4 longer and no hook, and a lean reaches past one end and is no longer. */
+const strongLip = (m: Measures): boolean => lipOf(m) >= DETECT_LIP_STRONG - DETECT_SLACK && m.hang >= DETECT_LIP_STRONG - DETECT_SLACK;
+
+/**
+ * §8.1 step 5: a piece a Skadis slot would take, by its depth, its length, and its width and section in one of two
+ * bands. The plain band, for a piece with a lip or without: DETECT_WIDTH and DETECT_NECK_LENGTH. The lip band, for a
+ * piece with a lip of DETECT_LIP_STRONG or more to one side: DETECT_LIP_WIDTH, and a section from DETECT_LIP_NECK.
+ */
 export function slotLike({ depth, measures: m }: Piece): boolean {
-  return m !== null && within(m.width, DETECT_WIDTH) && within(m.neck, DETECT_NECK_LENGTH) && m.length <= DETECT_MAX_LENGTH && within(depth, DETECT_DEPTH);
+  if (m === null || m.length > DETECT_MAX_LENGTH + DETECT_SLACK || !within(depth, DETECT_DEPTH)) return false;
+  if (within(m.width, DETECT_WIDTH) && within(m.neck, DETECT_NECK_LENGTH)) return true;
+  return strongLip(m) && within(m.width, DETECT_LIP_WIDTH) && within(m.neck, [DETECT_LIP_NECK, DETECT_NECK_LENGTH[1]]);
 }
 
-/** §8.1 step 5: what stands above the section is longer than the section by DETECT_LIP or more. */
-export const hasLip = (m: Measures): boolean => m.length - m.neck >= DETECT_LIP;
+/** §8.1 step 5: the piece is longer higher up than at its section by DETECT_LIP or more. */
+export const hasLip = (m: Measures): boolean => lipOf(m) >= DETECT_LIP - DETECT_SLACK;
 
 /**
  * §8.1 step 7, the evidence table: what a set of `matched` slot-like pieces on one lattice is worth. A fixed table,
@@ -127,9 +157,11 @@ export function confidenceOf(matched: number, lip: boolean, spread: boolean): Pi
 /**
  * §8.1 step 6: the best set of `seats` that sit together on `lattice`. Each seat in turn is the anchor and its narrow
  * axis the lattice's x; a seat whose narrow axis is within DETECT_PARALLEL_DEG of the anchor's fits when its offset
- * from the anchor is within DETECT_PITCH_TOL of a lattice vector i·a + j·b other than zero, on both axes. The lattice
- * is its own mirror image along both axes, so neither axis needs a direction. The best set is the one the evidence
- * table rates highest, then the largest, then the first anchor's. Null when no two seats fit.
+ * from the anchor is within DETECT_PITCH_TOL of a lattice vector i·a + j·b other than zero, on both axes. A site is
+ * counted once: a seat on a site that an earlier seat took for this anchor is no member and gives no evidence, as one
+ * on the anchor's own site never was. The lattice is its own mirror image along both axes, so neither axis needs a
+ * direction. The best set is the one the evidence table rates highest, then the largest, then the first anchor's.
+ * Null when no two seats fit.
  */
 export async function latticeFit(seats: readonly Seat[], { a, b }: Points, pace: Pace): Promise<LatticeFit | null> {
   const det = a[0] * b[1] - a[1] * b[0];
@@ -139,6 +171,7 @@ export async function latticeFit(seats: readonly Seat[], { a, b }: Points, pace:
     const [xx, xy] = anchor.axis;
     const members = [k];
     const cells: Vec2[] = [];
+    const taken = new Set<number>();
     let lip = anchor.lip;
     for (const [m, seat] of seats.entries()) {
       if ((work++ & (PACE_EVERY - 1)) === 0) await pace();
@@ -149,6 +182,9 @@ export async function latticeFit(seats: readonly Seat[], { a, b }: Points, pace:
       const [i, j] = [Math.round((dx * b[1] - dz * b[0]) / det), Math.round((a[0] * dz - a[1] * dx) / det)];
       if (i === 0 && j === 0) continue;
       if (Math.abs(dx - i * a[0] - j * b[0]) > DETECT_PITCH_TOL || Math.abs(dz - i * a[1] - j * b[1]) > DETECT_PITCH_TOL) continue;
+      const site = (i + 32768) * 65536 + (j + 32768);
+      if (taken.has(site)) continue;
+      taken.add(site);
       members.push(m);
       cells.push([i, j]);
       lip ||= seat.lip;
@@ -187,7 +223,9 @@ function hullOf(pts: number[]): Vec2[] {
  * §8.1 step 4 for one piece: `silhouette` is its section at DETECT_NECK of its depth and every corner of its surface
  * above that, and the first `sectionPts` points of it are the section, all as (x, y) pairs in the wall's plane. The
  * width and the narrow axis are those of the minimum-width rectangle over the edges of the silhouette's convex hull.
- * Null when the silhouette spans no area or the piece has no section (a loose shell hanging clear of the wall).
+ * Null when the silhouette spans no area or the piece has no section (a loose shell hanging clear of the wall). `head`
+ * is given as the section's own length, and `hang` as 0: `piecesOf` cuts the sections higher up where the silhouette
+ * shows a lip.
  */
 function measure(silhouette: number[], sectionPts: number): Measures | null {
   if (sectionPts === 0) return null;
@@ -216,7 +254,7 @@ function measure(silhouette: number[], sectionPts: number): Measures | null {
     [s0, s1] = [Math.min(s0, along), Math.max(s1, along)];
   }
   const [across, along] = [(n0 + n1) / 2, (s0 + s1) / 2];
-  return { width, neck: s1 - s0, length: l1 - l0, axis: [nx + 0, ny + 0], at: [across * nx + along * lx, across * ny + along * ly] };
+  return { width, neck: s1 - s0, length: l1 - l0, head: s1 - s0, hang: 0, axis: [nx + 0, ny + 0], at: [across * nx + along * lx, across * ny + along * ly] };
 }
 
 /**
@@ -385,7 +423,53 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
     for (let e = 0; e < end.length; e += 6) if (end[e + 5] !== FLAT) silhouette.push(end[e] ?? 0, end[e + 1] ?? 0);
     const sectionPts = silhouette.length / 2;
     for (const qa of above) if (lies[qa / 3] !== FLAT || ring[qa / 3] !== 0) silhouette.push(xyh[qa] ?? 0, xyh[qa + 1] ?? 0);
-    pieces.push({ tris, depth, volume, measures: measure(silhouette, sectionPts) });
+    const measures = measure(silhouette, sectionPts);
+    // The lip: the sections at DETECT_HEAD of the depth, cut as the section above is (the edges that pass the height,
+    // without those inside a flat face), in one more pass, and only where the silhouette is longer than the section:
+    // a piece that is not has no lip by either measure. What is kept of each is its extent along the long axis. Each
+    // is cut DETECT_SLACK above its height, so a lip whose underside lies on the height is cut through and not
+    // missed or met by float rounding: a lip drawn a tenth of the depth thick is seen at the top height.
+    if (measures && measures.length - measures.neck >= DETECT_LIP - DETECT_SLACK) {
+      const [lx, ly] = [measures.axis[1], -measures.axis[0]];
+      const H = DETECT_HEAD.length;
+      // One record per edge and height it passes: where along the long axis, the first normal, how its triangles lie.
+      const cuts: number[] = [];
+      ends.clear();
+      for (const t of tris) {
+        if ((work++ & (PACE_EVERY - 1)) === 0) await pace();
+        const q = [3 * corner(t, 0), 3 * corner(t, 1), 3 * corner(t, 2)] as const;
+        for (let j = 0; j < 3; j++) {
+          const [qa, qb] = [q[j] ?? 0, q[(j + 1) % 3] ?? 0];
+          const [ha, hb] = [xyh[qa + 2] ?? 0, xyh[qb + 2] ?? 0];
+          for (let k = 0; k < H; k++) {
+            const h = (DETECT_HEAD[k] ?? 0) * depth + DETECT_SLACK;
+            if (ha < h === hb < h) continue;
+            const key = ((Math.min(qa, qb) / 3) * verts.length + Math.max(qa, qb) / 3) * H + k;
+            let e = ends.get(key);
+            if (e === undefined) {
+              ends.set(key, (e = cuts.length));
+              const [x, y] = crossing(qa, qb, h, 0, 0);
+              cuts.push(x * lx + y * ly, k, 0, 0, 0, NONE);
+            }
+            cuts[e + 5] = laid(cuts, e + 2, cuts[e + 5] ?? NONE, t);
+          }
+        }
+      }
+      const span = Array.from({ length: H }, (): [number, number] => [Infinity, -Infinity]);
+      for (let e = 0; e < cuts.length; e += 6) {
+        if (cuts[e + 5] === FLAT) continue;
+        const of = span[cuts[e + 1] ?? 0] as [number, number];
+        const along = cuts[e] ?? 0;
+        if (along < of[0]) of[0] = along;
+        if (along > of[1]) of[1] = along;
+      }
+      // The longest of them, and how far it reaches past an end of the section, whose middle along the axis is `at`'s.
+      const mid = measures.at[0] * lx + measures.at[1] * ly;
+      const [n0, n1] = [mid - measures.neck / 2, mid + measures.neck / 2];
+      measures.head = 0;
+      for (const [s0, s1] of span) if (s1 - s0 > measures.head) [measures.head, measures.hang] = [s1 - s0, Math.max(0, n0 - s0, s1 - n1)];
+    }
+    pieces.push({ tris, depth, volume, measures });
   }
   for (const q of verts) local[q] = -1;
   return pieces;
@@ -400,8 +484,10 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
  *    than BEHIND_DIST past it. A wall with more than DETECT_MAX_TRIS standing triangles, or with more than MAX_BEYOND
  *    of the included area standing, is a section through the part. A wall that MIN_WALL_AREA or more of standing
  *    triangles leave within DETECT_SHALLOW_DEG (they touch it and face nearly as it does) is one facet of a rough or
- *    curved surface, which rises through the facet's plane. Either is dropped where the pass finds that out.
- * 3. and 4. `piecesOf`.
+ *    curved surface, which rises through the facet's plane. Either is dropped where the pass finds that out. Of the
+ *    walls left, the ones with the fewest standing triangles are measured first, and a wall that would take the
+ *    running total past DETECT_MAX_WORK is not measured, nor any after it (ties by the walls' own order).
+ * 3. and 4. `piecesOf`, for the walls measured, in the walls' own order.
  */
 export async function scanWalls(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<{ wall: Wall; pieces: Piece[] }[]> {
   const { positions: P, indices: I } = mesh;
@@ -435,43 +521,64 @@ export async function scanWalls(mesh: Soup, tris: Uint32Array, pace: Pace): Prom
   const area = new Float64Array(W);
   const shallow = new Float64Array(W);
   const dropped = new Uint8Array(W);
+  // The walls still live, packed at the front of `liveW`, and nothing allocated per triangle: this pass is the scan's
+  // cost on a large part. Each wall's list is in `tris`' order, whatever order the walls are tested in.
+  const liveW = Int32Array.from({ length: W }, (_, w) => w);
+  const half = MAX_BEYOND * total;
   let live = W;
   for (let k = 0; k < tris.length && live > 0; k++) {
     if ((k & (PACE_EVERY - 1)) === 0) await pace();
-    const t = tris[k] ?? 0;
-    const [a, b, c] = [3 * (I[3 * t] ?? 0), 3 * (I[3 * t + 1] ?? 0), 3 * (I[3 * t + 2] ?? 0)];
-    const [ax, ay, az, bx, by, bz, cx, cy, cz] = [P[a] ?? 0, P[a + 1] ?? 0, P[a + 2] ?? 0, P[b] ?? 0, P[b + 1] ?? 0, P[b + 2] ?? 0, P[c] ?? 0, P[c + 1] ?? 0, P[c + 2] ?? 0];
-    for (let w = 0; w < W; w++) {
-      if (dropped[w]) continue;
-      const nx = plane[4 * w] ?? 0;
-      const ny = plane[4 * w + 1] ?? 0;
-      const nz = plane[4 * w + 2] ?? 0;
-      const [ha, hb, hc] = [nx * ax + ny * ay + nz * az, nx * bx + ny * by + nz * bz, nx * cx + ny * cy + nz * cz];
-      const past = plane[4 * w + 3] ?? 0;
-      if (!(Math.max(ha, hb, hc) - past > BEHIND_DIST)) continue;
+    const t = tris[k] as number;
+    const a = 3 * (I[3 * t] as number);
+    const b = 3 * (I[3 * t + 1] as number);
+    const c = 3 * (I[3 * t + 2] as number);
+    const ax = P[a] as number, ay = P[a + 1] as number, az = P[a + 2] as number;
+    const bx = P[b] as number, by = P[b + 1] as number, bz = P[b + 2] as number;
+    const cx = P[c] as number, cy = P[c + 1] as number, cz = P[c + 2] as number;
+    for (let l = 0; l < live; l++) {
+      const w = liveW[l] as number;
+      const nx = plane[4 * w] as number, ny = plane[4 * w + 1] as number, nz = plane[4 * w + 2] as number;
+      const past = plane[4 * w + 3] as number;
+      const ha = nx * ax + ny * ay + nz * az;
+      const hb = nx * bx + ny * by + nz * bz;
+      const hc = nx * cx + ny * cy + nz * cz;
+      const hi = ha > hb ? (ha > hc ? ha : hc) : hb > hc ? hb : hc;
+      if (!(hi - past > BEHIND_DIST)) continue;
+      const lo = ha < hb ? (ha < hc ? ha : hc) : hb < hc ? hb : hc;
       const list = standing[w] as number[];
       list.push(t);
-      area[w] = (area[w] ?? 0) + (N[4 * t + 3] ?? 0);
+      const ar = N[4 * t + 3] as number;
+      area[w] = (area[w] as number) + ar;
       // Shallow: it touches the wall and faces within DETECT_SHALLOW_DEG of the wall's own direction.
-      if (Math.min(ha, hb, hc) - past <= BEHIND_DIST && nx * (N[4 * t] ?? 0) + ny * (N[4 * t + 1] ?? 0) + nz * (N[4 * t + 2] ?? 0) >= SHALLOW_COS) {
-        shallow[w] = (shallow[w] ?? 0) + (N[4 * t + 3] ?? 0);
-      }
+      if (lo - past <= BEHIND_DIST && nx * (N[4 * t] as number) + ny * (N[4 * t + 1] as number) + nz * (N[4 * t + 2] as number) >= SHALLOW_COS) shallow[w] = (shallow[w] as number) + ar;
       // The list stops at DETECT_MAX_TRIS + 1: a dropped wall holds nothing.
-      if (list.length > DETECT_MAX_TRIS || (area[w] ?? 0) > MAX_BEYOND * total || (shallow[w] ?? 0) >= MIN_WALL_AREA) {
+      if (list.length > DETECT_MAX_TRIS || (area[w] as number) > half || (shallow[w] as number) >= MIN_WALL_AREA) {
         dropped[w] = 1;
         list.length = 0;
         live--;
+        liveW[l] = liveW[live] as number;
+        l--;
       }
     }
+  }
+
+  // The work bound: the lightest walls first, until the next would take the total past DETECT_MAX_WORK.
+  const order = walls.map((_, w) => w).filter((w) => !dropped[w] && (standing[w] as number[]).length > 0);
+  order.sort((p, q) => (standing[p] as number[]).length - (standing[q] as number[]).length || p - q);
+  const measured = new Uint8Array(W);
+  let spent = 0;
+  for (const w of order) {
+    spent += (standing[w] as number[]).length;
+    if (spent > DETECT_MAX_WORK) break;
+    measured[w] = 1;
   }
 
   const out: { wall: Wall; pieces: Piece[] }[] = [];
   const local = new Int32Array(P.length / 3).fill(-1);
   for (const [w, wall] of walls.entries()) {
     await pace();
-    const list = standing[w] as number[];
-    if (dropped[w] || list.length === 0) continue;
-    out.push({ wall, pieces: await piecesOf(mesh, N, wall, list, local, pace) });
+    if (!measured[w]) continue;
+    out.push({ wall, pieces: await piecesOf(mesh, N, wall, standing[w] as number[], local, pace) });
   }
   return out;
 }
@@ -489,7 +596,7 @@ export function ahead(a: Ranked, b: Ranked): boolean {
  * The wall the connectors of the included triangles `tris` stand on (§8.1), or null: Skadis-style connectors, by
  * `lattice` (the board's point lattice). On each candidate wall (`scanWalls`) the slot-like pieces are fitted to the
  * lattice (`latticeFit`) and the fit is rated by the evidence table (`confidenceOf`); `others` is every other piece
- * standing on that wall. The wall chosen is the one `ahead` of the others; it is then fitted exactly as a click on it
+ * standing on that wall. A wall with more than DETECT_MAX_PIECES slot-like pieces is not fitted: the fit is quadratic. The wall chosen is the one `ahead` of the others; it is then fitted exactly as a click on it
  * would be (`surfaceAt`), and when that gives no surface the answer is null: no other wall is tried. `matched` and
  * `others` are what the scan saw on the level's own plane: the cut's count is the preview's (build.removal).
  */
@@ -498,6 +605,7 @@ export async function detectMounts(mesh: Soup, tris: Uint32Array, lattice: Point
   for (const { wall, pieces } of await scanWalls(mesh, tris, pace)) {
     await pace();
     const seats = pieces.filter(slotLike).map(({ measures }): Seat => ({ axis: (measures as Measures).axis, at: (measures as Measures).at, lip: hasLip(measures as Measures) }));
+    if (seats.length > DETECT_MAX_PIECES) continue;
     const fit = await latticeFit(seats, lattice, pace);
     const rated = fit && confidenceOf(fit.members.length, fit.lip, fit.spread);
     if (!fit || !rated) continue;

@@ -131,7 +131,7 @@ describe('workers/session: build.apply, export.encode, coupon.build', () => {
       return session;
     };
     const session = await cleaned();
-    expect(session.current()?.removed).toEqual({ bodies: [0] });
+    expect(session.current()?.removed).toEqual({ bodies: [0], plane });
     // The cut body says so; the cube, which was not cut, is named as it was.
     const first = await session.encode(request({ baseName: 'two.obj' }), ctx());
     expect(await names(first.bytes)).toEqual([`Slab${SAID}`, 'Box']);

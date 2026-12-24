@@ -283,10 +283,31 @@ export const FLAT_EPS = 1e-3;
 // Finding the connectors a part already has (§8.1). Lengths are mm of the positions as they are now; each value is
 // given with what it was measured against (the fixtures of §11.1).
 
-/** §8.1: a piece is of slot width when its narrowest width is in this band (mm). The Skadis slot is 5.0 wide (boards
- *  4.8–5.3). Measured 4.60 on every connector fixture, tilted or not; pegs 3.0 and 5.2 wide on lattice sites are not
- *  matched. */
+/** §8.1: every comparison of a measure with a bound of these bands gives this much (mm), and the sections for the lip
+ *  are cut this much above their heights (DETECT_HEAD). A width drawn at 4.2 is stored as 4.1999969 where the
+ *  difference of two float32 coordinates falls under it, and a section drawn at 5 as 4.9999996: without it one drawn
+ *  size answers both ways by where on the part it is drawn (`hooksOnTheBound`; plain pegs 4.95 wide at x = ±20 and at
+ *  x = ±40). Ten times a three-decimal STL's rounding, a thousand times the float noise measured, a tenth of the 0.05
+ *  steps the bands are written in. */
+export const DETECT_SLACK = 0.005;
+/** §8.1, the plain band: a piece with or without a lip is of slot width when its narrowest width is in this band (mm).
+ *  The Skadis slot is 5.0 wide (boards 4.8–5.3). Measured 4.60 on every connector fixture, tilted or not; pegs 3.0 and
+ *  5.2 wide on lattice sites are not matched. The high end is not 4.995: with the slack that is 5.000, a float knife
+ *  edge at the most common drawn size, and 5 mm pins, bosses and ribs 40 apart are common. */
 export const DETECT_WIDTH: readonly [number, number] = [4.2, 4.95];
+/** §8.1, the lip band: under a lip of DETECT_LIP_STRONG or more a piece may be this wide (mm). The low end is the
+ *  narrowest hook skadify builds (4.4 from Adjust, less SUPPORT_MARGIN 0.4: `withSkadisHooks(0.1, 0.4)` reads 4.0);
+ *  the high end takes hooks drawn as wide as the slot (4.9927 measured on a third-party part, `hooksMeasuredWidths`;
+ *  `hooksSlotWide` at 4.99, 5 and 5.05). 5.1 and 3.9 are not matched. */
+export const DETECT_LIP_WIDTH: readonly [number, number] = [4.0, 5.05];
+/** §8.1, the lip band: under a lip of DETECT_LIP_STRONG or more the section may be this short (mm). Third-party hooks
+ *  measured 4.0 and 4.75 (`hooksShortStem` at 4 and at 3.5); 3.4 is not matched. */
+export const DETECT_LIP_NECK = 3.5;
+/** §8.1: a lip this long (mm), and this long to one side, opens the lip band. The third-party hooks that need the band
+ *  read 7.5, 7.55 and 8.0 and skadify's own narrowest hook reads 5.0, while a tab with a 1 mm head each side reads 2
+ *  (`hooksShortStem(4, 3.9)` is not matched, `(4, 4)` is). To one side, because a head 2 over each end of a tab or a
+ *  boss is 4 longer too and no hook (`withHeadedTabs`: silent under 4 over either end). */
+export const DETECT_LIP_STRONG = 4;
 /** §8.1: a piece is measured at this share of its depth above the wall (its section there, and what stands above it).
  *  `withFlaredPegs` (a 1 mm flare of 6.6 × 14 at each root) reads 4.60 × 12 there; at the root it is 6.6 wide. */
 export const DETECT_NECK = 0.25;
@@ -302,9 +323,16 @@ export const DETECT_MAX_LENGTH = 30;
  *  tips above `withOldHooksLip`'s lip stand 2.6 and are not measured; `pegPlate`'s pegs stand 38, and two pegs
  *  4.6 × 12 on the lattice reaching 21 are not matched. */
 export const DETECT_DEPTH: readonly [number, number] = [3, 20];
-/** §8.1: a piece has a lip when what stands above its section is at least this much longer than the section (mm). Our
- *  hook: 11.30 against 6.30. `withThirdPartyPegs`: 19.2 against 14.4. Box pegs: 0. */
+/** §8.1: a piece has a lip when its longest section higher up (DETECT_HEAD) is at least this much longer than its
+ *  section at DETECT_NECK (mm). Our hook: 11.30 against 6.30. `withThirdPartyPegs`: 19.2 against 14.4. Box pegs: 0. A
+ *  pin leaning 15° or more has a silhouette 2 longer than its section and sections of one length: 0. */
 export const DETECT_LIP = 2;
+/** §8.1: the shares of a piece's depth at which its sections higher up are cut for the lip. Three, because a lip may
+ *  begin anywhere past the board's thickness and its tip may be rounded. Each is cut DETECT_SLACK above itself, so a
+ *  lip drawn a tenth of the depth thick, whose underside lies on the top height, is cut through whatever float32
+ *  made of it; a thinner lip lies above all three and is not seen. On twelve third-party hook shapes the longer
+ *  section is there from 0.6 of the depth or lower. */
+export const DETECT_HEAD: readonly number[] = [0.6, 0.75, 0.9];
 /** §8.1: a piece is on the anchor's lattice when its offset is within this of a lattice vector, on both axes (mm).
  *  Four pegs with two moved 0.3 mm are matched as four; moved 1.0 mm, two are matched and two are others. */
 export const DETECT_PITCH_TOL = 0.75;
@@ -312,8 +340,17 @@ export const DETECT_PITCH_TOL = 0.75;
  *  size. Every fixture's pieces share one angle to 0.1°. */
 export const DETECT_PARALLEL_DEG = 2;
 /** §8.1: a wall with more triangles standing on it than this is a section through the part, not a back; its list
- *  stops growing there. On `bigWithPegs(1_000_000)` the hooked back has 40. */
-export const DETECT_MAX_TRIS = 20_000;
+ *  stops growing there. On `bigWithPegs(1_000_000)` the hooked back has 40. It was 20 000 until hooks with fine
+ *  fillets were met: about 10 000 triangles a hook, 47 890 on the wall of a third-party part with five (`hooksFine`). */
+export const DETECT_MAX_TRIS = 100_000;
+/** §8.1: the standing triangles measured over all walls of one part. The walls with the fewest go first, and a wall
+ *  that would take the running total past this is not measured, nor any after it. Measuring costs about 1.4 ms per
+ *  1 000 standing triangles and up to 24 walls are candidates: unbounded, `facetedWithBall` measured 494 362 on nine
+ *  walls. The most on a third-party part was 109 206. */
+export const DETECT_MAX_WORK = 200_000;
+/** §8.1: a wall with more slot-like pieces than this is not fitted to the lattice. The fit is quadratic in pieces; a
+ *  400 × 400 mm side has 200 Skadis sites. `pegField(500)` is found, `pegField(501)` is not. */
+export const DETECT_MAX_PIECES = 500;
 /** §8.1: a standing triangle leaves its wall at a shallow angle when it touches the wall and faces within this of the
  *  wall's own direction (degrees). A wall that MIN_WALL_AREA or more of such triangles leave is one facet of a rough
  *  or curved surface. On every connector fixture what touches the found wall stands at 90° to it. `withOldHooksRough`

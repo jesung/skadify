@@ -14,9 +14,20 @@ import {
   boundsOf,
   cubby,
   cup,
+  facetedWithBall,
   gridCube,
   gussetShelf,
+  hooksDoubled,
+  hooksFine,
+  hooksMeasuredWidths,
+  hooksNoSeat,
+  hooksOnSmallSide,
+  hooksOnTheBound,
+  hooksOnThinSide,
+  hooksShortStem,
+  hooksSlotWide,
   inches,
+  lippedHook,
   notchSlab,
   oldHooksBridging,
   oldHooksBridgingLoose,
@@ -48,7 +59,12 @@ import {
   withOldHooksShells,
   withOldHooksTwoBodies,
   withFlaredPegs,
+  withHeadedTabs,
+  withLeaningBars,
+  withLeaningPins,
+  withLippedHooks,
   withPegsAt,
+  withRidge,
   withRoundPins,
   withStackedTabs,
   withThirdPartyPegs,
@@ -491,6 +507,78 @@ describe('test fixtures (DESIGN §11.1)', () => {
     // Nothing of the open body stands past the slab's wall (y = −10).
     const ys = [...mesh.indices.subarray(3 * 76)].map((v) => mesh.positions[3 * v + 1] ?? NaN);
     expect(Math.min(...ys)).toBe(-10);
+  });
+
+  it('the hand-made hooks and the parts they stand on (R1b3; §8.1, §6.6, §11.1)', async () => {
+    // One hook, an L seen along X: a stem 4.6 × 6 reaching 10 past the wall y = −10, and at its tip a lip 4 thick
+    // hanging 8 below the stem. 12 vertices, 20 triangles, closed, wound outward.
+    const hook = lippedHook({ x0: -2.3, x1: 2.3, z0: 10, stem: 6 });
+    expect([hook.positions.length / 3, hook.indices.length / 3]).toEqual([12, 20]);
+    expect(unpairedEdges(hook)).toEqual([]);
+    const hookBounds = boundsOf(hook);
+    for (const k of [0, 1, 2]) {
+      expect(hookBounds.min[k]).toBeCloseTo([-2.3, -20, 2][k] ?? NaN, 4);
+      expect(hookBounds.max[k]).toBeCloseTo([2.3, -10, 16][k] ?? NaN, 4);
+    }
+    expect(await solidOf(hook)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(4.6 * (6 * 10 + 8 * 4), 2) });
+    // Cut in four `fine` times it is the same solid: 20 · 4^fine triangles.
+    const fine = withLippedHooks([{ x0: -2.3, x1: 2.3, z0: 10, stem: 6 }], 2);
+    expect(fine.indices.length / 3).toBe(12 + 20 * 16);
+    expect(unpairedEdges(fine)).toEqual([]);
+
+    // Each part: its plate as a shell of 12 triangles, then 20 a hook; every shell closed.
+    const parts: [name: string, mesh: TriMesh, triangles: number, min: number[], max: number[]][] = [
+      ['hooksOnTheBound', hooksOnTheBound(), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksShortStem', hooksShortStem(), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksSlotWide', hooksSlotWide(), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksMeasuredWidths', hooksMeasuredWidths(), 12 + 3 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksDoubled', hooksDoubled(), 12 + 4 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksFine(5, 1)', hooksFine(5, 1), 12 + 5 * 80, [-20, -20, -20], [180, 10, 50]],
+      // The three parts of §6.6: a shelf hooked on its 100 × 40 wall, a bar hooked on its 100 × 12 wall, and a plate
+      // with a peg (a shell of its own, 12 triangles) on the middle of its front.
+      ['hooksOnSmallSide', hooksOnSmallSide(), 12 + 2 * 20, [-50, -20, -20], [50, 70, 20]],
+      ['hooksOnThinSide', hooksOnThinSide(), 12 + 2 * 20, [-50, -20, -6], [50, 70, 6]],
+      ['hooksNoSeat', hooksNoSeat(), 12 + 2 * 20 + 12, [-50, -20, -30], [50, 25, 30]],
+      ['withRidge', withRidge(), 12 + 8, [-50, -16, -30], [50, 10, 30]],
+    ];
+    for (const [name, mesh, triangles, min, max] of parts) {
+      expect(mesh.indices.length / 3, name).toBe(triangles);
+      expect(unpairedEdges(mesh), name).toEqual([]);
+      const bounds = boundsOf(mesh);
+      for (const k of [0, 1, 2]) {
+        expect(bounds.min[k], name).toBeCloseTo(min[k] ?? NaN, 4);
+        expect(bounds.max[k], name).toBeCloseTo(max[k] ?? NaN, 4);
+      }
+    }
+    // hooksOnTheBound: 4.2 wide as drawn, under it as float32 stores the two faces.
+    const bound = hooksOnTheBound();
+    const xs = [...new Set([...bound.positions.subarray(3 * 8, 3 * 20)].filter((_, i) => i % 3 === 0))].sort((a, b) => a - b);
+    expect(xs).toHaveLength(2);
+    expect((xs[1] ?? NaN) - (xs[0] ?? NaN)).toBeLessThan(4.2);
+    expect(4.2 - ((xs[1] ?? NaN) - (xs[0] ?? NaN))).toBeLessThan(1e-5);
+    // withRidge: every triangle of the ridge has a vertex behind the wall, so nothing stands wholly beyond it.
+    const ridge = withRidge();
+    for (let t = 12; t < 20; t++) {
+      const ys = [0, 1, 2].map((j) => ridge.positions[3 * (ridge.indices[3 * t + j] ?? 0) + 1] ?? NaN);
+      expect(Math.max(...ys)).toBe(-5);
+      expect(Math.min(...ys)).toBeGreaterThanOrEqual(-16);
+    }
+
+    // The leaning pins and bars are one solid each, by manifold.
+    expect(await solidOf(await withLeaningPins([[-20, 0], [20, 0]], 4.6, 30))).toMatchObject({ status: 'NoError', components: 1 });
+    expect(await solidOf(await withLeaningBars([[-20, 0], [20, 0]], 5, 5, 30))).toMatchObject({ status: 'NoError', components: 1 });
+    // The headed tabs too: `slab`, and per tab a stem 5 × 6 reaching 10 with a head 3 thick standing 2 over each end
+    // of it (a T seen along X), or 4 over one end and none over the other (an L).
+    for (const [over, under, z0, z1] of [[2, 2, -5, 5], [4, 0, -3, 7]] as const) {
+      const tabs = await withHeadedTabs([[-20, 0], [20, 0]], { over, under });
+      expect(await solidOf(tabs)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(120_000 + 2 * 5 * (6 * 10 + (over + under) * 3), 1) });
+      const past = [...tabs.positions].flatMap((y, i) => (i % 3 === 1 && y < -10.5 ? [tabs.positions[i + 1] ?? NaN] : []));
+      expect([Math.min(...past), Math.max(...past), boundsOf(tabs).min[1]].map((x) => Math.round(1e4 * (x ?? NaN)) / 1e4)).toEqual([z0, z1, -20]);
+    }
+    // The faceted back with its ball: 94 972 triangles at the default, every shell closed.
+    const faceted = facetedWithBall();
+    expect(faceted.indices.length / 3).toBe(94_972);
+    expect(unpairedEdges(faceted)).toEqual([]);
   });
 
   it.each([702, 703, 705, 704.5])('refuses bigMesh(%s)', async (n) => {

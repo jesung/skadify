@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { answer, flowView } from '../../src/app/flow';
-import { autoLayout, autoPick, autoStep, guidedDrawer, guidedScreen } from '../../src/app/guided';
+import { autoLayout, autoPick, autoStep, guidedDrawer, guidedScreen, takesSideClick } from '../../src/app/guided';
 import { autoReason } from '../../src/app/guidedLater';
+import { exampleKey, type HangsExample } from '../../src/app/side';
 import { initialState, type AppState, type BackState, type PlaceState, type RemovalState, type UpState } from '../../src/app/store';
 import type { BackCandidate, ModelData, MountContext } from '../../src/geom/types';
 import type { Suggestion } from '../../src/systems/types';
@@ -131,6 +132,50 @@ describe('app/guided', () => {
     const open = with_(atSide, { removal });
     expect(auto(open)).toEqual({ do: 'side' });
     expect(screen(answered(open, 'side'))).toBe('old-mount');
+  });
+
+  it('the view takes a side’s click on Side, on the detour, and on the seat card when no hook fits it; not under another card', () => {
+    const removal: RemovalState = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null };
+    const atSide = answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board', 'model');
+    const atHangs = answered(atSide, 'side');
+    expect([flowView(atSide).shown, flowView(atHangs).shown]).toEqual(['side', 'hangs']);
+    const example = (over: Partial<HangsExample> = {}): HangsExample => ({ mount, key: exampleKey(atHangs.choice), status: 'ready', place: { ...place(), result: { ...place().result, failure: { reason: 'too-small', detail: { contactW: 4, contactH: 4, needW: 20, needH: 30 }, try: null } } }, ...over });
+    const none = example();
+    const fits = example({ place: place('top') });
+    const fixing = { fixing: true, manual: false };
+    const takes = (s: AppState, f = flags, e: HangsExample | null = none): boolean => takesSideClick(s, flowView(s), f, e);
+
+    // As before: Side, whatever the example says, and Hangs on the detour.
+    for (const e of [none, fits, null]) expect(takes(atSide, flags, e)).toBe(true);
+    for (const e of [none, fits, null]) expect(takes(atHangs, fixing, e)).toBe(true);
+    // Side's list is no drawer over Hangs: it is the Side step, which takes the click as it did.
+    const listed = { fixing: true, manual: false, list: true };
+    expect(guidedDrawer(atSide, flowView(atSide), listed)).toBe('side');
+    expect(takes(atSide, listed)).toBe(true);
+
+    // New: the seat card when no hook fits the pose shown, whose title asks for the click.
+    expect(screen(atHangs)).toBe('seat');
+    expect(takes(atHangs)).toBe(true);
+    // Not when a hook fits, nor while the example is asked for, failed, absent, or another pose's or board's.
+    expect(takes(atHangs, flags, fits)).toBe(false);
+    expect(takes(atHangs, flags, example({ status: 'pending', place: null }))).toBe(false);
+    expect(takes(atHangs, flags, example({ status: 'failed', place: null }))).toBe(false);
+    expect(takes(atHangs, flags, null)).toBe(false);
+    expect(takes(atHangs, flags, example({ mount: {} as MountContext }))).toBe(false);
+    expect(takes(atHangs, flags, example({ key: 'another|board' }))).toBe(false);
+    // Not under the card that removes old connectors: a click there marks a surface.
+    const marking = with_(atHangs, { removal });
+    expect(screen(marking)).toBe('old-mount');
+    expect(takes(marking)).toBe(false);
+    // Not in the error phase, though the card under the banner is still the seat card.
+    const failed = with_(atHangs, { phase: 'error' });
+    expect(screen(failed)).toBe('seat');
+    expect(takes(failed)).toBe(false);
+    // And on no other step.
+    const later = with_(atHangs, { back: back({ confirmed: true }) });
+    expect(flowView(later).shown).toBe('use');
+    expect(takes(later)).toBe(false);
+    expect(takes(later, fixing)).toBe(false);
   });
 
   it('picks the hooks for the Use answer, then answers Fit and Print itself', () => {

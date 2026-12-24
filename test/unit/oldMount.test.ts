@@ -14,7 +14,7 @@ import { flowView, reconcile } from '../../src/app/flow';
 import { CHECKING_AFTER_MS, foundMountOf } from '../../src/app/foundMount';
 import { guidedScreen, setGuidedFlags } from '../../src/app/guided';
 import { oldMountOf } from '../../src/app/oldMount';
-import { createStore, initialState, type AppState, type RemovalState } from '../../src/app/store';
+import { createStore, initialState, type AppState, type BackState, type RemovalState } from '../../src/app/store';
 import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, Vec3 } from '../../src/geom/types';
 import { HARD_CANCEL_MS, RpcClient, type CallOptions, type ReplayCall, type WorkerLike } from '../../src/rpc/client';
 import { AppError, type ErrorCode, type FoundMount, type GeomOps, type OpArgs, type OpName, type OpResult, type RemovalBlock, type RemovalPreview, type Req, type Res } from '../../src/rpc/protocol';
@@ -68,7 +68,7 @@ function model(name = 'Part'): ModelData {
   };
 }
 /** `m` as session.removeMount answers it: another mesh, and the bodies that were cut. */
-const cut = (m: ModelData): ModelData => ({ ...m, mesh: { positions: new Float32Array(9), indices: Uint32Array.of(0, 1, 2) }, removed: { bodies: [0] } });
+const cut = (m: ModelData): ModelData => ({ ...m, mesh: { positions: new Float32Array(9), indices: Uint32Array.of(0, 1, 2) }, removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } });
 
 function mount(): MountContext {
   const mask = { x0: -60, z0: -40, cell: 1, w: 1, h: 1, data: Uint8Array.of(1) };
@@ -1050,29 +1050,50 @@ describe('ui/steps/OldMount: the seat card’s line about connectors skadify fou
     expect(said(clean).text).toBe('');
   });
 
-  it('the link is left out where the bar has its own or it could not open the card: the sentence stays', async () => {
+  it('the found line always has its link: on the plain card, on the detour and when no hook fits; the bar’s link is where it was', async () => {
+    const SHOW = { text: 'Show what would come off', disabled: false };
+    const BAR = { text: 'Remove connectors the part already has', disabled: false };
+    const bar = (state: AppState, controller: Controller): string => renderToString(h(OldMountLink, { state, controller }));
+    // The six states: a find or none × the plain card, the detour, no hook fits.
+    for (const where of ['plain', 'detour', 'no hook fits'] as const) {
+      const s = setup(hangs());
+      await exampled(s, where !== 'no hook fits');
+      setGuidedFlags({ fixing: where === 'detour' });
+      for (const mount of [find('sure'), find('maybe'), null]) {
+        const state = scanned(s.store.get(), mount);
+        const html = note(state, s.controller);
+        const name = `${where}, ${mount?.tier ?? 'nothing found'}`;
+        // A find's sentence has its link, wherever the card stands; nothing found, neither.
+        expect(said(html).text, name).toBe(mount === null ? '' : mount.tier === 'sure' ? 'skadify found connectors this part already has.' : 'This part may already have connectors.');
+        expect(button(html, 'g-found-show'), name).toEqual(mount === null ? null : SHOW);
+        expect(html.match(/g-beta/g) ?? [], name).toHaveLength(mount === null ? 0 : 1);
+        // The bar's link is the same component in every state: where it is drawn is the card's (ui/Guided.tsx), on
+        // the detour, when no hook fits, and on the pick-side card, as before.
+        expect(button(bar(state, s.controller), 'g-old-mount-link'), name).toEqual(BAR);
+      }
+      setGuidedFlags({ fixing: false });
+    }
+    // A part with no listed side: the marking card does not open there, so neither the sentence nor a link is drawn.
     const s = setup(hangs());
     await exampled(s);
     const state = scanned(s.store.get(), find('sure'));
-    expect(button(note(state, s.controller), 'g-found-show')).not.toBeNull();
-    // The detour ("No, this isn't right"): its bar has "Remove connectors the part already has".
-    setGuidedFlags({ fixing: true });
-    const detour = note(state, s.controller);
-    expect(said(detour).text).toBe('skadify found connectors this part already has.');
-    expect(detour).toContain(`has.${BETA}</span></span>`);
-    expect(detour).not.toContain('g-found-show');
-    setGuidedFlags({ fixing: false });
-    // A part with no listed side: the marking card does not open there.
     const back = state.back as NonNullable<AppState['back']>;
-    const unlisted = note({ ...state, back: { ...back, candidates: [] } }, s.controller);
-    expect(said(unlisted).text).toBe('skadify found connectors this part already has.');
-    expect(unlisted).not.toContain('g-found-show');
-    // No hook fits: the card shows the detour's bar without being the detour.
-    const none = setup(hangs());
-    await exampled(none, false);
-    const noFit = note(scanned(none.store.get(), find('maybe')), none.controller);
-    expect(said(noFit).text).toBe('This part may already have connectors.');
-    expect(noFit).not.toContain('g-found-show');
+    const unlisted: AppState = { ...state, back: { ...back, candidates: [] } };
+    for (const fixing of [false, true]) {
+      setGuidedFlags({ fixing });
+      const html = note(unlisted, s.controller);
+      expect(said(html)).toEqual({ text: '', live: false });
+      expect(html).not.toContain('g-found-show');
+      expect(html).not.toContain('g-beta');
+      expect(bar(unlisted, s.controller)).toBe('');
+    }
+    setGuidedFlags({ fixing: false });
+    // After a removal that left connectors the one sentence has its link in the three states too.
+    const cut = setup(hangs({ model: { ...model('Main'), removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } } }));
+    await exampled(cut, false);
+    const still = note(scanned(cut.store.get(), find('maybe')), cut.controller);
+    expect(said(still).text).toBe('This part may still have connectors.');
+    expect(button(still, 'g-found-show')).toEqual(SHOW);
   });
 
   it('the bar’s link opens the card on the found surface too once an answer stands, and on the first row before', async () => {
@@ -1189,24 +1210,67 @@ describe('ui/Guided: “Looks good!” waits for the scan of the part shown (§8
     expect(head.indexOf('data-testid="g-found"')).toBeLessThan(head.indexOf('data-testid="g-key"'));
   });
 
-  it('when no hook fits, exactly one link opens the card: the bar’s, and the note keeps its sentence', async () => {
+  it('when no hook fits, the line has its link and the bar keeps its own', async () => {
     const { page, part } = await seat(false);
     const html = page({ found: { model: part, mount: SURE } });
     expect(html).toContain('skadify found connectors this part already has.');
-    expect(html).not.toContain('g-found-show');
+    expect(html.match(/data-testid="g-found-show"/g)).toHaveLength(1);
     expect(html.match(/data-testid="g-old-mount-link"/g)).toHaveLength(1);
+    // The line is in the heading's part that minimizing hides; the bar's link is in the bar, which stays.
+    expect(html.indexOf('data-testid="g-found-show"')).toBeLessThan(html.indexOf('class="g-bar"'));
+    expect(html.indexOf('data-testid="g-old-mount-link"')).toBeGreaterThan(html.indexOf('class="g-bar"'));
+    // The card asks for another side, by its title and its help.
+    expect(html).toContain('Click the side that goes on the board');
+    expect(html).toContain('No hooks fit on this side this way up. Click another side, or rotate it.');
     // "Looks good!" stays disabled there, as before: no hook fits.
     expect(button(html, 'g-seat-good')).toEqual({ disabled: true });
   });
 
-  it('on the detour, exactly one link opens the card too', async () => {
+  it('the help of a side old connectors were cut off: it claims the side while the seat is skadify’s own, and no way up (§6.6)', async () => {
+    const { page, store } = await seat();
+    const up = store.get().up as NonNullable<AppState['up']>;
+    const CUT_HELP = 'skadify picked this side: it is where the old connectors were.';
+    const CHOSEN = 'This is the side and the way up you chose.';
+    const OWN = 'skadify picked this side and this way up: ';
+    /** The help line of the seat card, as drawn. */
+    const help = (html: string): string => /<p[^>]*class="g-help"[^>]*>([^<]*)</.exec(html)?.[1] ?? '';
+    /** A side the analysis listed: it has an area a connector could stand on. */
+    const LISTED: BackCandidate = { ...SIDE, source: 'region', groupId: 0, score: 0.7, fit: 2, contactArea: 4000, twinOf: null, padSuggested: false, reasons: [] };
+    const cutFirst = (over: Partial<BackState> = {}): BackState => ({ candidates: [{ ...LISTED, cut: 2 }, LISTED], confidence: 1, chosen: 0, picked: null, confirmed: false, ...over });
+    // skadify's own seat on the cut side: the side is claimed, the way up is not. A side first anyway (`cut: 0`) too.
+    expect(help(page({ back: cutFirst() }))).toBe(CUT_HELP);
+    expect(help(page({ back: cutFirst({ candidates: [{ ...LISTED, cut: 0 }] }) }))).toBe(CUT_HELP);
+    // Without the mark the first side is the analysis's own, with its reason and its way up.
+    const own = help(page({ back: cutFirst({ candidates: [LISTED, LISTED] }) }));
+    expect(own.startsWith(OWN)).toBe(true);
+    expect(own).not.toContain('old connectors');
+    // Once the user picked a side (the cut one again, too) or turned the part, the seat is theirs.
+    expect(help(page({ back: cutFirst({ chosen: 'picked', picked: LISTED }) }))).toBe(CHOSEN);
+    expect(help(page({ back: cutFirst(), up: { ...up, rollDeg: 90 } }))).toBe(CHOSEN);
+    // On the detour the card asks for another side, whatever the side was.
+    setGuidedFlags({ fixing: true });
+    try {
+      expect(help(page({ back: cutFirst() }))).not.toContain('old connectors');
+    } finally {
+      setGuidedFlags({ fixing: false });
+    }
+    // And when no hook fits the cut side (a board changed afterwards), the card says that.
+    const none = await seat(false);
+    expect(help(none.page({ back: cutFirst() }))).toBe('No hooks fit on this side this way up. Click another side, or rotate it.');
+  });
+
+  it('on the detour, the line has its link and the bar keeps its own too', async () => {
     const { page, part } = await seat();
     setGuidedFlags({ fixing: true });
     try {
       const html = page({ found: { model: part, mount: SURE } });
       expect(html).toContain('skadify found connectors this part already has.');
-      expect(html).not.toContain('g-found-show');
+      expect(html.match(/data-testid="g-found-show"/g)).toHaveLength(1);
       expect(html.match(/data-testid="g-old-mount-link"/g)).toHaveLength(1);
+      // Nothing found: the bar's link alone, as before.
+      const clean = page({ found: { model: part, mount: null } });
+      expect(clean).not.toContain('g-found-show');
+      expect(clean.match(/data-testid="g-old-mount-link"/g)).toHaveLength(1);
     } finally {
       setGuidedFlags({ fixing: false });
     }

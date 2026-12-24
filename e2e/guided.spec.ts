@@ -7,6 +7,7 @@ import { ALLOWED_KEYS, REMEMBER_OFF, SETTINGS_KEY, today } from '../src/app/sett
 import { binaryStl, binOnPlate, box, tray } from '../test/fixtures/gen.ts';
 import { sampleBinFile } from '../test/fixtures/sampleBin.ts';
 import { answerUse, built, cardReady, dropFile, dropLargeStl, dropTo, engineReady, holdableWorker, inDrawer, looksGood, openFit, openGuided, openHandPlacement, openModelDrawer, openSideList, pickBoardCard, workspace, seated, toDownload, viewerReady } from './helpers.ts';
+import { pointOnPart } from './flowA/context.ts';
 
 const ready = async (page: Page, id: string, timeout = 60_000): Promise<void> => {
   await expect(page.getByTestId(id)).toBeEnabled({ timeout });
@@ -1229,7 +1230,7 @@ test('the pose is never confirmed unseen: Looks good! waits for the example of t
   await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
 });
 
-test('too small to hold on: the seat card says no hooks fit, Looks good! waits, and a turn or another side is offered @phone', async ({ page }) => {
+test('too small to hold on: the seat card says no hooks fit, Looks good! waits, and a turn or another side is offered @phone', async ({ page }, info) => {
   await openGuided(page);
   await viewerReady(page);
   await pickBoardCard(page);
@@ -1253,6 +1254,22 @@ test('too small to hold on: the seat card says no hooks fit, Looks good! waits, 
   await expect(page.getByTestId('viewer-canvas')).toHaveAttribute('data-camera-up', '-1,0,0');
   await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 20_000 });
   await expect(help).toHaveText(NO_HOOKS);
+  await expect(page.getByTestId('g-seat-good')).toBeDisabled();
+  // Another side, by a click on the part, as the card's title asks: the view takes it on this card without "No, this
+  // isn't right" first. The side under the pointer is not the one on the board (that one faces away), so the pick is
+  // another side; no hook fits any side of a part this small, so the card still asks.
+  const face = page.getByTestId('mount-face');
+  const before = (await face.textContent()) ?? '';
+  expect(before).toMatch(/^Back: /);
+  await expect(page.getByTestId('mount-confidence')).toHaveText('Found automatically', { useInnerText: false });
+  const [px, py] = await pointOnPart(page);
+  await (info.project.name === 'phone' ? page.touchscreen.tap(px, py) : page.mouse.click(px, py));
+  await expect(face).not.toHaveText(before, { useInnerText: false, timeout: 30_000 });
+  await expect(page.getByTestId('mount-confidence')).toHaveText('Chosen by you', { useInnerText: false });
+  await expect(page.locator('[data-testid^="side-option-"][aria-selected="true"]')).toHaveCount(1);
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 20_000 });
+  await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText('Click the side that goes on the board');
+  await expect(help).toHaveText(NO_HOOKS, { timeout: 20_000 });
   await expect(page.getByTestId('g-seat-good')).toBeDisabled();
   // Another side, from the list: the click is the answer and comes back to the seat card, which answers for it.
   await page.getByTestId('g-side-list').click();

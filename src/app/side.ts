@@ -4,7 +4,7 @@ import { TWIN_DEG } from '../geom/tolerances';
 import type { BackCandidate, Plane, UpCandidate, Vec3 } from '../geom/types';
 import { cross, dot } from '../geom/vec';
 import type { MountContext } from '../geom/types';
-import { SIDE_REASON_LARGEST, SIDE_REASON_OPENING, sideReasonHolds } from './copy/side';
+import { SIDE_REASON_CUT, SIDE_REASON_LARGEST, SIDE_REASON_OPENING, sideReasonHolds } from './copy/side';
 import { chosenBack, type AppState, type BackState, type ConnectorChoice, type PlaceState, type UpState } from './store';
 
 /** Two planes are one side: normals within TWIN_DEG and offsets within this, mm. */
@@ -34,11 +34,32 @@ export function suggestedSide(candidates: readonly BackCandidate[]): number {
   return best && best.contactArea > 0 ? 0 : -1;
 }
 
-/** The suggested side's reason (B2's mark), from what the analysis knows of the first candidate; `slots`: a slot board. */
+/** The suggested side's reason (B2's mark), from what the analysis knows of the first candidate; `slots`: a slot board.
+ *  A side that is first because old connectors were cut off it (`cut`, §6.6) says that, before any other reason. */
 export function sideReason(candidates: readonly BackCandidate[], slots = false): string {
   const best = candidates[0];
+  if (best?.cut !== undefined) return SIDE_REASON_CUT;
   if (best?.seat?.wall) return SIDE_REASON_OPENING;
   return candidates.some((c) => best && c.contactArea > best.contactArea * (1 + LARGER)) ? sideReasonHolds(slots) : SIDE_REASON_LARGEST;
+}
+
+/**
+ * The sides as the analysis itself ordered them (§6.6): undoes the worker's `preferCut`. The first candidate, when it
+ * carries `cut`, goes back to the place that names, `twinOf` is renumbered and the mark goes; with `cut: 0` only the
+ * mark goes. Anything else of `back` is kept; without a mark, `back` itself. Asked by the analysis when no hook of the
+ * chosen board fits the cut side (`controller.analyse`).
+ */
+export function withoutCut<T extends { candidates: BackCandidate[] }>(back: T): T {
+  const [first, ...rest] = back.candidates;
+  if (first?.cut === undefined) return back;
+  const { cut: place, ...side } = first;
+  const order = [...rest.keys()].map((k) => k + 1);
+  order.splice(place, 0, 0);
+  const candidates = order.map((k): BackCandidate => {
+    const c = k === 0 ? side : (back.candidates[k] as BackCandidate);
+    return { ...c, twinOf: c.twinOf === null ? null : order.indexOf(c.twinOf) };
+  });
+  return { ...back, candidates };
 }
 
 export interface SideChoice {
@@ -166,6 +187,13 @@ export const exampleKey = (choice: ConnectorChoice): string => [choice.system, c
 /** `example` when it is the example of the state's mount and choice; null otherwise. */
 export function exampleOf(state: Pick<AppState, 'mount' | 'choice'>, example: HangsExample | null): HangsExample | null {
   return example && state.mount !== null && example.mount === state.mount && example.key === exampleKey(state.choice) ? example : null;
+}
+
+/** No hook fits the pose shown: the example of the state's mount and choice is ready and has no suggestion. The seat
+ *  card then asks for another side (its dead end), and the view takes the click (`guided.takesSideClick`). */
+export function noHookFits(state: Pick<AppState, 'mount' | 'choice'>, example: HangsExample | null): boolean {
+  const mine = exampleOf(state, example);
+  return mine?.status === 'ready' && (mine.place?.result.suggestions.length ?? 0) === 0;
 }
 
 /** Whether Hangs' pose may be confirmed (`Controller.canConfirmHangs`). */

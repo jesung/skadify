@@ -166,9 +166,9 @@ describe('the build and export with Spacing (worker session)', () => {
     const inInches = { ...asFiled, applied: 'inch', scaleToMm: 25.4 } as const;
     const before = ['The file does not say its unit: its numbers are read as inch, not mm.', 'A hole in the model’s surface was filled.', '2 triangles facing inward were turned to face out.'];
     expect(changesOf({ unit: inInches, report })).toEqual(before);
-    expect(changesOf({ unit: inInches, report, removed: { bodies: [0] } })).toEqual([...before, 'Removed the old connectors from the surface you marked.']);
+    expect(changesOf({ unit: inInches, report, removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } })).toEqual([...before, 'Removed the old connectors from the surface you marked.']);
     expect(changesOf({ unit: asFiled, report: { ...report, flipped: 0, holesFilled: 0 } })).toEqual([]);
-    expect(changesOf({ unit: asFiled, report: { ...report, flipped: 0, holesFilled: 0 }, removed: { bodies: [0, 1] } })).toEqual(['Removed the old connectors from the surface you marked.']);
+    expect(changesOf({ unit: asFiled, report: { ...report, flipped: 0, holesFilled: 0 }, removed: { bodies: [0, 1], plane: { n: [0, -1, 0], d: 10 } } })).toEqual(['Removed the old connectors from the surface you marked.']);
   });
 
   it('names a 3MF object with this build\'s Spacing only, at 0 % too (owner decision 20)', () => {

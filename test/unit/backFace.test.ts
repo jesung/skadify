@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { backFaces, confidenceOf, measure, MODEL_AXES, rank, reasonsOf, scoreOf, type BackAxes, type Measure } from '../../src/analysis/backFace';
+import { backFaces, confidenceOf, measure, MODEL_AXES, preferCut, rank, reasonsOf, scoreOf, type BackAxes, type Measure } from '../../src/analysis/backFace';
 import { hullOf } from '../../src/geom/hull';
 import { NO_PACE } from '../../src/geom/pace';
 import { triData } from '../../src/geom/triData';
-import type { TriMesh, Vec3 } from '../../src/geom/types';
+import { WALL_DIST } from '../../src/geom/tolerances';
+import type { BackCandidate, Plane, TriMesh, Vec3 } from '../../src/geom/types';
+import type { BackResult } from '../../src/rpc/protocol';
 import { binOnPlate, edgeSharingCubes, holder, meshOf, mulberry32, slab } from '../fixtures/gen';
 import { moved, rigid, rot } from './rigid';
 
@@ -228,4 +230,55 @@ describe('analysis/backFace (§6.6)', () => {
       }
     }
   }, 60_000);
+
+  it('preferCut: the side on the cut plane goes first and remembers its place', () => {
+    const side = (n: Vec3, d: number, score: number, over: Partial<BackCandidate> = {}): BackCandidate => ({
+      source: 'hull',
+      groupId: null,
+      plane: { n, d },
+      score,
+      terms: { a: 0, h: 0, dth: 0, c: 0, f: 0, bed: 0, openMul: 1, bedMul: 1 },
+      fit: 3,
+      contactArea: 4000,
+      twinOf: null,
+      padSuggested: false,
+      reasons: ['a', 'f'],
+      ...over,
+    });
+    // Four sides as the analysis ranks them: a twin pair first, then the wall the old connectors stood on, then its
+    // opposite.
+    const result: BackResult = {
+      candidates: [side([0, 0, -1], 20, 0.97, { twinOf: 1 }), side([0, 0, 1], 20, 0.87, { twinOf: 0 }), side([0, -1, 0], 10, 0.665), side([0, 1, 0], 70, 0.665)],
+      confidence: 0.4,
+    };
+    const cut: Plane = { n: [0, -1, 0], d: 10 };
+    const planes = (r: BackResult): Plane[] => r.candidates.map((c) => c.plane);
+
+    const moved = preferCut(result, cut);
+    expect(planes(moved)).toEqual([result.candidates[2], result.candidates[0], result.candidates[1], result.candidates[3]].map((c) => c?.plane));
+    expect(moved.candidates.map((c) => c.cut)).toEqual([2, undefined, undefined, undefined]);
+    // The twins are the same two sides, by their new places; the confidence is the analysis's own.
+    expect(moved.candidates.map((c) => c.twinOf)).toEqual([null, 2, 1, null]);
+    expect(moved.confidence).toBe(0.4);
+    // Nothing else of a candidate changes, and the input is left as it was.
+    expect(moved.candidates.map(({ cut: _cut, twinOf: _twin, ...rest }) => rest)).toEqual([2, 0, 1, 3].map((k) => (({ twinOf: _twin, ...rest }) => rest)(result.candidates[k] as BackCandidate)));
+    expect(result.candidates.map((c) => [c.cut, c.twinOf])).toEqual([[undefined, 1], [undefined, 0], [undefined, null], [undefined, null]]);
+
+    // The plane is matched as sides are: normals within TWIN_DEG, offsets within WALL_DIST.
+    const tilt = (deg: number): Vec3 => [Math.sin((deg * Math.PI) / 180), -Math.cos((deg * Math.PI) / 180), 0];
+    expect(preferCut(result, { n: tilt(0.9), d: 10 + 0.9 * WALL_DIST }).candidates[0]?.cut).toBe(2);
+    expect(preferCut(result, { n: tilt(1.1), d: 10 })).toBe(result);
+    expect(preferCut(result, { n: [0, -1, 0], d: 10 + 1.1 * WALL_DIST })).toBe(result);
+    // No removal, no candidate on the plane, a candidate no connector fits, one with no contact: as it was.
+    expect(preferCut(result, undefined)).toBe(result);
+    expect(preferCut(result, { n: [1, 0, 0], d: 50 })).toBe(result);
+    const with2 = (over: Partial<BackCandidate>): BackResult => ({ ...result, candidates: result.candidates.map((c, k) => (k === 2 ? { ...c, ...over } : c)) });
+    for (const refused of [with2({ fit: 0 }), with2({ contactArea: 0 })]) expect(preferCut(refused, cut)).toBe(refused);
+    expect(preferCut(with2({ fit: 1 }), cut).candidates[0]?.cut).toBe(2);
+
+    // A first candidate on the plane is marked and nothing moves.
+    const first = preferCut(result, { n: [0, 0, -1], d: 20 });
+    expect(planes(first)).toEqual(planes(result));
+    expect(first.candidates.map((c) => [c.cut, c.twinOf])).toEqual([[0, 1], [undefined, 0], [undefined, null], [undefined, null]]);
+  });
 });

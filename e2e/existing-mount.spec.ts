@@ -1,12 +1,14 @@
 // Removing the connectors a part already has (DESIGN §8.1 to §8.4, §11.3): the seat card's line about the ones skadify
 // found and its link, the link on the seat card's detour, the marking card with its list, its click on the part and its
-// red preview, "Remove them", what is said afterwards and "Put them back". At `/`, the one page visitors get.
+// red preview, "Remove them", what is said afterwards and "Put them back"; the side the connectors were cut off as the
+// seat afterwards (§6.6), and the card that asks for another side, with the line, both links and its click (§8.4). At
+// `/`, the one page visitors get.
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { NO_PACE } from '../src/geom/pace.ts';
 import { LIMITS } from '../src/io/limits.ts';
 import { parse3mf } from '../src/io/threemf/read.ts';
-import { bigWithPegs, binaryStl, boundsOf, objFile, scaled, slab, solidOf, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withStackedTabs, withThirdPartyPegs } from '../test/fixtures/gen.ts';
+import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, objFile, scaled, slab, solidOf, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withStackedTabs, withThirdPartyPegs } from '../test/fixtures/gen.ts';
 import { answerUse, built, cardReady, dropFile, dropTo, found, holdableWorker, inDrawer, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, seated, showFound, toDownload, viewerReady } from './helpers.ts';
 
 type File = { name: string; bytes: Uint8Array };
@@ -771,24 +773,34 @@ test('removed, and still found: the line says the part may still have connectors
   await expect(checked(page)).toHaveText('● Surface A');
 });
 
-test('on the detour the line has no link of its own: the bar’s link opens the card on the found surface', async ({ page }) => {
+test('on the detour the line has its link and the bar keeps its own: each opens the card on the found surface', async ({ page }) => {
   await dropped(page, await lip());
   await found(page, 'maybe');
   await expect(show(page)).toBeVisible();
+  const title = page.getByTestId('g-seat').locator('#g-title');
   await page.getByTestId('g-seat-no').click();
-  await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText('Click the side that goes on the board');
-  await expect(said(page)).toHaveText(withBeta(MAYBE));
-  await expect(note(page).locator('.g-beta')).toHaveText('Beta');
-  await expect(show(page)).toHaveCount(0);
-  await expect(page.getByTestId('g-old-mount-link')).toHaveCount(1);
-  await cardReady(page, 'g-old-mount-link');
-  await page.getByTestId('g-old-mount-link').click();
-  await oldMountReady(page);
-  await expect(checked(page)).toHaveText('● Surface B');
-  await expect(status(page)).toHaveText('This removes 3 pieces that stick out up to 10.6 mm.');
+  // Each link, pressed on the detour as it is first drawn: the card opens on the back wall, the list's second row.
+  for (const link of ['g-found-show', 'g-old-mount-link']) {
+    await expect(title).toHaveText('Click the side that goes on the board');
+    await expect(said(page)).toHaveText(withBeta(MAYBE));
+    await expect(note(page).locator('.g-beta')).toHaveText('Beta');
+    await expect(show(page)).toHaveCount(1);
+    await expect(show(page)).toHaveText(LINK);
+    await expect(page.getByTestId('g-old-mount-link')).toHaveCount(1);
+    await expect(page.getByTestId('g-old-mount-link')).toHaveText('Remove connectors the part already has');
+    await cardReady(page, link);
+    await page.getByTestId(link).click();
+    await oldMountReady(page);
+    await expect(checked(page), link).toHaveText('● Surface B');
+    await expect(status(page), link).toHaveText('This removes 3 pieces that stick out up to 10.6 mm.');
+    // Back is the detour the card was opened from, whichever link opened it.
+    await page.getByTestId('g-back').click();
+  }
+  await expect(title).toHaveText('Click the side that goes on the board');
+  expect(await scans(page)).toBe(1);
 });
 
-test('a line that arrives on the detour: said there without the link, and the focus stays where it was', async ({ page }) => {
+test('a line that arrives on the detour: said there with its link, and the focus stays where it was', async ({ page }) => {
   await droppedToHeldScan(page, await lip());
   await page.getByTestId('g-seat-no').click();
   await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText('Click the side that goes on the board');
@@ -797,7 +809,10 @@ test('a line that arrives on the detour: said there without the link, and the fo
   await worker.release();
   await found(page, 'maybe');
   await expect(said(page)).toHaveText(withBeta(MAYBE));
-  await expect(show(page)).toHaveCount(0);
+  // The link is there once the answer is; nothing of it takes the focus.
+  await expect(show(page)).toHaveCount(1);
+  await expect(show(page)).toHaveText(LINK);
+  await expect(show(page)).toBeEnabled();
   await expect(page.getByTestId('g-side-list')).toBeFocused();
   expect(await scans(page)).toBe(1);
 });
@@ -857,3 +872,223 @@ test('the line on a phone: its link a full tap high, the heading’s height, and
   }
   info.annotations.push({ type: 'heading with the found line', description: heights.join(', ') });
 });
+
+const CUT_HELP = 'skadify picked this side: it is where the old connectors were.';
+const CUT_REASON = 'Suggested: it is where the old connectors were.';
+const NO_HOOKS = 'No hooks fit on this side this way up. Click another side, or rotate it.';
+const ASKS_SIDE = 'Click the side that goes on the board';
+/** The seat card's own help line (the line said after a removal is a note in the same style). */
+const seatHelp = (page: Page): Locator => page.getByTestId('g-seat').locator('.g-help:not(.g-note)');
+/** Side's own lines, read from its panel whether or not its drawer is open: the side on the board, and whose it is. */
+const sideLine = (page: Page): Locator => page.getByTestId('mount-face');
+const whose = (page: Page): Locator => page.getByTestId('mount-confidence');
+
+/** Side's list opened from the seat card and read: its selected row, and the reason at its Suggested mark; then back. */
+async function listed(page: Page): Promise<{ selected: string[]; reason: string }> {
+  await page.getByTestId('g-seat-no').click();
+  await page.getByTestId('g-side-list').click();
+  await inDrawer(page, 'side');
+  await expect(page.getByTestId('side-suggested')).toHaveCount(1);
+  const selected = await page.locator('[data-testid^="side-option-"][aria-selected="true"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-testid') ?? ''));
+  const reason = (await page.getByTestId('side-suggested').textContent()) ?? '';
+  await page.getByTestId('g-drawer-close').click();
+  await expect(page.getByTestId('g-seat')).toBeVisible();
+  await page.getByTestId('g-back').click();
+  await expect(page.getByTestId('g-seat-no')).toBeVisible();
+  return { selected, reason };
+}
+
+test('after Remove them the cut side is on the board and the card says why; when no hook fits it, the analysis’s own side', async ({ page }) => {
+  test.setTimeout(120_000);
+  const canvas = canvasOf(page);
+  // A shelf whose hooked wall is not its largest side: before the removal it sits on a 100 × 80 face.
+  await dropped(page, { name: 'shelf.stl', bytes: binaryStl(hooksOnSmallSide()) });
+  await found(page, 'sure');
+  await expect(said(page)).toHaveText(withBeta(SURE));
+  await expect(seatHelp(page)).toHaveText('skadify picked this side and this way up: it is the largest flat side.');
+  await expect(sideLine(page)).toHaveText('Back: the bottom (−Z)', { useInnerText: false });
+  await showFound(page);
+  await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+  await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 10 mm.');
+  await removed(page);
+  // The wall the hooks stood on is on the board, and the card says why: the side only, not the way up.
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText('Here’s how it will hang');
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+  await expect(whose(page)).toHaveText('Found automatically', { useInnerText: false });
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  expect(await listed(page)).toEqual({ selected: ['side-option-0'], reason: CUT_REASON });
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+
+  // A bar whose hooked wall is 100 × 12: no hook fits it once they are off, so the side is the analysis's own.
+  await dropped(page, { name: 'bar.stl', bytes: binaryStl(hooksOnThinSide()) });
+  await found(page, 'sure');
+  const before = (await seatHelp(page).textContent()) ?? '';
+  expect(before).toMatch(/^skadify picked this side and this way up: /);
+  const side = (await sideLine(page).textContent()) ?? '';
+  await showFound(page);
+  await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+  await removed(page);
+  // The seat card comes once, with the side it keeps: the one it had, and its own reason.
+  await expect(seatHelp(page)).toHaveText(before);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(sideLine(page)).toHaveText(side, { useInnerText: false });
+  expect(side).not.toBe('Back: the −Y side');
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  const own = await listed(page);
+  expect(own.selected).toEqual(['side-option-0']);
+  expect(own.reason).toMatch(/^Suggested: /);
+  expect(own.reason).not.toBe(CUT_REASON);
+});
+
+test('a sure find on a part no hook fits: the card that asks for another side has the line, its link and the bar’s; a click picks a side @phone', async ({ page }, info) => {
+  test.setTimeout(180_000);
+  const phone = info.project.name === 'phone';
+  const tap = (target: Locator): Promise<void> => (phone ? target.tap() : target.click());
+  const boxOf = async (target: Locator) => (await target.boundingBox())!;
+  const canvas = canvasOf(page);
+  const seat = page.getByTestId('g-seat');
+  const part: File = { name: 'plate.stl', bytes: binaryStl(hooksNoSeat()) };
+  /** The part dropped: the card that asks for another side, with the scan's answer in. */
+  const deadEnd = async (): Promise<void> => {
+    await openGuided(page);
+    await viewerReady(page);
+    await pickBoardCard(page);
+    await dropFile(page, part.name, part.bytes);
+    await expect(seatHelp(page)).toHaveText(NO_HOOKS, { timeout: 60_000 });
+    await found(page, 'sure');
+    await expect(page.getByTestId('status-text')).toHaveText('READY');
+  };
+  await deadEnd();
+  await expect(seat.locator('#g-title')).toHaveText(ASKS_SIDE);
+  await expect(page.getByTestId('g-seat-good')).toBeDisabled();
+  await expect(page.getByTestId('g-seat-no')).toHaveCount(0);
+  await expect(canvas).toHaveAttribute('data-example-triangles', '0');
+  // The line, its link, and the bar's link: two ways into the marking card.
+  await expect(said(page)).toHaveText(withBeta(SURE));
+  await expect(show(page)).toHaveText(LINK);
+  await expect(show(page)).toBeEnabled();
+  const barLink = page.getByTestId('g-old-mount-link');
+  await expect(barLink).toHaveText('Remove connectors the part already has');
+  await expect(seat.locator('.g-bar').getByTestId('g-old-mount-link')).toHaveCount(1);
+  await expect(sideLine(page)).toHaveText('Back: the top (+Z)', { useInnerText: false });
+  await expect(whose(page)).toHaveText('Found automatically', { useInnerText: false });
+  const head = await boxOf(seat.locator('.g-head'));
+  const bar = await boxOf(seat.locator('.g-bar'));
+  const view = page.viewportSize()!;
+  info.annotations.push({ type: 'the card that asks for another side, with the found line', description: `${view.width} × ${view.height}: heading ${head.height} px, bar ${bar.height} px` });
+  if (phone) {
+    // As read at 390 × 844 and written into DESIGN §9.9: the heading is the plain card's with the line (174 px), the
+    // bar the detour's; the line's link is a full tap high.
+    expect(Math.abs(head.height - 174), `the heading is ${head.height} px`).toBeLessThanOrEqual(4);
+    expect(Math.abs(bar.height - 191), `the bar is ${bar.height} px`).toBeLessThanOrEqual(4);
+    expect((await boxOf(show(page))).height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  }
+
+  // Minimized, the notes fold away with the line's link; the bar keeps its own.
+  await tap(seat.getByTestId('g-min'));
+  await expect(show(page)).toBeHidden();
+  await expect(barLink).toBeVisible();
+  await tap(seat.getByTestId('g-min'));
+  await expect(show(page)).toBeVisible();
+
+  // The bar's link opens the marking card on the found wall. A click on the part there marks a surface and picks no
+  // side: after Back the card is the same, and the side is still the one found for the user.
+  await cardReady(page, 'g-old-mount-link');
+  await tap(barLink);
+  await oldMountReady(page);
+  await expect(checked(page)).toHaveCount(1);
+  await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 10 mm.');
+  await markOnPart(page, phone);
+  await tap(page.getByTestId('g-back'));
+  await expect(seat.locator('#g-title')).toHaveText(ASKS_SIDE);
+  await expect(seatHelp(page)).toHaveText(NO_HOOKS);
+  await expect(sideLine(page)).toHaveText('Back: the top (+Z)', { useInnerText: false });
+  await expect(whose(page)).toHaveText('Found automatically', { useInnerText: false });
+  await expect(page.getByTestId('status-text')).toHaveText('READY');
+
+  // A click on the plate's 10 × 60 end picks it, as the card's title asks. The view shows the part from the front of
+  // the board, the end nearly edge on: a drag turns it until the camera looks along the plate's length (the file's X),
+  // where the end is the lowest face in the view, under the plate's front seen from above.
+  const frame = (): Promise<void> => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
+  const alongX = async (): Promise<number> => Math.abs(Number(((await canvas.getAttribute('data-camera-from')) ?? '').split(',')[0]));
+  const [area, headNow, barNow] = [await boxOf(canvas), await boxOf(seat.locator('.g-head')), await boxOf(seat.locator('.g-bar'))];
+  const [top, bottom] = [Math.ceil(headNow.y + headNow.height) + 6, Math.floor(barNow.y) - 6];
+  const middle = Math.round((top + bottom) / 2);
+  let x = Math.round(area.x) + 12;
+  await page.mouse.move(x, middle);
+  await page.mouse.down();
+  // The orbit turns a full circle per canvas height of drag; 0.93 is square on at the view's height above the part.
+  for (let step = 0; (await alongX()) < 0.93; step++) {
+    if (step > 150) throw new Error(`the view never looked along the plate: ${await canvas.getAttribute('data-camera-from')}`);
+    x += Math.max(2, Math.round(area.height / 180));
+    await page.mouse.move(x, middle);
+    await frame();
+  }
+  await page.mouse.up();
+  await frame();
+  // The drag was no click: nothing was picked.
+  await expect(sideLine(page)).toHaveText('Back: the top (+Z)', { useInnerText: false });
+  await expect(seatHelp(page)).toHaveText(NO_HOOKS);
+  const column = Math.round(area.x + area.width / 2);
+  let onEnd: number | null = null;
+  for (let y = bottom; y > top && onEnd === null; y -= 8) {
+    await page.mouse.move(column, y);
+    try {
+      await expect(canvas).not.toHaveAttribute('data-hover-tint', '0', { timeout: 400 });
+      onEnd = y - 5;
+    } catch {
+      // not over the part yet: the next point up
+    }
+  }
+  if (onEnd === null) throw new Error('no point of the canvas’s centre column is over the part');
+  await (phone ? page.touchscreen.tap(column, onEnd) : page.mouse.click(column, onEnd));
+  await expect(sideLine(page)).toHaveText(/^Back: the [+−]X side$/, { useInnerText: false, timeout: 30_000 });
+  await expect(whose(page)).toHaveText('Chosen by you', { useInnerText: false });
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  // A pick keeps the way up (here the file's +Y, along the end's 10 mm): no hook fits the end lying down, so the card
+  // still asks, and says to rotate. Standing up, 10 wide and 60 high, the end takes hooks.
+  await expect(canvas).toHaveAttribute('data-camera-up', '0,1,0');
+  await expect(seatHelp(page)).toHaveText(NO_HOOKS, { timeout: 30_000 });
+  await expect(seat.locator('#g-title')).toHaveText(ASKS_SIDE);
+  await expect(canvas).toHaveAttribute('data-example-triangles', '0');
+  await tap(page.getByTestId('g-rotate-cw'));
+  await expect(canvas).toHaveAttribute('data-camera-up', /^0,0,-?1$/, { timeout: 30_000 });
+  // Their example is drawn, the card is the plain seat card of a side the user chose, and "Looks good!" goes on.
+  await expect(canvas).toHaveAttribute('data-example-at', /\S/, { timeout: 30_000 });
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  await seated(page);
+  await expect(seat.locator('#g-title')).toHaveText('Here’s how it will hang');
+  await expect(seatHelp(page)).toHaveText('This is the side and the way up you chose.');
+  await expect(whose(page)).toHaveText('Chosen by you', { useInnerText: false });
+  await expect(said(page)).toHaveText(withBeta(SURE));
+  await expect(show(page)).toHaveCount(1);
+  await expect(barLink).toHaveCount(0);
+  // The card no longer asks for a side, and the view takes no further click: nothing is asked of the worker.
+  const picked = await sideLine(page).textContent();
+  const answers = (): Promise<number> => page.evaluate(() => (window as unknown as { seenAnswers: () => number }).seenAnswers());
+  const before = await answers();
+  const centre = await boxOf(canvas);
+  await (phone ? page.touchscreen.tap(centre.x + centre.width / 2, middle) : page.mouse.click(centre.x + centre.width / 2, middle));
+  await frame();
+  await frame();
+  expect(await answers()).toBe(before);
+  await expect(sideLine(page)).toHaveText(picked ?? '', { useInnerText: false });
+
+  // From a fresh drop: the line's link and "Remove them" give the seat card of the side the hooks stood on.
+  await deadEnd();
+  await cardReady(page, 'g-found-show');
+  await tap(show(page));
+  await oldMountReady(page);
+  await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 10 mm.');
+  await removed(page);
+  await expect(seat.locator('#g-title')).toHaveText('Here’s how it will hang');
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+  await expect(whose(page)).toHaveText('Found automatically', { useInnerText: false });
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+});
+

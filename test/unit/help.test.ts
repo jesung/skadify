@@ -55,7 +55,7 @@ describe('the help page', () => {
     const part = textOf(items[1] as Node).replace(/\s+/g, ' ');
     const said = part.slice(part.indexOf('If your part already has'));
     expect(said).toBe(
-      `If your part already has SKÅDIS-style connectors, skadify says so when it shows how the part hangs: press “${FOUND_SHOW}”. For any other connectors you don’t want, press “${G_NOT_RIGHT}”, then “${OLD_MOUNT_LINK}”, and click the surface they stand on. skadify shows in red what it will take off and removes nothing until you press “${OLD_MOUNT_GO}”. Both are marked Beta.`,
+      `If your part already has SKÅDIS-style connectors, skadify says so when it shows how the part hangs: press “${FOUND_SHOW}”. For any other connectors you don’t want, press “${G_NOT_RIGHT}”, then “${OLD_MOUNT_LINK}”, and click the surface they stand on. skadify shows in red what it will take off and removes nothing until you press “${OLD_MOUNT_GO}”. The side they stood on then goes on the board, if new connectors fit there. Both are marked Beta.`,
     );
     expect([FOUND_SHOW, OLD_MOUNT_LINK, OLD_MOUNT_GO, G_NOT_RIGHT]).toEqual(['Show what would come off', 'Remove connectors the part already has', 'Remove them', 'No, this isn’t right']);
     // Slot boards read it too: connectors, never hooks.

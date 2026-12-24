@@ -4,7 +4,7 @@
 // flags.
 import { hookAttention } from './hookGround';
 import { pickedSuggestion } from './layoutPick';
-import { selectedSide } from './side';
+import { noHookFits, selectedSide, type HangsExample } from './side';
 import { sizeAsked } from './sizeRule';
 import { modelBanners, type AppState, type StepId, type Use } from './store';
 import type { FlowView } from './flow';
@@ -84,6 +84,21 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
   if (shown === 'hooks') return 'hooks';
   if (shown === 'review') return s.downloaded ? 'after' : 'download';
   return 'wait';
+}
+
+/**
+ * Whether a click or a tap on the part in the view picks the side under it (the view's `sidePicking`): on Side; on
+ * the seat card's detour, once the user said the seat is not right; and on the seat card when no hook fits the pose
+ * shown, whose title asks for the click. That last case holds only while the card on screen is the seat card in the
+ * ready phase: not under the card that removes old connectors (there a click marks a surface), not in the error phase,
+ * and not while the example is pending, failed or another pose's. No drawer opens over Hangs, so the screen test comes
+ * to that; it is asked all the same, as the rule's one tie to the card on screen.
+ */
+export function takesSideClick(s: AppState, view: FlowView, f: GuidedFlags, example: HangsExample | null): boolean {
+  if (view.shown === 'side') return true;
+  if (view.shown !== 'hangs') return false;
+  if (f.fixing) return true;
+  return s.phase === 'ready' && guidedScreen(s, view, f) === 'seat' && noHookFits(s, example);
 }
 
 export type AutoStep = { do: 'model' | 'side' | 'fit' | 'print' } | { do: 'pick'; index: number } | null;

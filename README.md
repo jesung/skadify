@@ -18,7 +18,8 @@ browser: the site is static files with no backend. It is live at
   good!" goes on, "No, this isn't right" lets you change it. On Skadis it asks once how you
   will use the part. Other layouts, and placing hooks by hand with Undo, are one click away.
 - **Old connectors**: Finds the SKÅDIS-style connectors a part already has, or takes a surface
-  you point at; shows what will come off, removes it and adds its own. Beta.
+  you point at; shows what will come off, removes it and adds its own. The side they stood on
+  then goes on the board, if new connectors fit there. Beta.
 - **The download** is your part as it lies in your file, with its connectors, as 3MF or STL;
   your slicer decides how to print it. Fit (Snug, Normal or Loose) is not asked: "Hooks too
   tight or loose" ("Slots too tight or loose" on slot boards) on the download card opens it.

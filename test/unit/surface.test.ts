@@ -6,9 +6,26 @@ import { planeAt } from '../../src/analysis/backFace';
 import { surfaceAt, surfaces } from '../../src/analysis/surface';
 import { triNormal } from '../../src/geom/contact';
 import { NO_PACE } from '../../src/geom/pace';
-import { MIN_WALL_AREA, SURFACES } from '../../src/geom/tolerances';
+import { MIN_WALL_AREA, SURFACE_MIN_DEPTH, SURFACES } from '../../src/geom/tolerances';
 import type { TriMesh, Vec3 } from '../../src/geom/types';
-import { binOnPlate, boundsOf, join, meshOf, oldHooksBridging, slab, translated, withOldHooks, withOldHooksLip, withOldHooksRough, withOldHooksShells, withOldHooksTwoBodies } from '../fixtures/gen';
+import { createSession } from '../../src/workers/session';
+import {
+  bigWithPegs,
+  binOnPlate,
+  boundsOf,
+  join,
+  meshOf,
+  oldHooksBridging,
+  slab,
+  translated,
+  withOldHooks,
+  withOldHooksLip,
+  withOldHooksRough,
+  withOldHooksShells,
+  withOldHooksTwoBodies,
+  withRidge,
+  withThirdPartyPegs,
+} from '../fixtures/gen';
 import { withSkadisHooks } from './mountFixtures';
 
 type Soup = Pick<TriMesh, 'positions' | 'indices'>;
@@ -235,6 +252,32 @@ describe('analysis/surface: surfaces, the card’s list (§8.3)', () => {
     expect(boundsOf(part).min[1]).toBe(-30);
     expect((await surfaces(part, all(part), NO_PACE)).map((r) => r.plane.d)).toContain(10);
     expect(await surfaces(part, all(part).subarray(0, 12), NO_PACE)).toEqual([]);
+  });
+
+  it('a surface with nothing standing wholly beyond it is not listed; a click still finds it', async () => {
+    // `slab` with a ridge through its back as a shell of its own [by hand]: the ridge stands 6 past the wall, and
+    // every one of its triangles has a vertex 5 behind it. The part crosses the wall; nothing stands on it.
+    const ridge = withRidge();
+    expect(ridge.indices.length / 3).toBe(20);
+    expect(boundsOf(ridge).min[1]).toBe(-16);
+    expect(await surfaces(ridge, all(ridge), NO_PACE)).toEqual([]);
+    // A click marks the wall all the same, with the ridge's 6 mm past it: deep enough for the list (it was listed
+    // until R1b3 asked that something stands wholly beyond).
+    const wall = await surfaceAt(ridge, all(ridge), triOn(ridge, BACK, 10), NO_PACE);
+    expect(wall?.plane).toEqual({ n: [0, -1, 0], d: 10 });
+    expect(wall?.area).toBeCloseTo(6000, 3);
+    expect(wall?.depth).toBeCloseTo(6, 5);
+    expect(wall?.depth).toBeGreaterThanOrEqual(SURFACE_MIN_DEPTH);
+
+    // The parts with connectors list what they listed before the rule, row for row (pinned from the list as it was).
+    const rows = async (mesh: Soup): Promise<unknown[]> => (await surfaces(mesh, all(mesh), NO_PACE)).map((r) => [r.plane.n.map((x) => Math.round(1e4 * x) / 1e4 + 0), Math.round(1e3 * r.plane.d) / 1e3, Math.round(1e3 * r.area) / 1e3]);
+    expect(await rows(await withOldHooks())).toEqual([[[0, -1, 0], 10, 5816]]);
+    expect(await rows(await withOldHooksLip())).toEqual([[[0, -1, 0], 18, 600], [[0, -1, 0], 10, 5216]]);
+    // The third-party pegs' round ends give three facets of a few mm² beside the wall: a known limit of the list.
+    expect(await rows(await withThirdPartyPegs())).toEqual([[[-0.1951, 0, 0.9808], 34.481, 9.513], [[0.1951, 0, 0.9808], 34.481, 9.513], [[0, -1, 0], 10, 5877.45], [[0.9808, 0, 0.1951], 46.345, 9.513]]);
+    const ctx = { progress: () => {}, yield: async () => {}, check: () => {} };
+    const big = await createSession().load({ file: (await bigWithPegs(752)).slice().buffer, name: 'big.stl' }, ctx);
+    expect(await rows(big.mesh)).toEqual([[[0, 0, -1], 50, 4800], [[0, -1, 0], 4, 14400], [[-1, 0, 0], 40, 4200], [[1, 0, 0], 40, 4200]]);
   });
 
   it('stops at any pace point', async () => {

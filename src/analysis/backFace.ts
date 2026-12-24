@@ -26,6 +26,7 @@ import {
   preferred,
   TIE_BAND,
   TWIN_DEG,
+  WALL_DIST,
 } from '../geom/tolerances';
 import type { BackCandidate, BackTerm, Plane, TriMesh, Vec3 } from '../geom/types';
 import type { BackResult } from '../rpc/protocol';
@@ -346,4 +347,28 @@ export async function planeAt(
   const m = await measure(ctx, plane, pace);
   const { score, terms } = scoreOf(m, n, Math.max(maxA, m.contactArea), axes);
   return { source: 'picked', groupId: null, plane, score, terms, fit: m.fit, contactArea: m.contactArea, twinOf: null, padSuggested: m.fit === 0, reasons: reasonsOf(terms) };
+}
+
+/**
+ * §6.6 after a removal: the candidate on `plane`, the plane old connectors were last cut at, goes first, since that is
+ * where the part hung before. It is the candidate with its normal within TWIN_DEG of the plane's and its offset within
+ * WALL_DIST, and it is moved only when it can take a connector by the analysis's own probe (`fit` ≥ 1) and has contact
+ * area, as a suggested side must (`suggestedSide`): whether hooks of the chosen board really fit it is the example's
+ * question, asked by the analysis in main before it keeps the side (`controller.analyse`). The moved candidate carries
+ * `cut`, the place the analysis gave it, so that `withoutCut` (app/side.ts) can put it back; the others keep their
+ * order, `twinOf` is renumbered and `confidence` is left as it was. A candidate that is first anyway carries `cut: 0`.
+ * No plane, no candidate on it, or one that fails the test: `result` itself.
+ */
+export function preferCut(result: BackResult, plane: Plane | undefined): BackResult {
+  if (!plane) return result;
+  const cos = Math.cos(TWIN_DEG * DEG);
+  const at = result.candidates.findIndex((c) => dot(c.plane.n, plane.n) >= cos && Math.abs(c.plane.d - plane.d) <= WALL_DIST);
+  const side = result.candidates[at];
+  if (!side || side.fit < 1 || !(side.contactArea > 0)) return result;
+  const order = [at, ...result.candidates.map((_, k) => k).filter((k) => k !== at)];
+  const candidates = order.map((k, place): BackCandidate => {
+    const c = result.candidates[k] as BackCandidate;
+    return { ...c, twinOf: c.twinOf === null ? null : order.indexOf(c.twinOf), ...(place === 0 ? { cut: at } : {}) };
+  });
+  return { ...result, candidates };
 }

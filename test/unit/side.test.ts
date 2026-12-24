@@ -6,11 +6,11 @@ import { Controller, FRAME_CHANGED, type GeomClient } from '../../src/app/contro
 import { AppError } from '../../src/rpc/protocol';
 import { activeStepOf, flowView, reconcile } from '../../src/app/flow';
 import { returnsToReview } from '../../src/app/review';
-import { exampleKey, exampleOf, hangsConfirmable, keptUp, seatIsOwn, sideChoice, sideOutlines, sideReason, suggestedSide, upAsInFile, upIsOpening, type HangsExample } from '../../src/app/side';
+import { exampleKey, exampleOf, hangsConfirmable, keptUp, noHookFits, seatIsOwn, sideChoice, sideOutlines, sideReason, suggestedSide, upAsInFile, upIsOpening, withoutCut, type HangsExample } from '../../src/app/side';
 import { createStore, initialState, upOf, type AppState, type BackState, type UpState } from '../../src/app/store';
-import { backFaces } from '../../src/analysis/backFace';
+import { backFaces, preferCut } from '../../src/analysis/backFace';
 import { NO_PACE } from '../../src/geom/pace';
-import type { BackCandidate, ModelData, MountContext, TriMesh, UpCandidate, Vec3 } from '../../src/geom/types';
+import type { BackCandidate, ModelData, MountContext, Plane, TriMesh, UpCandidate, Vec3 } from '../../src/geom/types';
 import { cross, dot } from '../../src/geom/vec';
 import type { CallOptions } from '../../src/rpc/client';
 import type { Suggestion, SuggestResult } from '../../src/systems/types';
@@ -21,7 +21,8 @@ import { frameOf } from '../../src/analysis/mountFrame';
 import { sampleBinMesh } from '../fixtures/sampleBin';
 import { binOnPlate, box, cubby, holder, roundDish, slab, tray, traySquare } from '../fixtures/gen';
 import { opened, tidy } from './openingFixtures';
-import { seatHelp } from '../../src/app/copy/guided';
+import { G_SEAT_CUT, seatHelp } from '../../src/app/copy/guided';
+import type { BackResult } from '../../src/rpc/protocol';
 
 const candidate = (n: Vec3, contactArea: number, d = 0): BackCandidate =>
   ({ source: 'hull', groupId: null, plane: { n, d }, score: 1, terms: {}, fit: 3, contactArea, twinOf: null, padSuggested: false, reasons: [] }) as unknown as BackCandidate;
@@ -583,6 +584,84 @@ describe('app/controller: the hangs region (B2)', () => {
     expect(hangsConfirmable(other, made)).toBe(false);
     expect(hangsConfirmable({ ...state, busy: { stage: 'frame', frac: null } }, made)).toBe(false);
     expect(hangsConfirmable({ ...state, mount: mountOf(Y, [1, 0, 0]) }, made)).toBe(false);
+  });
+});
+
+describe('app/side: the side old connectors were cut off, and the pose no hook fits (R1b3)', () => {
+  // Four sides as the analysis ranks them: a twin pair, the wall the old connectors stood on, its opposite.
+  const sides = (): BackResult => ({
+    candidates: [{ ...candidate([0, 0, -1], 8000, 20), twinOf: 1 }, { ...candidate([0, 0, 1], 8000, 20), twinOf: 0 }, candidate(Y, 4000, 10), candidate([0, 1, 0], 4000, 70)],
+    confidence: 0.4,
+  });
+  const cutAt: Plane = { n: Y, d: 10 };
+
+  it('withoutCut undoes preferCut', () => {
+    const result = sides();
+    const with2 = (over: Partial<BackCandidate>): BackResult => ({ ...result, candidates: result.candidates.map((c, k) => (k === 2 ? { ...c, ...over } : c)) });
+    // Each case of preferCut's own test: moved from the third place, from the last, first anyway, and left alone.
+    const cases: [name: string, result: BackResult, plane: Plane | undefined, cut: number | undefined][] = [
+      ['the third moved first', result, cutAt, 2],
+      ['the last moved first', result, { n: [0, 1, 0], d: 70 }, 3],
+      ['the second, a twin, moved first', result, { n: [0, 0, 1], d: 20 }, 1],
+      ['first anyway', result, { n: [0, 0, -1], d: 20 }, 0],
+      ['no removal', result, undefined, undefined],
+      ['no candidate on the plane', result, { n: X, d: 50 }, undefined],
+      ['a candidate no connector fits', with2({ fit: 0 }), cutAt, undefined],
+      ['a candidate with no contact', with2({ contactArea: 0 }), cutAt, undefined],
+    ];
+    for (const [name, given, plane, cut] of cases) {
+      const preferred = preferCut(given, plane);
+      expect(preferred.candidates[0]?.cut, name).toBe(cut);
+      expect(withoutCut(preferred), name).toEqual(given);
+      // No mark, nothing to undo: the same object.
+      if (cut === undefined) expect(withoutCut(preferred), name).toBe(preferred);
+      // The twins are one pair before, between and after.
+      const pairs = (r: BackResult): string[] => r.candidates.flatMap((c) => (c.twinOf === null ? [] : [[c.plane.n, r.candidates[c.twinOf]?.plane.n].map(String).sort().join(' ~ ')]));
+      expect(pairs(preferred), name).toEqual(expect.arrayContaining(pairs(given)));
+      expect(pairs(preferred), name).toHaveLength(2);
+    }
+    // What else a store's `back` holds is kept: withoutCut is asked on the state the analysis is about to write.
+    const back = backOf(preferCut(result, cutAt).candidates, { confidence: 0.4 });
+    expect(withoutCut(back)).toEqual(backOf(result.candidates, { confidence: 0.4 }));
+  });
+
+  it('the reason of a side that was cut', () => {
+    const cut = preferCut(sides(), cutAt).candidates;
+    expect(cut[0]?.cut).toBe(2);
+    // Before the largest side's reasons: two larger sides rank under it, which would say "it holds hooks best."
+    expect(sideReason(sides().candidates)).toBe('it is the largest flat side.');
+    expect(sideReason([sides().candidates[2] as BackCandidate, ...sides().candidates.slice(0, 2)])).toBe('it holds hooks best.');
+    expect(sideReason(cut)).toBe('it is where the old connectors were.');
+    expect(sideReason(cut, true)).toBe('it is where the old connectors were.');
+    // Before the opening's: a wall of the opening that is also the cut side.
+    const wall = cut.map((c, k) => ({ ...c, seat: { opening: [0, 0, 1] as Vec3, sure: true, wall: k === 0 } }));
+    expect(sideReason(wall.map(({ cut: _cut, ...c }) => c))).toBe('it keeps the opening facing up.');
+    expect(sideReason(wall)).toBe('it is where the old connectors were.');
+    expect(sideReason(wall, true)).toBe('it is where the old connectors were.');
+    // A side that was first anyway (`cut: 0`) says it too; once the mark is taken back, the analysis's own reason.
+    const first = preferCut(sides(), { n: [0, 0, -1], d: 20 });
+    expect(sideReason(first.candidates)).toBe('it is where the old connectors were.');
+    expect(sideReason(withoutCut(first).candidates)).toBe('it is the largest flat side.');
+    // The step strip's reason and the seat card's sentence (which names the side only).
+    const state: AppState = { ...initialState, phase: 'ready', model, back: backOf(cut), up: { candidates: fourUps(Y, [0, 0, 1]), confidence: 1, chosen: 0, rollDeg: 0 } };
+    expect(flowView(state).steps.find((x) => x.id === 'side')).toMatchObject({ mark: 'suggested', reason: 'it is where the old connectors were.' });
+    expect(G_SEAT_CUT).toBe('skadify picked this side: it is where the old connectors were.');
+  });
+
+  it('no hook fits: the example of the mount and board shown is ready and empty', () => {
+    const mount = mountOf(Y, [0, 0, 1]);
+    const state: AppState = { ...initialState, phase: 'ready', model, back: backOf([candidate(Y, 100)]), mount };
+    const made = (over: Partial<HangsExample>): HangsExample => ({ mount, key: exampleKey(state.choice), status: 'ready', place: { result: result([], tooSmall), selected: 0, preview: null, build: null }, ...over });
+    expect(noHookFits(state, made({}))).toBe(true);
+    // Not while it is asked for, not when the call failed, not with a suggestion, not without an example.
+    expect(noHookFits(state, made({ status: 'pending', place: null }))).toBe(false);
+    expect(noHookFits(state, made({ status: 'failed', place: null }))).toBe(false);
+    expect(noHookFits(state, made({ place: { result: result([suggestion('top')]), selected: 0, preview: { id: 'top', mesh }, build: null } }))).toBe(false);
+    expect(noHookFits(state, null)).toBe(false);
+    // Not another pose's, nor another board's.
+    expect(noHookFits({ ...state, mount: mountOf(Y, [1, 0, 0]) }, made({}))).toBe(false);
+    expect(noHookFits({ ...state, mount: null }, made({}))).toBe(false);
+    expect(noHookFits({ ...state, choice: { ...state.choice, system: 'multiboard' } }, made({}))).toBe(false);
   });
 });
 

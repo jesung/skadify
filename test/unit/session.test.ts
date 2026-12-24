@@ -13,6 +13,7 @@ import type { Points } from '../../src/systems/lattice';
 import { SKADIS } from '../../src/systems/skadis';
 import { builtSites } from '../../src/systems/spacing';
 import { createSession } from '../../src/workers/session';
+import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
 import { placed, tidy, turned } from './openingFixtures';
@@ -28,6 +29,9 @@ import {
   garbage,
   gridCube,
   gussetShelf,
+  hooksNoSeat,
+  hooksOnSmallSide,
+  hooksOnThinSide,
   inches,
   join,
   meshOf,
@@ -933,7 +937,9 @@ describe('workers/session: the removal ops (§8.3)', () => {
     expect(cleaned.mesh.indices.length / 3).toBe(12);
     expect(cleaned.mesh.positions.length / 3).toBe(8);
     expect(bufferProblems(cleaned.mesh)).toEqual([]);
-    expect(cleaned.removed).toEqual({ bodies: [0] });
+    // What was cut and where: the plane of the removal, as it was asked for, in the model's millimetres (§8.3).
+    expect(cleaned.removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 10 } });
+    expect(cleaned.removed?.plane).not.toBe(BACK);
     expect(cleaned.bodies).toEqual([{ ...loaded.bodies[0], triStart: 0, triCount: 12, solid: true }]);
     expect(cleaned.bbox).toEqual({ min: [-50, -10, -30], max: [50, 10, 30] });
     expect(cleaned.volume).toBeCloseTo(120000, 3);
@@ -954,6 +960,8 @@ describe('workers/session: the removal ops (§8.3)', () => {
     // suggested hooks where slab's are, x = ±40.
     const back = await session.back({}, context());
     const first = back.candidates[0];
+    // It was the first side anyway: the cut side's mark says so, and nothing moved.
+    expect(first?.cut).toBe(0);
     expect(first?.plane.n.map((x) => x + 0)).toEqual([0, -1, 0]);
     expect(Math.abs((first?.plane.d ?? NaN) - 10)).toBeLessThan(1e-3);
     expect(Math.abs((first?.score ?? NaN) - 0.885)).toBeLessThan(0.01);
@@ -982,7 +990,7 @@ describe('workers/session: the removal ops (§8.3)', () => {
     expect(cleaned.bodies.map((b) => [b.name, b.solid, b.triStart, b.triCount])).toEqual([['Slab', true, 0, 12], ['Box', false, 12, 10]]);
     expect(coordsOf(cleaned, 1)).toEqual(coordsOf(open.loaded, 1));
     expect([...(cleaned.mesh.bodyOfTri ?? [])]).toEqual([...Array<number>(12).fill(0), ...Array<number>(10).fill(1)]);
-    expect(cleaned.removed).toEqual({ bodies: [0] });
+    expect(cleaned.removed).toEqual({ bodies: [0], plane: BACK });
     expect(cleaned.volume).toBeCloseTo(120000, 3);
     // Its triangles' neighbours are its own: the open edges are still open.
     expect(bufferProblems(cleaned.mesh)).toEqual([]);
@@ -1023,12 +1031,13 @@ describe('workers/session: the removal ops (§8.3)', () => {
     );
     const { session, loaded } = await withSecond(pegged);
     const once = await session.removeMount({ plane: BACK }, context());
-    expect(once.removed).toEqual({ bodies: [0] });
+    expect(once.removed).toEqual({ bodies: [0], plane: BACK });
     expect(coordsOf(once, 1)).toEqual(coordsOf(loaded, 1));
     const front = { n: [0, 1, 0] as Vec3, d: 10 };
     expect(await session.removal({ plane: front }, context())).toMatchObject({ pieces: 1, blocked: null });
     const twice = await session.removeMount({ plane: front }, context());
-    expect(twice.removed).toEqual({ bodies: [0, 1] });
+    // The plane is the last removal's: the part hung there last.
+    expect(twice.removed).toEqual({ bodies: [0, 1], plane: front });
     expect(twice.bodies.map((b) => [b.solid, b.triCount])).toEqual([[true, 12], [true, 12]]);
     expect(coordsOf(twice, 0)).toEqual(coordsOf(once, 0));
     expect(twice.volume).toBeCloseTo(128000, 2);
@@ -1036,7 +1045,7 @@ describe('workers/session: the removal ops (§8.3)', () => {
     const again = createSession();
     await again.load({ file: fileOf(binaryStl(join(await withOldHooks(), translated(gridCube(1, 4), [0, 12, 0])))), name: 'both.stl' }, context());
     await again.removeMount({ plane: BACK }, context());
-    expect((await again.removeMount({ plane: front }, context())).removed).toEqual({ bodies: [0] });
+    expect((await again.removeMount({ plane: front }, context())).removed).toEqual({ bodies: [0], plane: front });
   });
 
   it('13. atomic under the cancel sweep', async () => {
@@ -1064,16 +1073,25 @@ describe('workers/session: the removal ops (§8.3)', () => {
     const inch = await session.setUnit({ unit: 'inch' }, context());
     expect(inch.mesh.indices.length / 3).toBe(12);
     expect(inch.volume).toBeCloseTo(120000 * 25.4 ** 3, -4);
-    expect(inch.removed).toEqual({ bodies: [0] });
+    // The cut plane moves with the positions: 25.4 times as far out in inches, and where it was back in millimetres.
+    expect(cleaned.removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 10 } });
+    expect(inch.removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 254 } });
+    expect((await session.back({}, context())).candidates[0]).toMatchObject({ cut: 0, plane: { d: expect.closeTo(254, 2) } });
     const mm = await session.setUnit({ unit: 'mm' }, context());
     expect(mm.mesh.indices.length / 3).toBe(12);
     expect(mm.mesh.positions).toEqual(cleaned.mesh.positions);
     expect(Math.abs((mm.volume ?? NaN) - 120000)).toBeLessThan(120);
     expect(mm.bbox).toEqual({ min: [-50, -10, -30], max: [50, 10, 30] });
-    expect(mm.removed).toEqual({ bodies: [0] });
-    // A body toggle keeps the note too.
+    expect(mm.removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 10 } });
+    expect(mm.removed?.plane.d).toBe(10);
+    // A unit and back by way of a third is the value again too: every change scales from the offset as loaded.
+    await session.setUnit({ unit: 'cm' }, context());
+    expect(session.current()?.removed?.plane.d).toBe(100);
+    await session.setUnit({ unit: 'inch' }, context());
+    expect((await session.setUnit({ unit: 'mm' }, context())).removed?.plane.d).toBe(10);
+    // A body toggle keeps the note too, plane and all.
     await session.setBodies({ included: [true] }, context());
-    expect(session.current()?.removed).toEqual({ bodies: [0] });
+    expect(session.current()?.removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 10 } });
     // And the next file starts without it.
     expect((await session.load({ file: fileOf(binaryStl(await slab())), name: 'slab.stl' }, context())).removed).toBeUndefined();
   });
@@ -1087,8 +1105,18 @@ describe('workers/session: the removal ops (§8.3)', () => {
     const fresh = createSession();
     const replayed = await fresh.load({ model: structuredClone(cleaned) }, context());
     expect(replayed).toEqual(cleaned);
-    expect(replayed.removed).toEqual({ bodies: [0] });
-    expect(await fresh.back({}, context())).toEqual(await session.back({}, context()));
+    expect(replayed.removed).toEqual({ bodies: [0], plane: BACK });
+    // The same first side, by the plane the model carries: the worker keeps nothing else of the removal.
+    const [again, first] = [await fresh.back({}, context()), await session.back({}, context())];
+    expect(again).toEqual(first);
+    expect(again.candidates[0]).toMatchObject({ cut: 0, plane: { n: [0, -1, 0] } });
+    // Replayed in inches: the plane as the model has it is the session's base, so back in mm it is float-close.
+    const inInches = createSession();
+    await inInches.load({ model: structuredClone(await session.setUnit({ unit: 'inch' }, context())) }, context());
+    expect(inInches.current()?.removed?.plane.d).toBe(254);
+    expect((await inInches.back({}, context())).candidates[0]?.cut).toBe(0);
+    expect((await inInches.setUnit({ unit: 'mm' }, context())).removed?.plane.d).toBeCloseTo(10, 5);
+    await session.setUnit({ unit: 'mm' }, context());
     expect(await fresh.surfaces({}, context())).toEqual([]);
     // Neither holds the frame from before the removal.
     const req = { systemId: 'skadis', connectorId: 'auto', attach: 'auto' as const, params: {}, frame: oldFrame };
@@ -1168,6 +1196,72 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
     // It reads the included bodies only, and with the connectors cut off it finds nothing.
     await session.removeMount({ plane: found?.surface.plane ?? BACK }, context());
     expect(await session.mounts({}, context())).toBeNull();
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('17. after a removal the cut side is the first side', async () => {
+    /** The part loaded, its connectors found and cut off at the found surface; the sides before and after. */
+    async function cutOff(mesh: ModelData['mesh']) {
+      const session = createSession();
+      await session.load({ file: fileOf(binaryStl(mesh)), name: 'part.stl' }, context());
+      const found = await session.mounts({}, context());
+      expect(found).toMatchObject({ tier: 'sure', matched: 2, surface: { plane: BACK } });
+      const before = await session.back({}, context());
+      expect(before.candidates.some((c) => c.cut !== undefined)).toBe(false);
+      const cleaned = await session.removeMount({ plane: (found as NonNullable<typeof found>).surface.plane }, context());
+      expect(cleaned.removed).toEqual({ bodies: [0], plane: BACK });
+      return { session, before, back: await session.back({}, context()) };
+    }
+    /** How many layouts place.suggest has on a side, at the first way up the analysis gives it. */
+    const layoutsOn = async (session: ReturnType<typeof createSession>, plane: { n: Vec3; d: number }): Promise<number> => {
+      const upM = (await session.up({ plane }, context())).candidates[0]?.u as Vec3;
+      const { frame } = await session.setFrame({ plane, upM, pad: null }, context());
+      const asked = await session.suggest({ systemId: 'skadis', connectorId: 'auto', attach: 'auto', params: {}, frame: { plane: frame.planeM, upM: frame.upM } }, context());
+      return asked.suggestions.length;
+    };
+    const side = (c: { plane: { n: Vec3; d: number } } | undefined): unknown => c && [c.plane.n.map((x) => Math.round(x) + 0), Math.round(1e3 * c.plane.d) / 1e3];
+
+    // A shelf whose hooked wall (100 × 40) is not its largest side: the analysis alone puts a 100 × 80 face first.
+    const small = await cutOff(hooksOnSmallSide());
+    expect(side(small.back.candidates[0])).toEqual([[0, -1, 0], 10]);
+    expect(small.back.candidates[0]).toMatchObject({ cut: 2, fit: 3, contactArea: expect.closeTo(4000, 0) });
+    expect(small.back.candidates.slice(1).every((c) => c.cut === undefined)).toBe(true);
+    const own = withoutCut(small.back);
+    expect(side(own.candidates[0])).toEqual([[0, 0, -1], 20]);
+    expect(own.candidates[0]?.contactArea).toBeCloseTo(8000, 0);
+    expect(side(own.candidates[2])).toEqual([[0, -1, 0], 10]);
+    expect(own.candidates.some((c) => c.cut !== undefined)).toBe(false);
+    // The other sides keep the analysis's order behind it: the two 100 × 80 faces, then the wall opposite.
+    expect(small.back.candidates.map(side)).toEqual([[[0, -1, 0], 10], [[0, 0, -1], 20], [[0, 0, 1], 20], [[0, 1, 0], 70]]);
+    expect(await layoutsOn(small.session, small.back.candidates[0]?.plane as { n: Vec3; d: number })).toBe(3);
+
+    // A bar whose hooked wall is 100 × 12: the cut side goes first all the same (a connector fits it by the analysis's
+    // measure, `fit` 2), and no hook of the board does. The analysis's own first side takes three layouts.
+    const thin = await cutOff(hooksOnThinSide());
+    expect(side(thin.back.candidates[0])).toEqual([[0, -1, 0], 10]);
+    expect(thin.back.candidates[0]).toMatchObject({ cut: 2, fit: 2, contactArea: expect.closeTo(1200, 0) });
+    expect(await layoutsOn(thin.session, thin.back.candidates[0]?.plane as { n: Vec3; d: number })).toBe(0);
+    const thinOwn = withoutCut(thin.back);
+    expect(side(thinOwn.candidates[0])).toEqual([[0, 0, -1], 6]);
+    expect(await layoutsOn(thin.session, thinOwn.candidates[0]?.plane as { n: Vec3; d: number })).toBe(3);
+
+    // A plate with a peg on its front: before the removal its first side takes no hook and its 10 × 60 end does;
+    // after it the plate's back, where the hooks were, is first and takes three layouts.
+    const peg = await cutOff(hooksNoSeat());
+    expect(side(peg.before.candidates[0])).toEqual([[0, 0, 1], 30]);
+    expect(peg.before.candidates[0]).toMatchObject({ fit: 1, contactArea: expect.closeTo(1000, 0) });
+    const end = peg.before.candidates.find((c) => c.plane.n[0] < -0.9);
+    expect(side(end)).toEqual([[-1, 0, 0], 50]);
+    expect(end?.contactArea).toBeCloseTo(600, 0);
+    expect(peg.back.candidates[0]).toMatchObject({ fit: 3, contactArea: expect.closeTo(6000, 0) });
+    // It is the analysis's own first side there (`cut: 0`): the mark is the reason the card gives.
+    expect(peg.back.candidates[0]?.cut).toBe(0);
+    expect(side(peg.back.candidates[0])).toEqual([[0, -1, 0], 10]);
+    expect(await layoutsOn(peg.session, peg.back.candidates[0]?.plane as { n: Vec3; d: number })).toBe(3);
+    const fresh = createSession();
+    await fresh.load({ file: fileOf(binaryStl(hooksNoSeat())), name: 'part.stl' }, context());
+    expect(await layoutsOn(fresh, peg.before.candidates[0]?.plane as { n: Vec3; d: number })).toBe(0);
+    expect(await layoutsOn(fresh, (end as NonNullable<typeof end>).plane)).toBe(3);
     expect(liveHandles()).toBe(0);
   });
 });

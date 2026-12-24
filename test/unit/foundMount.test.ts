@@ -424,7 +424,7 @@ describe('app/foundMount: asked again for every new model object', () => {
     await flush();
     const removing = card.remove();
     await flush();
-    const cut: ModelData = { ...whole, mesh: { positions: new Float32Array(9), indices: Uint32Array.of(0, 1, 2) }, removed: { bodies: [0] } };
+    const cut: ModelData = { ...whole, mesh: { positions: new Float32Array(9), indices: Uint32Array.of(0, 1, 2) }, removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } };
     client.last('session.removeMount').resolve(cut);
     await removing;
     expect(store.get().found).toBeNull();

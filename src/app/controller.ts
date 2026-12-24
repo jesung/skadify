@@ -18,7 +18,7 @@ import { clampSpacingPct } from '../systems/spacing';
 import { fitFromStored, fitInStorage, fitLetters, fitOfValue, fitParams, fitValue, normalValue, saveFit, slotFitBoard, storedFit } from './fitValue';
 import { toErrorJSON } from './errors';
 import { activeStepOf, answer, reachable, unanswer } from './flow';
-import { EXAMPLE_STYLE, exampleKey, hangsConfirmable, keptUp, samePlane, selectedSide, sideChoice, suggestedSide, type HangsExample } from './side';
+import { EXAMPLE_STYLE, exampleKey, hangsConfirmable, keptUp, samePlane, selectedSide, sideChoice, suggestedSide, withoutCut, type HangsExample } from './side';
 import type { ComparePreview } from './compare';
 import { kindOf, pickedSuggestion, volumeBehind } from './layoutPick';
 import { type SampleId, sampleFile } from './sample';
@@ -865,6 +865,13 @@ export class Controller {
    * analyze.back on the store's model, sent once the call before it settles. Every change of the store's model
    * aborts it first (a load at once, a model update at its click), so an answer not aborted is the current model's.
    * An abort leaves busy to whoever aborted it, except cancel()'s, which ends it here.
+   *
+   * After a removal the first side may be the one the old connectors were cut off (`cut`, §6.6). Whether hooks fit it
+   * is then asked here, by the example's own question (place.suggest with the store's choice), before the one write:
+   * with a suggestion the side is kept; with none, or when the side has no usable way up, it is taken back
+   * (`withoutCut`) and the analysis's own first side is framed instead. So the seat card of the cleaned part comes
+   * once, with the side it keeps, and nothing of the cut side is in the store while it is in doubt. The board that
+   * decides is the one chosen at this moment; a board changed later asks only for new example hooks.
    */
   private analyse(): void {
     const abort = new AbortController();
@@ -874,22 +881,43 @@ export class Controller {
       try {
         if (abort.signal.aborted) throw new AppError('cancelled', 'Cancelled.');
         const { signal } = abort;
-        const { candidates, confidence } = await this.geom().call('analyze.back', {}, { signal });
-        const back: BackState = { candidates, confidence, chosen: 0, picked: null, confirmed: false };
-        const face = chosenBack(back);
-        let up: UpState | null = null;
-        let mount: MountContext | null = null;
-        if (face && !signal.aborted) {
-          // The up and the frame of the back face found, on the same signal: they are one analysis (§4.6).
-          this.store.set({ busy: { stage: 'up', frac: null } });
-          const found = await this.geom().call('analyze.up', { plane: face.plane }, { signal });
-          up = { ...found, chosen: 0, rollDeg: 0 };
+        const geom = this.geom();
+        const { candidates, confidence } = await geom.call('analyze.back', {}, { signal });
+        let back: BackState = { candidates, confidence, chosen: 0, picked: null, confirmed: false };
+        /** The up and the frame of `of`'s first side, on the same signal: they are one analysis (§4.6). `staged`: both
+         *  stages are shown; the second time round only `frame` is, and only when the first round never came to it
+         *  (a cut side with no way up), so the strip names the frame while it is set and never steps back. */
+        const seatOf = async (of: BackState, staged: boolean): Promise<{ up: UpState | null; mount: MountContext | null }> => {
+          const face = chosenBack(of);
+          if (!face || signal.aborted) return { up: null, mount: null };
+          if (staged) this.store.set({ busy: { stage: 'up', frac: null } });
+          const found = await geom.call('analyze.up', { plane: face.plane }, { signal });
+          const up: UpState = { ...found, chosen: 0, rollDeg: 0 };
           const upM = upOf(up, face.plane.n);
-          if (upM && !signal.aborted) {
-            this.store.set({ busy: { stage: 'frame', frac: null } });
-            mount = await this.geom().call('session.setFrame', { plane: face.plane, upM, pad: null }, { signal });
-          } else if (!upM) {
-            up = null;
+          if (!upM) return { up: null, mount: null };
+          if (signal.aborted) return { up, mount: null };
+          if (staged || this.store.get().busy?.stage === 'up') this.store.set({ busy: { stage: 'frame', frac: null } });
+          return { up, mount: await geom.call('session.setFrame', { plane: face.plane, upM, pad: null }, { signal }) };
+        };
+        let { up, mount } = await seatOf(back, true);
+        const cut = candidates[0]?.cut;
+        if (cut !== undefined && !signal.aborted) {
+          // A side that cannot be framed takes no hook. A question that fails without an abort is no answer: the
+          // side stays, and the seat card's own example meets the failure. On an abort the check below ends the run.
+          let fits = mount !== null;
+          if (mount) {
+            try {
+              const { choice } = this.store.get();
+              const asked = await geom.call('place.suggest', { systemId: choice.system, connectorId: choice.connector, attach: choice.attach, params: choiceParams(choice), frame: frameOf(mount) }, { signal });
+              fits = asked.suggestions.length > 0;
+            } catch {
+              fits = true;
+            }
+          }
+          if (!fits && !signal.aborted) {
+            back = withoutCut(back);
+            // With `cut: 0` the side was first anyway: only the mark goes, and its way up and frame stand.
+            if (cut > 0) ({ up, mount } = await seatOf(back, false));
           }
         }
         // An answer the worker finished before it saw the abort settles the aborted call: dropped as a cancelled one.

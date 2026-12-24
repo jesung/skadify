@@ -257,9 +257,11 @@ export async function wallLevels({ positions: P, indices: I }: Soup, tris: Uint3
  * likeliest first, at most SURFACES. The included area is binned by normal; in each of the SURFACE_NORMALS heaviest
  * cells the triangles are levelled by their offset along the cell's mean normal, and the two heaviest levels are
  * fitted as `surfaceAt` fits a pick (`wallLevels`). A fit is listed when the part stands at least SURFACE_MIN_DEPTH
- * out of it, at most half of the included area lies beyond it, and its own area is at least that of the triangles
- * standing wholly beyond it: a connector's side face has the part's bulk beyond it, a wall only its connectors' skin.
- * A wall smaller than its connectors' skin is not listed; the user clicks it. Ordered by the smallest share of area
+ * out of it, at most half of the included area lies beyond it, something stands wholly beyond it, and its own area is
+ * at least that of the triangles standing wholly beyond it: a connector's side face has the part's bulk beyond it, a
+ * wall only its connectors' skin, and a face that the part only crosses has nothing standing on it. A wall smaller
+ * than its connectors' skin is not listed, nor one whose only feature has no vertex at the wall (a ridge or a cone
+ * sunk into it as its own shell); the user clicks it. Ordered by the smallest share of area
  * beyond, then the largest area. A convenience, run only when the card opens.
  */
 export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<MarkedSurface[]> {
@@ -299,7 +301,7 @@ export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promi
       if (sum > 3 * BEHIND_DIST) beyond += area;
       if (lo >= -2 * WALL_DIST && hi > BEHIND_DIST) standing += area;
     }
-    if (beyond <= MAX_BEYOND * total && surface.area >= standing) listed.push({ surface, share: beyond / total });
+    if (beyond <= MAX_BEYOND * total && standing > 0 && surface.area >= standing) listed.push({ surface, share: beyond / total });
   }
   return listed
     .sort((a, b) => a.share - b.share || b.surface.area - a.surface.area)

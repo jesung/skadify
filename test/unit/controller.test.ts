@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { Controller, FRAME_CHANGED, type GeomClient } from '../../src/app/controller';
 import { createStore, initialState, type AppState, type Phase, type RemovalState, type Store } from '../../src/app/store';
+import { preferCut } from '../../src/analysis/backFace';
 import { frameOf } from '../../src/analysis/mountFrame';
+import { choiceParams } from '../../src/app/slotFit';
 import type { BackCandidate, ModelData, MountContext, Unit, UpCandidate, Vec2, Vec3 } from '../../src/geom/types';
 import type { Suggestion, SuggestResult } from '../../src/systems/types';
 import { cross } from '../../src/geom/vec';
 import { LIMITS } from '../../src/io/limits';
 import { RpcClient, type CallOptions, type ReplayCall, type WorkerLike } from '../../src/rpc/client';
-import { AppError, type FrameRef, type GeomOps, type OpArgs, type OpName, type OpResult, type PreviewResult, type Req, type Res } from '../../src/rpc/protocol';
+import { AppError, type BackResult, type FrameRef, type GeomOps, type OpArgs, type OpName, type OpResult, type PreviewResult, type Req, type Res } from '../../src/rpc/protocol';
 import { serve, type ServerPort } from '../../src/rpc/server';
 import type { BuildSummary } from '../../src/build/apply';
 import { createSettingsStore, SETTINGS_KEY, today, type StorageLike } from '../../src/app/settings';
@@ -1289,6 +1291,244 @@ describe('app/controller on the real client: the analysis', () => {
     expect(worker().analysed).toEqual(['M0 mm 1']);
     expect(store.get().back).toMatchObject({ confidence: 1, candidates: [{ contactArea: 0 }] });
     expect(busy).not.toContain('update');
+  });
+});
+
+// After a removal the worker puts the side the old connectors were cut off first, marked `cut` (§6.6). The analysis
+// asks whether hooks fit it before it writes anything, and takes it back when none does.
+describe('app/controller: the analysis and the side old connectors were cut off (§6.6)', () => {
+  const [NY, NZ]: [Vec3, Vec3] = [[0, -1, 0], [0, 0, -1]];
+  const sideOf = (n: Vec3, d: number, area: number): BackCandidate => ({ ...candidateOf(area), plane: { n, d } });
+  /** Four sides as the analysis ranks them: the two large faces, the wall the connectors stood on, its opposite. */
+  const OWN: BackResult = { candidates: [sideOf(NZ, 20, 8000), sideOf([0, 0, 1], 20, 8000), sideOf(NY, 10, 4000), sideOf([0, 1, 0], 70, 4000)], confidence: 0.4 };
+  const CUT2 = preferCut(OWN, { n: NY, d: 10 });
+  const CUT0 = preferCut(OWN, { n: NZ, d: 20 });
+  const upsOf = (n: Vec3) => ({ candidates: [upCandidateOf(n)], confidence: 1 });
+  const NO_UP = { candidates: [], confidence: 0 };
+
+  /** A model in the store, the analysis started and analyze.back answered `result`; every state the store takes. */
+  async function analysing(result: BackResult) {
+    const s = setup(withModel(fakeModel()));
+    const states: AppState[] = [];
+    s.store.subscribe((state) => states.push(state));
+    void s.controller.retry();
+    await flush();
+    expect(s.client.calls.map((c) => c.op)).toEqual(['analyze.back']);
+    s.client.nth(0).resolve(result);
+    await flush();
+    const ops = (): string[] => s.client.calls.map((c) => c.op);
+    /** Calls `k` and `k + 1` are analyze.up and session.setFrame of the side with normal `n`: both answered. */
+    const seat = async (k: number, n: Vec3): Promise<MountContext> => {
+      expect(s.client.nth(k)).toMatchObject({ op: 'analyze.up', args: { plane: { n } } });
+      expect(s.client.nth(k).options.signal).toBe(s.client.nth(0).options.signal);
+      s.client.nth(k).resolve(upsOf(n));
+      await flush();
+      const upM = upCandidateOf(n).u;
+      expect(s.client.nth(k + 1)).toMatchObject({ op: 'session.setFrame', args: { plane: { n }, upM, pad: null } });
+      const mount = mountOf(n, upM);
+      s.client.nth(k + 1).resolve(mount);
+      await flush();
+      return mount;
+    };
+    /** The states that carry anything of the analysis. */
+    const written = (): AppState[] => states.filter((state) => state.back !== null || state.up !== null || state.mount !== null);
+    return { ...s, states, ops, seat, written };
+  }
+  const suggestArgs = (state: AppState, mount: MountContext) => ({
+    systemId: state.choice.system,
+    connectorId: state.choice.connector,
+    attach: state.choice.attach,
+    params: choiceParams(state.choice),
+    frame: { plane: mount.frame.planeM, upM: mount.frame.upM },
+  });
+  /** The seat card's own question, asked by the test as ui/Guided.tsx asks it: one place.suggest, on `mount`'s frame. */
+  async function thenTheExample({ store, client, controller }: Awaited<ReturnType<typeof analysing>>, mount: MountContext): Promise<void> {
+    const before = client.calls.length;
+    const back = store.get().back;
+    const done = controller.exampleFor();
+    await flush();
+    expect(client.calls.slice(before).map((c) => c.op)).toEqual(['place.suggest']);
+    expect(client.nth(before).args).toEqual(suggestArgs(store.get(), mount));
+    client.nth(before).resolve(suggestResultOf(0));
+    await done;
+    expect(controller.example()).toMatchObject({ status: 'ready', mount });
+    // A second call sends nothing, and a board changed afterwards asks for no analysis: the side stands.
+    await controller.exampleFor();
+    expect(client.calls).toHaveLength(before + 1);
+    void controller.setChoice({ system: 'multiboard' });
+    await flush();
+    expect(client.calls.slice(before + 1).map((c) => c.op).filter((op) => op !== 'place.suggest')).toEqual([]);
+    expect(client.calls.map((c) => c.op).filter((op) => op === 'analyze.back')).toHaveLength(1);
+    expect(store.get().back).toBe(back);
+  }
+
+  it('the analysis keeps the cut side when hooks fit it and takes it back when none does, in one write', async () => {
+    expect(CUT2.candidates.map((c) => [c.plane.n, c.cut])).toEqual([[NY, 2], [NZ, undefined], [[0, 0, 1], undefined], [[0, 1, 0], undefined]]);
+    expect(CUT0.candidates.map((c) => c.cut)).toEqual([0, undefined, undefined, undefined]);
+
+    // 1. A cut side that a hook fits is kept: one question more, then the one write.
+    {
+      const s = await analysing(CUT2);
+      const mount = await s.seat(1, NY);
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'session.setFrame', 'place.suggest']);
+      expect(s.client.nth(3).args).toEqual(suggestArgs(s.store.get(), mount));
+      expect(s.client.nth(3).options.signal).toBe(s.client.nth(0).options.signal);
+      // Nothing is written while the side is in doubt, and the strip stays on its last stage.
+      expect(s.written()).toEqual([]);
+      expect(s.store.get().busy).toEqual({ stage: 'frame', frac: null });
+      s.client.nth(3).resolve(suggestResultOf(3));
+      await flush();
+      expect(s.ops()).toHaveLength(4);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get()).toMatchObject({ phase: 'ready', busy: null, back: { candidates: CUT2.candidates, confidence: 0.4, chosen: 0, picked: null, confirmed: false }, up: { ...upsOf(NY), chosen: 0, rollDeg: 0 }, place: null });
+      expect(s.store.get().back?.candidates[0]).toMatchObject({ cut: 2, plane: { n: NY, d: 10 } });
+      expect(s.store.get().mount).toBe(mount);
+      expect(s.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', 'frame', null]);
+      await thenTheExample(s, mount);
+    }
+
+    // 2. No hook fits it: the analysis's own first side is seated instead, and only that is written.
+    {
+      const s = await analysing(CUT2);
+      const cutMount = await s.seat(1, NY);
+      s.client.nth(3).resolve(suggestResultOf(0));
+      await flush();
+      expect(s.written()).toEqual([]);
+      const mount = await s.seat(4, NZ);
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'session.setFrame', 'place.suggest', 'analyze.up', 'session.setFrame']);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get()).toMatchObject({ phase: 'ready', busy: null, back: { ...OWN, chosen: 0, picked: null, confirmed: false }, up: { ...upsOf(NZ), chosen: 0, rollDeg: 0 }, place: null });
+      expect(s.store.get().back?.candidates).toEqual(OWN.candidates);
+      expect(s.store.get().back?.candidates.some((c) => c.cut !== undefined)).toBe(false);
+      expect(s.store.get().mount).toBe(mount);
+      // No state ever held the cut side's mount, and the strip never stepped back from its last stage.
+      expect(s.states.some((state) => state.mount === cutMount)).toBe(false);
+      expect(s.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', 'frame', null]);
+      await thenTheExample(s, mount);
+    }
+
+    // 3. A side that was first anyway (`cut: 0`) with no hook fitting: only the mark goes; its seat stands.
+    {
+      const s = await analysing(CUT0);
+      const mount = await s.seat(1, NZ);
+      s.client.nth(3).resolve(suggestResultOf(0));
+      await flush();
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'session.setFrame', 'place.suggest']);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get().back?.candidates).toEqual(OWN.candidates);
+      expect(s.store.get()).toMatchObject({ busy: null, up: { ...upsOf(NZ), chosen: 0, rollDeg: 0 } });
+      expect(s.store.get().mount).toBe(mount);
+      // With a hook fitting, the mark stays: the card says why this side.
+      const kept = await analysing(CUT0);
+      await kept.seat(1, NZ);
+      kept.client.nth(3).resolve(suggestResultOf(1));
+      await flush();
+      expect(kept.store.get().back?.candidates[0]?.cut).toBe(0);
+    }
+
+    // 4. No cut side: the analysis asks nothing of the board.
+    {
+      const s = await analysing(OWN);
+      const mount = await s.seat(1, NZ);
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'session.setFrame']);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get().back?.candidates).toBe(OWN.candidates);
+      expect(s.store.get().mount).toBe(mount);
+    }
+
+    // 5. An abort while the question is out, and one while the second frame is out: nothing of the analysis is
+    // written, whether the worker stops or finishes the call it was in.
+    for (const finish of [false, true]) {
+      const asked = await analysing(CUT2);
+      await asked.seat(1, NY);
+      asked.controller.cancel();
+      expect(asked.client.nth(3).options.signal?.aborted).toBe(true);
+      if (finish) asked.client.nth(3).resolve(suggestResultOf(0));
+      else asked.client.nth(3).reject(cancelled());
+      await flush();
+      expect(asked.ops()).toHaveLength(4);
+      expect(asked.written()).toEqual([]);
+      expect(asked.store.get()).toMatchObject({ phase: 'ready', busy: null, back: null, up: null, mount: null, error: null });
+
+      const framing = await analysing(CUT2);
+      await framing.seat(1, NY);
+      framing.client.nth(3).resolve(suggestResultOf(0));
+      await flush();
+      framing.client.nth(4).resolve(upsOf(NZ));
+      await flush();
+      expect(framing.ops()).toHaveLength(6);
+      framing.controller.cancel();
+      if (finish) framing.client.nth(5).resolve(mountOf(NZ, upCandidateOf(NZ).u));
+      else framing.client.nth(5).reject(cancelled());
+      await flush();
+      expect(framing.written()).toEqual([]);
+      expect(framing.store.get()).toMatchObject({ phase: 'ready', busy: null, back: null, up: null, mount: null, error: null });
+    }
+
+    // 6. A question that fails without an abort is no answer: the cut side is written with its mark, and the seat
+    // card's own example meets the failure.
+    {
+      const s = await analysing(CUT2);
+      const mount = await s.seat(1, NY);
+      s.client.nth(3).reject(new AppError('internal', 'boom'));
+      await flush();
+      expect(s.ops()).toHaveLength(4);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get()).toMatchObject({ phase: 'ready', busy: null, error: null });
+      expect(s.store.get().back?.candidates[0]?.cut).toBe(2);
+      expect(s.store.get().mount).toBe(mount);
+    }
+
+    // 7. No hook fits, and the analysis's own first side has no usable way up: no frame is asked for, and the one
+    // write has no up and no mount.
+    {
+      const s = await analysing(CUT2);
+      const cutMount = await s.seat(1, NY);
+      s.client.nth(3).resolve(suggestResultOf(0));
+      await flush();
+      expect(s.client.nth(4)).toMatchObject({ op: 'analyze.up', args: { plane: { n: NZ } } });
+      s.client.nth(4).resolve(NO_UP);
+      await flush();
+      expect(s.ops()).toHaveLength(5);
+      expect(s.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', 'frame', null]);
+      expect(s.states.at(-1)).toMatchObject({ phase: 'ready', busy: null, back: { candidates: OWN.candidates }, up: null, mount: null });
+      expect(s.states.filter((state) => state.back !== null)).toHaveLength(1);
+      expect(s.states.some((state) => state.mount === cutMount || state.up !== null)).toBe(false);
+    }
+
+    // 8. A cut side that cannot be framed (no usable way up) takes no hook: it is taken back without the question.
+    {
+      const s = await analysing(CUT2);
+      expect(s.client.nth(1)).toMatchObject({ op: 'analyze.up', args: { plane: { n: NY } } });
+      s.client.nth(1).resolve(NO_UP);
+      await flush();
+      // The first round never came to `frame`: the strip stays on `up` while the other side's way up is asked.
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'analyze.up']);
+      expect(s.store.get().busy).toEqual({ stage: 'up', frac: null });
+      s.client.nth(2).resolve(upsOf(NZ));
+      await flush();
+      // And names the frame while that side's frame is set: each stage once, in order.
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'analyze.up', 'session.setFrame']);
+      expect(s.client.nth(3)).toMatchObject({ op: 'session.setFrame', args: { plane: { n: NZ }, upM: upCandidateOf(NZ).u, pad: null } });
+      expect(s.store.get().busy).toEqual({ stage: 'frame', frac: null });
+      expect(s.written()).toEqual([]);
+      const mount = mountOf(NZ, upCandidateOf(NZ).u);
+      s.client.nth(3).resolve(mount);
+      await flush();
+      expect(s.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', 'frame', null]);
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'analyze.up', 'session.setFrame']);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get().back?.candidates).toEqual(OWN.candidates);
+      expect(s.store.get()).toMatchObject({ busy: null, up: { ...upsOf(NZ), chosen: 0, rollDeg: 0 } });
+      expect(s.store.get().mount).toBe(mount);
+      // First anyway and not to be framed: the mark goes and nothing is asked again.
+      const first = await analysing(CUT0);
+      first.client.nth(1).resolve(NO_UP);
+      await flush();
+      expect(first.ops()).toEqual(['analyze.back', 'analyze.up']);
+      expect(first.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', null]);
+      expect(first.store.get()).toMatchObject({ busy: null, back: { candidates: OWN.candidates }, up: null, mount: null });
+    }
   });
 });
 

@@ -574,7 +574,7 @@ describe('build/removeMount: cutAt (§8.3)', () => {
     await expect(withSplit(BAD_SPLITS.volume, async () => session.removal({ plane: BACK }, ctx))).rejects.toMatchObject({ code: 'removal-failed' });
     expect(session.state()).toBe(before);
     // The stubs gone, the same session removes them.
-    expect((await session.removeMount({ plane: BACK }, ctx)).removed).toEqual({ bodies: [0] });
+    expect((await session.removeMount({ plane: BACK }, ctx)).removed).toEqual({ bodies: [0], plane: BACK });
     expect(bridge.liveHandles()).toBe(0);
   });
 

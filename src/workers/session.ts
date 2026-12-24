@@ -1,7 +1,7 @@
 // The geometry worker's session: the model main holds, what its ops need to change it, the
 // ops that set it and the analysis that reads it (DESIGN §4.2). A module of its own so that
 // Node can import it; geom.worker.ts serves it.
-import { backFaces, planeAt, type BackBasis } from '../analysis/backFace';
+import { backFaces, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
 import { detectMounts } from '../analysis/detectMount';
 import { surfaceAt, surfaces } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
@@ -57,6 +57,8 @@ export interface SessionState {
   baseScale: number;
   /** The proxy as loaded, scaled from as basePositions is; null when the model has none. */
   baseProxy: Proxy | null;
+  /** The offset of the last removal's plane (`model.removed.plane.d`) as loaded, scaled from as basePositions is. */
+  baseCutD: number | null;
   /** The last setFrame's mount context; null after every change of the model, which it was built on. */
   mount: MountContext | null;
 }
@@ -129,6 +131,7 @@ const loadedState = (model: ModelData, bodyProps: BodyProps[]): SessionState => 
   basePositions: model.mesh.positions,
   baseScale: model.unit.scaleToMm,
   baseProxy: model.proxy,
+  baseCutD: model.removed?.plane.d ?? null,
   mount: null,
 });
 
@@ -251,7 +254,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     setUnit: async ({ unit }, ctx) => {
       const before = state;
       if (!before) throw noModel();
-      const { model, basePositions: base, baseScale, baseProxy } = before;
+      const { model, basePositions: base, baseScale, baseProxy, baseCutD } = before;
       if (unit === model.unit.applied) return model;
       const pace = paceOf(tickOf(ctx));
       const r = UNIT_SCALE[unit] / baseScale;
@@ -270,6 +273,8 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         bbox: { min, max },
         ...combine(model.bodies, props, diag),
         proxy,
+        // The cut plane moves with the positions (§8.3): from the base value, so changing back restores it exactly.
+        ...(model.removed && baseCutD !== null ? { removed: { ...model.removed, plane: { n: model.removed.plane.n, d: baseCutD * r } } } : {}),
       };
       ctx.check();
       state = { ...before, model: next, bodyProps: props, mount: null };
@@ -294,13 +299,16 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     },
 
     // Reads the model main holds: its positions at the applied unit, its included bodies, their COM. Changes nothing.
+    // After a removal the side on the cut plane goes first (§6.6, `preferCut`): the one switch of that preference. The
+    // seat's rows were taken from the analysis's own order and are matched by plane, so the new order moves nothing there.
     back: async (_args, ctx) => {
       if (!state) throw noModel();
+      const { model } = state;
       ctx.progress('candidates', null);
-      const { result, keep } = await analysed(state.model, ctx);
+      const { result, keep } = await analysed(model, ctx);
       ctx.check();
       keep();
-      return result;
+      return preferCut(result, model.removed?.plane);
     },
 
     // Reads the model as analyze.back does, for the back plane main chose. Changes nothing. The opening it keeps up
@@ -508,7 +516,9 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const gappy = cut.cut.find((i) => !bodies[i]?.solid);
       if (gappy !== undefined) throw new AppError('removal-failed', 'The old connectors could not be removed.', { detail: { status: 'not-solid', body: gappy } });
       const cutBefore = model.removed?.bodies ?? [];
-      const next: ModelData = { ...model, mesh, bodies, bbox, volume, comM, proxy, removed: { bodies: [...new Set([...cutBefore, ...cut.cut])].sort((a, b) => a - b) } };
+      // The plane of this cut replaces an earlier one's: the first side is where the part hung last (§6.6).
+      const removed = { bodies: [...new Set([...cutBefore, ...cut.cut])].sort((a, b) => a - b), plane: { n: [plane.n[0], plane.n[1], plane.n[2]] as Vec3, d: plane.d } };
+      const next: ModelData = { ...model, mesh, bodies, bbox, volume, comM, proxy, removed };
       ctx.check();
       state = loadedState(next, props);
       return next;
