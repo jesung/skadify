@@ -1,6 +1,6 @@
 // Shared by the specs; not a spec itself.
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { binaryStl, inches } from '../test/fixtures/gen.ts';
+import { binaryStl, glbFile, inches } from '../test/fixtures/gen.ts';
 
 
 /**
@@ -379,4 +379,107 @@ export async function shot(page: Page, info: TestInfo, landing: string, state: s
   const phone = info.project.name === 'phone';
   if (!phone) await page.setViewportSize({ width: 1280, height: 800 });
   await page.screenshot({ path: `docs/launch/shots/${landing}/${state}-${phone ? 'phone' : 'desktop'}.png` });
+}
+
+/**
+ * Makes the geometry worker read `figure` as its `navigator.deviceMemory` (undefined: not reported, as Firefox and
+ * Safari), whatever the machine has: the memory rule (io/memory.ts) goes by it. The worker reads its own navigator,
+ * which an init script does not reach, so the built chunk is answered with one line in front of it, its own headers
+ * kept; the request is the page's own GET of its own file. To be called before the page is opened.
+ */
+export async function workerReports(page: Page, figure: number | undefined): Promise<void> {
+  await page.route('**/assets/geom.worker-*.js', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: `Object.defineProperty(navigator,'deviceMemory',{get:()=>${figure}});${await response.text()}` });
+  });
+}
+
+/** What the geometry worker reads as its device memory. */
+export async function workerMemory(page: Page): Promise<unknown> {
+  const worker = page.workers().find((w) => /geom\.worker/.test(w.url()));
+  if (!worker) throw new Error('no geometry worker');
+  return worker.evaluate(() => (navigator as { deviceMemory?: unknown }).deviceMemory);
+}
+
+/**
+ * Records, from now on, every request the page makes, as "METHOD origin": the memory rule's refusal and question send
+ * nothing, and a file opened anyway is read again from the user's own disk.
+ */
+export function requestsOf(page: Page): string[] {
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(`${r.method()} ${new URL(r.url()).origin}`));
+  return requests;
+}
+
+/**
+ * A GLB of one node with `EXT_mesh_gpu_instancing`: `copies` of its mesh, `step` metres apart along x. `mesh` is in
+ * glTF's frame (metres, Y up); with `vertices` it is one triangle on that many normalized-byte positions instead, a
+ * small file that asks for a great deal: 20,000 copies of 100,000 vertices are 2 × 10⁹ of them.
+ */
+export function instancedGlb(copies: number, step: number, mesh: { positions: Float32Array; indices: Uint32Array } | { vertices: number }): Uint8Array {
+  const quantized = 'vertices' in mesh;
+  const positions = quantized ? new Int8Array(3 * mesh.vertices) : mesh.positions;
+  if (quantized) positions.set([0, 0, 0, 127, 0, 0, 0, 127, 0]);
+  const indices = quantized ? Uint32Array.of(0, 1, 2) : mesh.indices;
+  const translations = new Float32Array(3 * copies);
+  for (let i = 0; i < copies; i++) translations[3 * i] = i * step;
+  const parts = [positions, indices, translations].map((part) => new Uint8Array(part.buffer, part.byteOffset, part.byteLength));
+  const offsets: number[] = [];
+  let length = 0;
+  for (const part of parts) {
+    offsets.push(length);
+    length += 4 * Math.ceil(part.length / 4);
+  }
+  const bin = new Uint8Array(length);
+  parts.forEach((part, i) => bin.set(part, offsets[i]));
+  return glbFile(
+    {
+      asset: { version: '2.0' },
+      extensionsUsed: ['EXT_mesh_gpu_instancing', ...(quantized ? ['KHR_mesh_quantization'] : [])],
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0, extensions: { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: 2 } } } }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+      accessors: [
+        { bufferView: 0, componentType: quantized ? 5120 : 5126, normalized: quantized, count: positions.length / 3, type: 'VEC3' },
+        { bufferView: 1, componentType: 5125, count: indices.length, type: 'SCALAR' },
+        { bufferView: 2, componentType: 5126, count: copies, type: 'VEC3' },
+      ],
+      bufferViews: parts.map((part, i) => ({ buffer: 0, byteOffset: offsets[i], byteLength: part.length })),
+      buffers: [{ byteLength: bin.length }],
+    },
+    bin,
+  );
+}
+
+/**
+ * A GLB of one indexed triangle on a sparse POSITION with no bufferView, declaring `vertices` of them: only its two
+ * entries are in the file, under 2 KB, and every other vertex is zero.
+ */
+export function sparseGlb(vertices: number): Uint8Array {
+  const bin = new Uint8Array(44);
+  const data = new DataView(bin.buffer);
+  [0, 1, 2].forEach((v, i) => data.setUint32(4 * i, v, true));
+  [1, 2].forEach((v, i) => data.setUint32(12 + 4 * i, v, true));
+  [0.1, 0, 0, 0, 0.1, 0].forEach((v, i) => data.setFloat32(20 + 4 * i, v, true));
+  return glbFile(
+    {
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+      accessors: [
+        { componentType: 5126, count: vertices, type: 'VEC3', sparse: { count: 2, indices: { bufferView: 1, componentType: 5125 }, values: { bufferView: 2 } } },
+        { bufferView: 0, componentType: 5125, count: 3, type: 'SCALAR' },
+      ],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: 12 },
+        { buffer: 0, byteOffset: 12, byteLength: 8 },
+        { buffer: 0, byteOffset: 20, byteLength: 24 },
+      ],
+      buffers: [{ byteLength: 44 }],
+    },
+    bin,
+  );
 }

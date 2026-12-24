@@ -1,11 +1,13 @@
-// PLY, ASCII and binary of either byte order (DESIGN §6.1): the `vertex` element's x, y, z and
-// the `face` element's index list, fanned. Every other element and property is skipped by its
-// declared size. Positions are the vertices in file order, indexed as written.
+// PLY, ASCII and binary of either byte order (DESIGN §6.1): the `vertex` element's x, y, z, the
+// `face` element's index list, fanned, and the `tristrips` element's, as strips. Every other
+// element and property is skipped by its declared size. Positions are the vertices in file order,
+// indexed as written, in one array of exactly their number, made once the rows are seen to fit the
+// bytes left; triangles are in file order, faces and strips alike. No vertex count is refused for
+// itself: the load's memory is estimated (io/memory.ts) and refused or asked about.
 import { PACE_EVERY, TEXT_PACE_EVERY, type Pace } from '../geom/pace';
 import {
   afterBom,
   dropTriangles,
-  floatBuilder,
   isSpace,
   matchesAt,
   newBody,
@@ -16,6 +18,8 @@ import {
   uintBuilder,
   type ParseResult,
 } from './common';
+import type { MemoryRule } from './limits';
+import { MEMORY, refuseOverMemory } from './memory';
 
 const LF = 0x0a;
 const CR = 0x0d;
@@ -37,6 +41,7 @@ const UINT32 = 5;
 const FLOAT32 = 6;
 const FLOAT64 = 7;
 const SIZE: readonly number[] = [1, 1, 2, 2, 4, 4, 4, 8];
+const SIGNED: readonly number[] = [INT8, INT16, INT32];
 const KIND = new Map<string, number>([
   ['char', INT8],
   ['int8', INT8],
@@ -55,7 +60,16 @@ const KIND = new Map<string, number>([
   ['double', FLOAT64],
   ['float64', FLOAT64],
 ]);
+/** 10⁰ to 10²²: each exact as a double. */
+const TENS: readonly number[] = Array.from({ length: 23 }, (_, power) => Number(`1e${power}`));
+/** The longest ASCII coordinate read from its bytes, and the largest power of ten it is scaled by. */
+const MAX_DIGITS = 40;
+const MAX_POWER = 66;
+/** Over the relative error of such a read: under 2⁻⁵² a digit past the fifteenth and a scaling step, 2⁻⁴⁷ in all. */
+const SLACK = 2 ** -44;
 const INDEX_LISTS: readonly string[] = ['vertex_indices', 'vertex_index'];
+/** In a strip's list of a signed type, the index that ends a run. */
+const RESTART = -1;
 
 type Format = 'ascii' | 'binary_little_endian' | 'binary_big_endian';
 
@@ -95,7 +109,12 @@ interface Source {
   where(): number;
 }
 
-export async function parsePly(bytes: Uint8Array, maxTriangles: number, pace: Pace): Promise<ParseResult> {
+export async function parsePly(
+  bytes: Uint8Array,
+  maxTriangles: number,
+  pace: Pace,
+  memory: MemoryRule = { bytes: MEMORY.floorBytes },
+): Promise<ParseResult> {
   const { format, elements, dataStart, lines } = readHeader(bytes);
   const ascii = format === 'ascii';
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -113,8 +132,7 @@ export async function parsePly(bytes: Uint8Array, maxTriangles: number, pace: Pa
   const due = (): boolean => (work++ & mask) === 0;
 
   // A bad vertex (a non-finite coordinate) is NaN, 0, 0 until the end, then 0, 0, 0.
-  let exact: Float32Array | null = null;
-  const grown = floatBuilder();
+  let positions = new Float32Array(0);
   let bad = 0;
   const indices = uintBuilder();
   let triangles = 0;
@@ -125,19 +143,18 @@ export async function parsePly(bytes: Uint8Array, maxTriangles: number, pace: Pa
   for (const element of elements) {
     const { properties, count } = element;
     const xyz = element.name === 'vertex' ? coordinatesOf(element) : null;
-    const indexList = element.name === 'face' ? indexListOf(element) : -1;
+    const strips = element.name === 'tristrips';
+    const indexList = element.name === 'face' || strips ? indexListOf(element) : -1;
     const rowSize = ascii ? null : fixedRowSize(properties);
-    // More vertices than the triangle limit could use are refused, once the file is seen to hold
-    // them: a row of three uchar is 3 bytes there and 12 as positions.
-    const maxVertices = xyz ? 3 * maxTriangles : Number.POSITIVE_INFINITY;
 
     if (rowSize !== null) {
       // Binary rows of one size: checked against the bytes left before anything is allocated.
       const total = count * rowSize;
       binary.need(total);
-      if (count > maxVertices) throw tooLarge({ vertices: count, limit: maxVertices });
       if (xyz) {
-        const positions = new Float32Array(3 * count);
+        // A row of three uchar is 3 bytes in the file and 12 as positions: the estimate counts them.
+        refuseOverMemory(memory, bytes.length, triangles, count);
+        positions = new Float32Array(3 * count);
         const starts = xyz.map((p) => offsetIn(properties, p));
         const kinds = xyz.map((p) => properties[p]?.kind ?? 0);
         for (let row = 0; row < count; row++) {
@@ -155,13 +172,19 @@ export async function parsePly(bytes: Uint8Array, maxTriangles: number, pace: Pa
             bad++;
           }
         }
-        exact = positions;
       }
       binary.offset += total;
       continue;
     }
     if (properties.length === 0) continue; // ASCII rows with no token: nothing to pass over
 
+    // The vertices' array is made only when the bytes left can hold the rows, each at its smallest. When they
+    // cannot, the rows are read and not kept: the load ends where its bytes run out, or at a bad token before.
+    let keep: Float32Array | null = null;
+    if (xyz && count * smallestRow(properties, ascii) - (ascii ? 1 : 0) <= bytes.length - (ascii ? text.offset : binary.offset)) {
+      refuseOverMemory(memory, bytes.length, triangles, count);
+      keep = positions = new Float32Array(3 * count);
+    }
     const point = [0, 0, 0];
     for (let row = 0; row < count; row++) {
       if (due()) await pace();
@@ -188,50 +211,62 @@ export async function parsePly(bytes: Uint8Array, maxTriangles: number, pace: Pa
         }
         // A declared count is no reason to loop: the items must be there.
         if (!ascii) binary.need(n * (SIZE[property.kind] ?? 0));
-        // An n-gon is fanned from its first vertex, as its indices are read.
+        // An n-gon is fanned from its first vertex, as its indices are read. A strip row is one or
+        // more runs: every three consecutive indices of a run are a triangle, the odd ones wound the
+        // other way (as glb.ts's mode 5), one that names a vertex twice included.
+        const restarts = strips && SIGNED.includes(property.kind);
         let [first, previous] = [0, 0];
+        // The indices read of this face, or of this run.
+        let run = 0;
         for (let k = 0; k < n; k++) {
           if (due()) await pace();
           const index = source.integer(property.kind);
+          if (index === RESTART && restarts) {
+            run = 0;
+            continue;
+          }
           if (index < 0) fail();
           if (index > maxIndex) {
             maxIndex = index;
             maxIndexAt = source.where();
           }
-          if (k === 0) first = index;
-          else if (k >= 2) {
+          if (run >= 2) {
             if (++triangles > maxTriangles) throw tooLarge({ limit: maxTriangles });
+            const odd = strips && (run & 1) === 1;
             indices.push(first);
-            indices.push(previous);
-            indices.push(index);
+            indices.push(odd ? index : previous);
+            indices.push(odd ? previous : index);
           }
+          if (strips) {
+            if (run >= 1) first = previous;
+          } else if (run === 0) first = index;
           previous = index;
+          run++;
         }
       }
-      if (row >= maxVertices) throw tooLarge({ vertices: row + 1, limit: maxVertices });
-      if (xyz) {
+      if (keep) {
         const [x = 0, y = 0, z = 0] = point;
         if (Number.isNaN(x) || Number.isNaN(y) || Number.isNaN(z)) {
           bad++;
-          grown.push(Number.NaN);
-          grown.push(0);
-          grown.push(0);
-        } else {
-          grown.push(x);
-          grown.push(y);
-          grown.push(z);
-        }
+          keep[3 * row] = Number.NaN;
+        } else keep.set(point, 3 * row);
       }
     }
+    // Not reached: rows that cannot fit run out of bytes above.
+    if (xyz && !keep) fail();
   }
 
-  const positions = exact ?? grown.finish();
   if (maxIndex >= positions.length / 3) throw parseFailed(located(maxIndexAt));
+  // With the file's final counts, before repair spends what the estimate counts for each triangle.
+  refuseOverMemory(memory, bytes.length, triangles, positions.length / 3);
   const body = newBody('Body 1', 0, triangles);
   let kept = indices.finish();
   if (bad > 0) {
     kept = dropTriangles(kept, [body], { has: (vertex) => Number.isNaN(positions[3 * vertex]) });
-    for (let i = 0; i < positions.length; i += 3) if (Number.isNaN(positions[i])) positions[i] = 0;
+    for (let i = 0; i < positions.length; i += 3) {
+      if (due()) await pace();
+      if (Number.isNaN(positions[i])) positions[i] = 0;
+    }
   }
   return { mesh: { positions, indices: kept }, bodies: [body], declaredUnit: null, scaleToMm: 1, nanDropped: triangles - body.triCount };
 }
@@ -323,7 +358,7 @@ function coordinatesOf(element: Element): number[] {
   });
 }
 
-/** The property of `face` that lists its vertices: a list of integers. */
+/** The property of `face` or `tristrips` that lists its vertices: a list of integers. */
 function indexListOf(element: Element): number {
   const p = element.properties.findIndex((property) => INDEX_LISTS.includes(property.name) && property.countKind !== -1);
   if (p === -1 || (element.properties[p]?.kind ?? FLOAT32) >= FLOAT32) throw parseFailed({ line: element.line });
@@ -334,6 +369,13 @@ function indexListOf(element: Element): number {
 function fixedRowSize(properties: Property[]): number | null {
   if (properties.some((property) => property.countKind !== -1)) return null;
   return offsetIn(properties, properties.length);
+}
+
+/** The fewest bytes a row can take: in ASCII two a token (a list's count alone), in binary the scalars and each list's count. */
+function smallestRow(properties: Property[], ascii: boolean): number {
+  let size = 0;
+  for (const { kind, countKind } of properties) size += ascii ? 2 : (SIZE[countKind === -1 ? kind : countKind] ?? 0);
+  return size;
 }
 
 /** The offset of property `p` in a row of scalars. */
@@ -416,6 +458,10 @@ class Tokens implements Source {
   /** The current token, [start, end), and its line. */
   private start = 0;
   private end: number;
+  /** The offset after the last token read. */
+  get offset(): number {
+    return this.end;
+  }
   private line: number;
   private readonly bytes: Uint8Array;
 
@@ -447,12 +493,65 @@ class Tokens implements Source {
     this.next();
   }
 
+  /**
+   * A decimal is read from its bytes, with no string made (a string a token cost a 30 M-vertex file
+   * 0.1 GB of peak and most of its time). Up to 15 digits are an exact integer and a power of ten
+   * up to 10²² is exact, so their one multiplication or division rounds as Number() does, inside
+   * the float32 range. A longer token is read to within SLACK and is the float32 both ends of that
+   * round to: the float32 of what Number() gives. Any other token (the two ends differ, over 40
+   * digits, a power past 66, inf, nan, or no number) goes through readCoordinate.
+   */
   coordinate(): number {
     this.next();
-    return readCoordinate(textOf(this.bytes, this.start, this.end), { line: this.line });
+    const { bytes, end } = this;
+    let i = this.start;
+    const negative = bytes[i] === 0x2d;
+    if (negative || bytes[i] === 0x2b) i++;
+    let value = 0;
+    let digits = 0;
+    // The digits after the point; −1 before one.
+    let decimals = -1;
+    for (; i < end && digits <= MAX_DIGITS; i++) {
+      const byte = bytes[i] ?? 0;
+      if (byte >= 0x30 && byte <= 0x39) {
+        value = 10 * value + (byte - 0x30);
+        digits++;
+        if (decimals !== -1) decimals++;
+      } else if (byte === 0x2e && decimals === -1) decimals = 0;
+      else break;
+    }
+    let power = decimals === -1 ? 0 : -decimals;
+    if (digits > 0 && i < end && ((bytes[i] ?? 0) | 0x20) === 0x65) {
+      let at = i + 1;
+      const down = bytes[at] === 0x2d;
+      if (down || bytes[at] === 0x2b) at++;
+      let exponent = 0;
+      const from = at;
+      for (; at < end && at - from < 3; at++) {
+        const digit = (bytes[at] ?? 0) - 0x30;
+        if (digit < 0 || digit > 9) break;
+        exponent = 10 * exponent + digit;
+      }
+      if (at === end && at > from) {
+        power += down ? -exponent : exponent;
+        i = end;
+      }
+    }
+    if (i === end && digits > 0 && digits <= MAX_DIGITS && power >= -MAX_POWER && power <= MAX_POWER) {
+      const exact = digits <= 15 && power >= -22 && power <= 22;
+      for (let left = power; left > 0; left -= 22) value *= TENS[Math.min(left, 22)] ?? 1;
+      for (let left = -power; left > 0; left -= 22) value /= TENS[Math.min(left, 22)] ?? 1;
+      if (exact) return negative ? -value : value;
+      const low = Math.fround(value * (1 - SLACK));
+      if (low === Math.fround(value * (1 + SLACK))) {
+        if (!Number.isFinite(low)) return Number.NaN;
+        return negative ? -low : low;
+      }
+    }
+    return readCoordinate(textOf(bytes, this.start, end), { line: this.line });
   }
 
-  /** A decimal integer of magnitude below 2³²; -1 for a negative one. */
+  /** A decimal integer of magnitude below 2³², negative as written (−0 is 0). */
   integer(): number {
     this.next();
     const { bytes, end } = this;
@@ -467,7 +566,7 @@ class Tokens implements Source {
       value = 10 * value + digit;
       if (value > MAX_UINT32) throw parseFailed({ line: this.line });
     }
-    return negative && value > 0 ? -1 : value;
+    return negative && value > 0 ? -value : value;
   }
 
   where(): number {

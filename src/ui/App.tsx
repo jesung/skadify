@@ -327,7 +327,19 @@ export function App() {
           )}
           {phase === 'error' && error && !f3d && (
             <div class="stage-banners">
-              <Banner tone="danger" {...describeError(error)} testId="load-error" onDismiss={dismissError} />
+              <Banner
+                tone="danger"
+                {...describeError(error)}
+                testId="load-error"
+                {...(error.detail?.yes
+                  ? {
+                      actions: [
+                        { label: `${error.detail.yes}`, testId: 'load-anyway', onClick: () => controller.openAnyway() },
+                        { label: `${error.detail.no}`, testId: 'load-not', onClick: dismissError },
+                      ],
+                    }
+                  : { onDismiss: dismissError })}
+              />
             </div>
           )}
           {engine === 'failed' && (

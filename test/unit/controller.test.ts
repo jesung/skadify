@@ -371,6 +371,145 @@ describe('app/controller', () => {
     expect(store.get()).toMatchObject({ phase: 'error', busy: null, error: { code: 'internal', message: 'boom' } });
   });
 
+  describe('the memory question', () => {
+    const question = (): AppError => new AppError('too-large', 'This model may need about 5.4 GB.', { detail: { memory: 5_360_000_000, say: 'Open it anyway?', yes: 'Open anyway', no: 'Don’t open' } });
+    const refusal = (): AppError => new AppError('too-large', 'This model needs about 5.4 GB.', { detail: { memory: 5_360_000_000, say: 'Export it with less detail.' } });
+    /** A load of `file` answered with `error`. */
+    const answered = async ({ client, controller }: ReturnType<typeof setup>, file: ReturnType<typeof fakeFile>, error: AppError): Promise<void> => {
+      const done = controller.loadFile(file);
+      await flush();
+      client.calls.at(-1)?.reject(error);
+      await done;
+    };
+
+    it('ends a load answered with the question as an error, the model before kept; Open anyway reads the file again and sends the override', async () => {
+      const good = fakeModel();
+      const all = setup(withModel(good));
+      const { store, client, controller } = all;
+      const file = fakeFile('big.glb');
+      await answered(all, file, question());
+      expect(store.get()).toMatchObject({ phase: 'error', busy: null, model: good, fileName: 'good.stl', error: question().toJSON() });
+      expect(client.nth(0).args).toEqual({ file: file.buffer, name: 'big.glb' });
+      expect(client.nth(0).args).not.toMatchObject({ anyway: true });
+      expect(file.reads).toBe(1);
+
+      controller.openAnyway();
+      expect(store.get()).toMatchObject({ phase: 'loading', error: null, model: good });
+      await flush();
+      expect(file.reads).toBe(2);
+      // session.load, the resync after its failure, then the second load.
+      const again = client.calls.at(-1);
+      expect(again?.op).toBe('session.load');
+      expect(again?.args).toEqual({ file: file.buffer, name: 'big.glb', anyway: true });
+      expect(again?.options.transfer?.[0]).toBe(file.buffer);
+      // A second press has nothing to open.
+      const sent = client.calls.length;
+      controller.openAnyway();
+      await flush();
+      expect(client.calls).toHaveLength(sent);
+      expect(file.reads).toBe(2);
+
+      const model = fakeModel();
+      again?.resolve(model);
+      await flush();
+      expect(store.get()).toMatchObject({ phase: 'ready', error: null, model, fileName: 'big.glb' });
+    });
+
+    it('lets go of the file on Don’t open, on another load and on a refusal, and asks again for the same file', async () => {
+      const all = setup();
+      const { store, client, controller } = all;
+      const file = fakeFile('big.glb');
+      const nothingSent = async (): Promise<void> => {
+        const loads = (): number => client.calls.filter((c) => c.op === 'session.load').length;
+        const [sent, reads] = [loads(), file.reads];
+        controller.openAnyway();
+        await flush();
+        expect(loads()).toBe(sent);
+        expect(file.reads).toBe(reads);
+      };
+      await nothingSent(); // no question yet
+
+      await answered(all, file, question());
+      controller.dismissError();
+      expect(store.get()).toEqual(initialState);
+      await nothingSent();
+
+      // Another file's load, refused without a question.
+      await answered(all, file, question());
+      await answered(all, fakeFile('other.glb'), refusal());
+      expect(store.get().error?.detail).not.toHaveProperty('yes');
+      await nothingSent();
+
+      // The same file again: asked again. Opened anyway, the file is let go of: an error of that load keeps none.
+      await answered(all, file, question());
+      controller.openAnyway();
+      await flush();
+      expect(client.calls.at(-1)?.args).toMatchObject({ name: 'big.glb', anyway: true });
+      client.calls.at(-1)?.reject(refusal());
+      await flush();
+      await nothingSent();
+
+      // Another file's load that succeeds.
+      await answered(all, file, question());
+      const other = controller.loadFile(fakeFile('slab.stl'));
+      await flush();
+      client.calls.at(-1)?.resolve(fakeModel());
+      await other;
+      await nothingSent();
+    });
+
+    it('keeps no file for a question answered to a load that another has superseded', async () => {
+      const { store, client, controller } = setup();
+      const big = fakeFile('big.glb');
+      const first = controller.loadFile(big);
+      await flush();
+      const second = controller.loadFile(fakeFile('b.stl'));
+      client.nth(0).reject(question());
+      await flush();
+      const model = fakeModel();
+      client.nth(1).resolve(model);
+      await Promise.all([first, second]);
+      expect(store.get()).toMatchObject({ phase: 'ready', model, fileName: 'b.stl' });
+      controller.openAnyway();
+      await flush();
+      expect(client.calls.filter((c) => c.op === 'session.load')).toHaveLength(2);
+      expect(big.reads).toBe(1);
+    });
+
+    it('cancelling the second load ends as cancelling any load, and nothing is asked again', async () => {
+      const good = fakeModel();
+      const all = setup(withModel(good));
+      const { store, client, controller } = all;
+      const file = fakeFile('big.glb');
+      await answered(all, file, question());
+      controller.openAnyway();
+      await flush();
+      const again = client.calls.at(-1);
+      controller.cancel();
+      expect(again?.options.signal?.aborted).toBe(true);
+      again?.reject(cancelled());
+      await flush();
+      expect(store.get()).toMatchObject({ phase: 'ready', error: null, model: good, fileName: 'good.stl' });
+      const reads = file.reads;
+      controller.openAnyway();
+      await flush();
+      expect(file.reads).toBe(reads);
+    });
+
+    it('a file that cannot be read a second time ends in parse-failed', async () => {
+      const all = setup();
+      const { store, client, controller } = all;
+      const file = fakeFile('big.glb');
+      await answered(all, file, question());
+      file.arrayBuffer = () => Promise.reject(new DOMException('gone', 'NotReadableError'));
+      controller.openAnyway();
+      await flush();
+      expect(store.get()).toMatchObject({ phase: 'error', error: { code: 'parse-failed', detail: { reason: 'read' } } });
+      expect(store.get().error?.detail).not.toHaveProperty('yes');
+      expect(client.calls.filter((c) => c.op === 'session.load')).toHaveLength(1);
+    });
+  });
+
   it('dismissing an error returns to the model loaded before', async () => {
     const good = fakeModel();
     const { store, client, controller } = setup(withModel(good));

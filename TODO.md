@@ -84,10 +84,37 @@ Ordered, top item next, one line per item. Each landing's files and acceptance a
   - The owner's result goes into `docs/research/print-log.md` and the tuned defaults into §7.2.2 either way.
 - L6 — CAD formats: STEP, IGES, BREP via lazy OCCT; "Load everything now" and privacy Flow C. (PLY and GLB landed ahead of it as L6a, §13.)
   - `.gltf` (JSON with external buffers) and `data:` URI buffers, in `.gltf` and GLB: a single dropped file cannot carry its `.bin`, so `.gltf` is `unsupported-format` and a GLB bufferView on a buffer with a `uri` is `parse-failed`; nothing is ever fetched. Reading `.gltf` needs a multi-file drop.
-  - PLY `tristrips` elements: skipped today, so a file of strips only answers `empty-model`.
-  - GLB sparse accessors (on POSITION or indices: `parse-failed` today).
-  - GLB morph targets and skinning: the mesh is read in its bind pose, without saying so.
-  - GLB `EXT_mesh_gpu_instancing`: the instances are not read; the mesh appears once per node.
+  - GLB: a sparse index accessor (`parse-failed` today; a sparse `POSITION` or instancing attribute is read since L6b1).
+  - GLB morph targets and skinning: the mesh is read in its bind pose, without saying so (L6b2 says so).
+  - L6b — PLY and GLB: nothing dropped unsaid, and no fixed vertex limit (owner, 2026-12-24: "We shouldnt drop geometry"; "Refuse on expected out of memory scenarios with some buffer"; "Ask 'open anyway?' when the device reports the maximum"). Three landings, all before any release (reading PLY and GLB is itself unreleased):
+    - L6b1 (landed, §13, §4.5): PLY `tristrips`, GLB `EXT_mesh_gpu_instancing` and sparse `POSITION` data are read; the vertex cap is gone from both readers; the memory rule refuses (the browser reports 2 to 16) or asks "open anyway?" (it reports 32, or nothing) over the estimate (`io/memory.ts`). It left `index.html` 103 B of its 70,000.
+    - L6b1p (next) — cut PLY polygons with an inward corner. A PLY face of four or more corners is fanned from its first index (`io/ply.ts`); for a face with an inward corner, quads included, the fan covers the wrong surface, and nothing tells the user (a known wrong-surface case the audit found; L6b1 made it neither better nor worse). A new `src/io/polygon.ts` (ear clipping), a paced pass in `ply.ts` after the range check and before `dropTriangles`, so each face is still where it was written; its tests and a recorded cut time. Its own owner question: no cap on a polygon's size means no bound on the time one takes.
+    - L6b2 — say what is not read, refuse by name. It adds first-load words and has its own Step 0.
+      - A notes channel: `ParseResult.notes` through `ModelData` to the Model step's "What skadify changed" list (`ui/steps/ModelStep.tsx`, `app/copy/spacing.ts`).
+      - Notes: PLY face rows of fewer than three indices; GLB point and line primitives; another scene with meshes of its own; a rig or animation, read in its rest pose; polygons L6b1p leaves as a fan; the `nanDropped` line, which counts triangles and says "corners"; strip stitch triangles, which repair reports as the model's own triangles "with no area".
+      - Skinning and morph targets: the default is to say so and to apply the spec's rule that a skinned mesh ignores its own node transform, full skinning and non-zero morph weights staying queued. The owner may ask for both instead.
+      - Refusals of their own: points or lines but no surface (today `empty-model`); an unknown required glTF extension, by name (`extensionsRequired` is searched only for Draco and meshopt); external buffers; a sparse index accessor; more vertices than 32-bit indices can name, which L6b1 refuses with the memory sentence ("can only count on about 9.0 GB here", on a device where a smaller file over 9.0 GB is asked about).
+      - Wording: `too-large` by cause (bodies, GLB JSON bytes, 3MF's limits; `detail.bytes` means two things today); `out-of-memory`'s "for that step" on a load, which an "open anyway" now reaches.
+    - Queued from L6b1 (its plan's "Not in this landing"):
+      - Opening unasked above 9.09 GB of estimate where 32 is reported, once a machine of 24 GiB or more can record rows over 9 GB (`recorded.memoryEstimate`): nothing over a 9.2 GB peak has been measured, so 32 counts as 16 and is asked.
+      - A load that does not succeed (a refusal, "Don't open", any error) putting an open part's layouts back as a cancel does (owner decision 61 does it for a cancel): they are cleared when the new file starts loading and found again from the Placement step. Measured for "Don't open" and a cancelled "open anyway" alone: 54 B more of the first load.
+      - Where focus goes when a stage banner's button is pressed: it falls to the page's body today, for Dismiss too.
+      - The status strip reads "ERROR:" before a question's first line.
+      - A load started from the Board step shows no Reading card and no Cancel in view (today, for every load).
+      - The question's `File` handle is kept, unused, when the question is closed by something other than its buttons or a load (`retry()`, another error taking its place), until the next load, the next Dismiss or a reload.
+      - The memory rule does not count what the worker already holds (the model open before, the WASM heap an earlier load grew, below), nor the file's second read by "Open anyway" (up to 400 MB): the number in the sentence and the question is a first load's.
+      - A GLB accessor with neither a bufferView nor `sparse` (all zeros by the format) is `parse-failed`.
+      - OBJ n-gons fanned (`io/obj.ts`), OBJ `l`, `p` and free-form geometry ignored; 3MF object `type`, `printable`, slicer modifier parts; STL's merged `solid` blocks: none of it said.
+      - The memory rule for STL, OBJ and 3MF, and 3MF's vertex cap (`io/threemf/read.ts`, 3 × the triangle limit).
+      - Float64 coordinates narrowed to float32 without recentring.
+      - A size question for a GLB written in mm but declared in metres.
+      - Draco and meshopt (`compressed-glb` today).
+      - §9.9's soft warning by `deviceMemory` is not built; L6b1 did not touch it.
+      - Not to be built as it stands: telling the user on the next visit that the last file closed the tab. It would mean storing something about a load, and nothing is stored.
+      - A large machine in a Chrome that reports at most 8 is held to 3.6 GB and refused, not asked (older versions; not probed): a limit the owner did not ask for, stated in the release note.
+      - An ASCII PLY whose every coordinate still goes through a string (over 40 digits, a power of ten past 66, `inf` or `nan` words) has no measured row: before `io/ply.ts` read coordinates from the bytes, files read that way peaked up to 14.8 % over the estimate, past the 10 % buffer. Such a file estimates far under every device's figure (an ASCII PLY of 400 MB with no triangle is 1.7 GB at most).
+      - The ASCII STL and OBJ readers make a string for every coordinate (`readCoordinate(textOf(…))`, `io/stl.ts`, `io/obj.ts`), as the PLY reader did until L6b1: about 0.1 GB of peak and most of the reading time on a large file. Neither is under the memory rule.
+      - A PLY refused by a rule smaller than any real one is refused at its vertices, before its faces are read, with the triangles read so far in the sentence's number; no real budget (3.8 GB or more) can refuse there when the vertices come first.
   - Licence audit of the libraries compiled into `manifold.wasm` (Clipper2, BSL-1.0 expected), with the OCCT LGPL material.
   - The f3d-archive action names STEP (best) again (§1.3).
   - The unsupported-format action names every format L6 makes readable (it names STL, 3MF, OBJ, PLY and GLB until then).

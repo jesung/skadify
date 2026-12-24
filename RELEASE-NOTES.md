@@ -3,7 +3,14 @@
 ## Unreleased
 
 - **Your part**: reads PLY and GLB files too, next to STL, 3MF and OBJ. A GLB compressed with Draco or meshopt is not
-  read: export it again without compression.
+  read: export it again without compression. PLY triangle strips, and GLB copies (instancing) and sparse position
+  data, are now read. The separate limit on the number of points in a PLY or GLB is gone; the limits of 400 MB and 5
+  million triangles stay. Instead, skadify estimates how much memory a PLY or GLB inside those limits needs to open,
+  going by what the browser reports about the device. Where the browser reports 16 GB or less and the estimate is over
+  what skadify can count on, the file is refused and the message says how much; this includes some files that would
+  fit, for instance in an older Chrome on a large machine. Where the browser reports the most it can (24 GB or more),
+  or nothing at all (Firefox, Safari), skadify asks instead: it says about how much memory the file may need and that
+  the browser may close the tab without a message if the device has less, and opens the file if you choose to.
 - **Board thickness** (SKÅDIS): for a board that is not the usual 5 mm, set its thickness, from 3 to 6 mm, under
   "Hooks too tight or loose" on the download card, below Spacing. The hooks are built to reach that far behind the
   board, and the fit test downloaded there is built for it too. The value you type or slide to is used only when you

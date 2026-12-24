@@ -37,8 +37,8 @@ export async function loadModel(
   let parsed: ParseResult;
   if (format === 'stl') parsed = await parseStl(bytes, limits.maxTriangles, pace);
   else if (format === 'obj') parsed = await parseObj(bytes, limits.maxTriangles, pace);
-  else if (format === 'ply') parsed = await parsePly(bytes, limits.maxTriangles, pace);
-  else if (format === 'glb') parsed = await parseGlb(bytes, limits.maxTriangles, pace);
+  else if (format === 'ply') parsed = await parsePly(bytes, limits.maxTriangles, pace, limits.memory);
+  else if (format === 'glb') parsed = await parseGlb(bytes, limits.maxTriangles, pace, limits.memory);
   else parsed = await parse3mf(bytes, limits, pace);
   await tick();
 

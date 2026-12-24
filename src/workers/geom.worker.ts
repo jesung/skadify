@@ -1,5 +1,6 @@
 import '../lockdown';
 import { manifold } from '../geom/manifoldBridge';
+import { memoryBudget } from '../io/memory';
 import { PROBE_URL, refused } from '../probe';
 import type { GeomOps } from '../rpc/protocol';
 import { serve } from '../rpc/server';
@@ -7,7 +8,8 @@ import { createSession } from './session';
 
 // With both the DOM and WebWorker libs loaded, `self` is typed as a Window.
 const scope = self as unknown as DedicatedWorkerGlobalScope;
-const session = createSession();
+// The device's memory as its browser reports it (Chromium only), read once; nothing is stored or sent.
+const session = createSession({ memory: memoryBudget((scope.navigator as { deviceMemory?: unknown }).deviceMemory) });
 
 serve<GeomOps>(scope, {
   'session.load': session.load,

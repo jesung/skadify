@@ -1,12 +1,17 @@
 // Binary glTF 2.0 (DESIGN §6.1): the JSON chunk and the BIN chunk, the triangles of every mesh the
 // scene's nodes reach, each node's world transform baked in, then the model frame of §5 (Z up,
-// mm). One body per mesh-bearing node. Only the file's own BIN chunk is read: a buffer with a
-// `uri` is refused, never fetched. Materials, skins, morph targets and animations are not applied.
+// mm). One body per mesh-bearing node, holding every copy `EXT_mesh_gpu_instancing` gives it.
+// Sparse accessors are read in place. Triangles and vertices are counted, every copy included, and
+// the load's memory estimated (io/memory.ts) before any output array exists. Only the file's own
+// BIN chunk is read: a buffer with a `uri` is refused, never fetched. Materials, skins, morph
+// targets and animations are not applied.
 import { det3, fromBasis, multiply, transformPoints } from '../geom/mat4';
 import { PACE_EVERY, type Pace } from '../geom/pace';
 import type { Body, Mat4, Vec3 } from '../geom/types';
 import { AppError } from '../rpc/protocol';
 import { dropTriangles, matchesAt, MAX_BODIES, meshWithBodies, newBody, parseFailed, textOf, tooLarge, type ParseResult } from './common';
+import type { MemoryRule } from './limits';
+import { MEMORY, refuseOverMemory } from './memory';
 
 const HEADER_BYTES = 12;
 const CHUNK_HEADER_BYTES = 8;
@@ -15,6 +20,7 @@ const JSON_CHUNK = 0x4e4f534a;
 const BIN_CHUNK = 0x004e4942;
 const MAX_JSON_BYTES = 64_000_000;
 const DRACO = 'KHR_draco_mesh_compression';
+const INSTANCING = 'EXT_mesh_gpu_instancing';
 const MESHOPT = 'EXT_meshopt_compression';
 // Accessor component types.
 const BYTE = 5120;
@@ -26,6 +32,10 @@ const FLOAT = 5126;
 const COMPONENT_BYTES = new Map([[BYTE, 1], [UBYTE, 1], [SHORT, 2], [USHORT, 2], [UINT, 4], [FLOAT, 4]]);
 const POSITION_TYPES: readonly number[] = [FLOAT, BYTE, UBYTE, SHORT, USHORT];
 const INDEX_TYPES: readonly number[] = [UBYTE, USHORT, UINT];
+const FLOAT_ONLY: readonly number[] = [FLOAT];
+/** An instance's rotation: float, or a normalized byte or short. */
+const ROTATION_TYPES: readonly number[] = [FLOAT, BYTE, SHORT];
+const COMPONENTS: Readonly<Record<string, number>> = { SCALAR: 1, VEC3: 3, VEC4: 4 };
 /** The largest `byteStride` glTF allows. */
 const MAX_STRIDE = 252;
 const TRIANGLES = 4;
@@ -37,13 +47,33 @@ const IDENTITY = fromBasis([1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 0]);
 
 type Json = Record<string, unknown>;
 
-/** An accessor's elements in the file: element i is at `offset + i · stride` of the whole file. */
+/**
+ * An accessor's elements in the file: element i is at `offset + i · stride` of the whole file, or,
+ * with no bufferView (`offset` −1), all zeros; then the elements `sparse` names take its values.
+ */
 interface View {
   offset: number;
   stride: number;
   count: number;
   componentType: number;
   normalized: boolean;
+  sparse: Sparse | null;
+}
+
+/** A sparse accessor's replacements, both packed: entry k's element index and its value. */
+interface Sparse {
+  count: number;
+  indices: number;
+  indexType: number;
+  values: number;
+}
+
+/** A node's `EXT_mesh_gpu_instancing` attributes: copy i is at T(i) · R(i) · S(i) under the node. */
+interface Copies {
+  count: number;
+  translation: View | null;
+  rotation: View | null;
+  scale: View | null;
 }
 
 interface Primitive {
@@ -66,9 +96,11 @@ interface MeshPlan {
 
 interface Instance {
   name: string;
-  /** Mesh coordinates to the model frame in mm. */
+  /** The node's coordinates to the model frame in mm. */
   toModel: Mat4;
   plan: MeshPlan;
+  /** Null for the one copy at the node itself. */
+  copies: Copies | null;
 }
 
 function compressed(): AppError {
@@ -121,6 +153,11 @@ function localMatrix(node: Json): Mat4 | null {
   const r = numbersOf(node['rotation'], 4);
   const s = numbersOf(node['scale'], 3);
   if (!t && !r && !s) return null;
+  return trs(t, r, s);
+}
+
+/** T · R · S of a translation, a quaternion (x, y, z, w) and a scale; one that is absent is the identity. */
+function trs(t: ArrayLike<number> | undefined, r: ArrayLike<number> | undefined, s: ArrayLike<number> | undefined): Mat4 {
   let [x, y, z, w] = [r?.[0] ?? 0, r?.[1] ?? 0, r?.[2] ?? 0, r?.[3] ?? 1];
   // The rotation matrix below is a rotation only for a unit quaternion.
   const length = Math.hypot(x, y, z, w);
@@ -153,6 +190,48 @@ function componentReader(data: DataView, componentType: number, normalized: bool
   }
 }
 
+/**
+ * The accessor's elements in order, `width` components each: `fill(first, n, out)` writes elements
+ * [first, first + n) to the start of `out`. Calls must go forward from element 0, the cursor over
+ * the sparse indices moving with them; a sparse index that does not rise, or is not below the
+ * count, fails where it is read.
+ */
+function elementsOf(data: DataView, view: View, width: number): (first: number, n: number, out: Float64Array) => void {
+  const read = componentReader(data, view.componentType, view.normalized);
+  const componentBytes = COMPONENT_BYTES.get(view.componentType) ?? 0;
+  const { sparse } = view;
+  const readIndex = componentReader(data, sparse?.indexType ?? UINT, false);
+  const indexBytes = COMPONENT_BYTES.get(sparse?.indexType ?? UINT) ?? 0;
+  // The entry the cursor is at, and the element it names: none once the entries are used up.
+  let cursor = -1;
+  let next = -1;
+  const advance = (): void => {
+    if (!sparse || ++cursor >= sparse.count) {
+      next = Number.POSITIVE_INFINITY;
+      return;
+    }
+    const at = sparse.indices + cursor * indexBytes;
+    const index = readIndex(at);
+    if (index <= next || index >= view.count) throw parseFailed({ offset: at });
+    next = index;
+  };
+  advance();
+  return (first, n, out) => {
+    if (view.offset < 0) out.fill(0, 0, width * n);
+    else {
+      for (let i = 0; i < n; i++) {
+        const at = view.offset + (first + i) * view.stride;
+        for (let k = 0; k < width; k++) out[width * i + k] = read(at + k * componentBytes);
+      }
+    }
+    while (sparse && next < first + n) {
+      const at = sparse.values + cursor * width * componentBytes;
+      for (let k = 0; k < width; k++) out[width * (next - first) + k] = read(at + k * componentBytes);
+      advance();
+    }
+  };
+}
+
 /** The JSON and the BIN chunk's range, with the accessors and meshes resolved so far. */
 class Gltf {
   readonly nodes: unknown[];
@@ -176,37 +255,72 @@ class Gltf {
     this.binLength = binLength;
   }
 
+  /** The bufferView's range in the BIN chunk, checked against it, and its `byteStride` as written. */
+  private bufferView(index: unknown): { offset: number; length: number; stride: unknown } {
+    const bufferView = objectOf(this.bufferViews[integerOf(index, this.bufferViews.length)]);
+    // Before the buffer check: a meshopt fallback buffer is one this reader refuses, and the file is compressed.
+    if (hasExtension(bufferView, MESHOPT)) throw compressed();
+    // Buffer 0 without a uri is the BIN chunk; any other buffer's data is outside the file.
+    if (integerOf(bufferView['buffer'], this.buffers.length) !== 0 || this.binLength < 0) throw parseFailed();
+    if (objectOf(this.buffers[0])['uri'] !== undefined) throw parseFailed();
+    const offset = bufferView['byteOffset'] === undefined ? 0 : integerOf(bufferView['byteOffset']);
+    const length = integerOf(bufferView['byteLength']);
+    if (offset + length > this.binLength) throw parseFailed();
+    return { offset, length, stride: bufferView['byteStride'] };
+  }
+
+  /** `count` packed entries of `entryBytes` in a sparse accessor's `indices` or `values`: their offset in the file. */
+  private sparseRange(part: unknown, count: number, entryBytes: number): number {
+    const { bufferView, byteOffset } = objectOf(part);
+    const range = this.bufferView(bufferView);
+    if (range.stride !== undefined) throw parseFailed();
+    const offset = byteOffset === undefined ? 0 : integerOf(byteOffset);
+    if (offset + count * entryBytes > range.length) throw parseFailed();
+    return this.binStart + range.offset + offset;
+  }
+
   /**
    * The accessor's range, checked against the BIN chunk. `draco` is whether the primitive carries
    * the Draco extension: its accessors then have no bufferView, the data being in the extension.
+   * `sparse` is whether a sparse accessor is read here; with it the accessor may have no bufferView.
    */
-  private view(index: unknown, type: string, componentTypes: readonly number[], draco: boolean): View {
+  view(index: unknown, type: string, componentTypes: readonly number[], draco: boolean, sparse: boolean): View {
     const accessor = objectOf(this.accessors[integerOf(index, this.accessors.length)]);
-    if (accessor['bufferView'] === undefined) throw draco ? compressed() : parseFailed();
-    if (accessor['sparse'] !== undefined) throw parseFailed();
+    if (accessor['bufferView'] === undefined && (draco || accessor['sparse'] === undefined)) throw draco ? compressed() : parseFailed();
+    if (accessor['sparse'] !== undefined && !sparse) throw parseFailed();
     const componentType = accessor['componentType'];
     if (accessor['type'] !== type || typeof componentType !== 'number' || !componentTypes.includes(componentType)) throw parseFailed();
     // A null is not an absent property: only undefined takes a default.
     const normalized = accessor['normalized'] === undefined ? false : accessor['normalized'];
     if (typeof normalized !== 'boolean') throw parseFailed();
     const count = integerOf(accessor['count']);
-    const accessorOffset = accessor['byteOffset'] === undefined ? 0 : integerOf(accessor['byteOffset']);
+    const elementBytes = (COMPONENT_BYTES.get(componentType) ?? 0) * (COMPONENTS[type] ?? 1);
 
-    const bufferView = objectOf(this.bufferViews[integerOf(accessor['bufferView'], this.bufferViews.length)]);
-    // Before the buffer check: a meshopt fallback buffer is one this reader refuses, and the file is compressed.
-    if (hasExtension(bufferView, MESHOPT)) throw compressed();
-    // Buffer 0 without a uri is the BIN chunk; any other buffer's data is outside the file.
-    if (integerOf(bufferView['buffer'], this.buffers.length) !== 0 || this.binLength < 0) throw parseFailed();
-    if (objectOf(this.buffers[0])['uri'] !== undefined) throw parseFailed();
-    const viewOffset = bufferView['byteOffset'] === undefined ? 0 : integerOf(bufferView['byteOffset']);
-    const viewLength = integerOf(bufferView['byteLength']);
-    if (viewOffset + viewLength > this.binLength) throw parseFailed();
-    const elementBytes = (COMPONENT_BYTES.get(componentType) ?? 0) * (type === 'VEC3' ? 3 : 1);
-    const stride = bufferView['byteStride'] === undefined ? elementBytes : integerOf(bufferView['byteStride'], MAX_STRIDE + 1);
-    if (stride < elementBytes) throw parseFailed();
-    // The products and sums are exact or far over any file's length.
-    if (count > 0 && accessorOffset + stride * (count - 1) + elementBytes > viewLength) throw parseFailed();
-    return { offset: this.binStart + viewOffset + accessorOffset, stride, count, componentType, normalized };
+    let [offset, stride] = [-1, elementBytes];
+    if (accessor['bufferView'] !== undefined) {
+      const accessorOffset = accessor['byteOffset'] === undefined ? 0 : integerOf(accessor['byteOffset']);
+      const range = this.bufferView(accessor['bufferView']);
+      if (range.stride !== undefined) stride = integerOf(range.stride, MAX_STRIDE + 1);
+      if (stride < elementBytes) throw parseFailed();
+      // The products and sums are exact or far over any file's length.
+      if (count > 0 && accessorOffset + stride * (count - 1) + elementBytes > range.length) throw parseFailed();
+      offset = this.binStart + range.offset + accessorOffset;
+    }
+    if (accessor['sparse'] === undefined) return { offset, stride, count, componentType, normalized, sparse: null };
+
+    // Only the entries are in the file: with no bufferView nothing stands behind `count` (the caller counts it).
+    const part = objectOf(accessor['sparse']);
+    const entries = integerOf(part['count'], count + 1);
+    const indexType = objectOf(part['indices'])['componentType'];
+    if (typeof indexType !== 'number' || !INDEX_TYPES.includes(indexType)) throw parseFailed();
+    const indices = this.sparseRange(part['indices'], entries, COMPONENT_BYTES.get(indexType) ?? 0);
+    const values = this.sparseRange(part['values'], entries, elementBytes);
+    return { offset, stride, count, componentType, normalized, sparse: { count: entries, indices, indexType, values } };
+  }
+
+  /** The `count` of any accessor, whatever it holds. */
+  countOf(index: unknown): number {
+    return integerOf(objectOf(this.accessors[integerOf(index, this.accessors.length)])['count']);
   }
 
   /** The mesh's plan, made on its first use: every node instancing it shares the work. */
@@ -230,10 +344,10 @@ class Gltf {
       const accessor = integerOf(attributes['POSITION'], this.accessors.length);
       let position = this.positionViews.get(accessor);
       if (!position) {
-        position = this.view(accessor, 'VEC3', POSITION_TYPES, draco);
+        position = this.view(accessor, 'VEC3', POSITION_TYPES, draco, true);
         this.positionViews.set(accessor, position);
       }
-      const indices = primitive['indices'] === undefined ? null : this.view(primitive['indices'], 'SCALAR', INDEX_TYPES, draco);
+      const indices = primitive['indices'] === undefined ? null : this.view(primitive['indices'], 'SCALAR', INDEX_TYPES, draco, false);
       const corners = indices ? indices.count : position.count;
       if (mode === TRIANGLES && corners % 3 !== 0) throw parseFailed();
       const triangles = mode === TRIANGLES ? corners / 3 : Math.max(0, corners - 2);
@@ -315,7 +429,38 @@ async function rootNodes(root: Json, nodes: unknown[], pace: Pace): Promise<numb
   return roots;
 }
 
-export async function parseGlb(bytes: Uint8Array, maxTriangles: number, pace: Pace): Promise<ParseResult> {
+/**
+ * The node's `EXT_mesh_gpu_instancing`, or null without it: TRANSLATION, ROTATION and SCALE are
+ * read, any other attribute for its count only. All must have one count; an object that lists
+ * none is malformed.
+ */
+function copiesOf(node: Json, gltf: Gltf): Copies | null {
+  if (!hasExtension(node, INSTANCING)) return null;
+  const attributes = objectOf(objectOf(objectOf(node['extensions'])[INSTANCING])['attributes']);
+  const copies: Copies = { count: -1, translation: null, rotation: null, scale: null };
+  for (const [name, accessor] of Object.entries(attributes)) {
+    let count: number;
+    if (name === 'TRANSLATION') count = (copies.translation = gltf.view(accessor, 'VEC3', FLOAT_ONLY, false, true)).count;
+    else if (name === 'SCALE') count = (copies.scale = gltf.view(accessor, 'VEC3', FLOAT_ONLY, false, true)).count;
+    else if (name === 'ROTATION') {
+      const rotation = gltf.view(accessor, 'VEC4', ROTATION_TYPES, false, true);
+      if (rotation.componentType !== FLOAT && !rotation.normalized) throw parseFailed();
+      copies.rotation = rotation;
+      count = rotation.count;
+    } else count = gltf.countOf(accessor);
+    if (copies.count !== -1 && count !== copies.count) throw parseFailed();
+    copies.count = count;
+  }
+  if (copies.count === -1) throw parseFailed();
+  return copies;
+}
+
+export async function parseGlb(
+  bytes: Uint8Array,
+  maxTriangles: number,
+  pace: Pace,
+  memory: MemoryRule = { bytes: MEMORY.floorBytes },
+): Promise<ParseResult> {
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const { root, binStart, binLength } = readContainer(bytes, data);
   const required = arrayOf(root['extensionsRequired']);
@@ -354,85 +499,101 @@ export async function parseGlb(bytes: Uint8Array, maxTriangles: number, pace: Pa
     if (node['mesh'] === undefined) continue;
     const plan = await gltf.plan(node['mesh'], pace);
     if (plan.triangles === 0) continue;
-    triangles += plan.triangles;
-    vertices += plan.vertices;
+    const copies = copiesOf(node, gltf);
+    // Counted by arithmetic: exact, or far over every limit. No copy is no body.
+    const n = copies ? copies.count : 1;
+    if (n === 0) continue;
+    triangles += n * plan.triangles;
+    vertices += n * plan.vertices;
     if (triangles > maxTriangles) throw tooLarge({ limit: maxTriangles });
-    if (vertices > 3 * maxTriangles) throw tooLarge({ vertices, limit: 3 * maxTriangles });
     if (instances.length >= MAX_BODIES) throw tooLarge({ bodies: instances.length + 1, limit: MAX_BODIES });
     const name = [node['name'], plan.name].find((n) => typeof n === 'string' && n !== '');
-    instances.push({ name: typeof name === 'string' ? name : `Body ${instances.length + 1}`, toModel: multiply(TO_MODEL, world), plan });
+    instances.push({ name: typeof name === 'string' ? name : `Body ${instances.length + 1}`, toModel: multiply(TO_MODEL, world), plan, copies });
   }
+
+  // With the whole file's counts: a sparse accessor's count, and a copy's, have no bytes behind them.
+  refuseOverMemory(memory, bytes.length, triangles, vertices);
 
   // Second pass: copy. Every range was checked against the BIN chunk when its accessor was resolved.
   const positions = new Float32Array(3 * vertices);
   const indices = new Uint32Array(3 * triangles);
   const bodies: Body[] = [];
-  // Vertices with a non-finite coordinate, stored as 0; made when the first is met.
-  let bad: Uint8Array | null = null;
+  // A bad vertex (a non-finite coordinate) is NaN, 0, 0 until the end, then 0, 0, 0.
+  let bad = 0;
   const scratch = new Float64Array(3 * PACE_EVERY);
+  const [translation, rotation, scale] = [new Float64Array(3), new Float64Array(4), new Float64Array(3)];
   let [vertex, corner] = [0, 0];
-  for (const { name, toModel, plan } of instances) {
-    const bases: number[] = [];
-    for (const view of plan.positions) {
-      bases.push(vertex);
-      const read = componentReader(data, view.componentType, view.normalized);
-      const componentBytes = COMPONENT_BYTES.get(view.componentType) ?? 0;
-      for (let done = 0; done < view.count; ) {
-        await pace();
-        const n = Math.min(PACE_EVERY, view.count - done);
-        for (let i = 0; i < n; i++) {
-          const at = view.offset + (done + i) * view.stride;
-          scratch[3 * i] = read(at);
-          scratch[3 * i + 1] = read(at + componentBytes);
-          scratch[3 * i + 2] = read(at + 2 * componentBytes);
-        }
-        transformPoints(toModel, scratch.subarray(0, 3 * n), positions, 3 * vertex);
-        for (let i = 3 * vertex; i < 3 * (vertex + n); i += 3) {
-          if (Number.isFinite(positions[i]) && Number.isFinite(positions[i + 1]) && Number.isFinite(positions[i + 2])) continue;
-          bad ??= new Uint8Array(vertices);
-          bad[i / 3] = 1;
-          positions.fill(0, i, i + 3);
-        }
-        vertex += n;
-        done += n;
-      }
-    }
-    // A mirroring transform turns the triangles inside out: swap two corners to keep them outward.
-    const mirrored = det3(toModel) < 0;
-    const body = newBody(name, corner / 3, plan.triangles);
+  for (const { name, toModel: atNode, plan, copies } of instances) {
+    const count = copies ? copies.count : 1;
+    const body = newBody(name, corner / 3, count * plan.triangles);
     bodies.push(body);
-    for (const primitive of plan.primitives) {
-      const { mode, indices: view } = primitive;
-      const position = plan.positions[primitive.slot];
-      const base = bases[primitive.slot];
-      if (position === undefined || base === undefined) throw parseFailed();
-      const read = view ? componentReader(data, view.componentType, false) : null;
-      const vertexAt = (k: number): number => {
-        if (!view || !read) return base + k;
-        const v = read(view.offset + k * view.stride);
-        if (v >= position.count) throw parseFailed({ offset: view.offset + k * view.stride });
-        return base + v;
-      };
-      for (let t = 0; t < primitive.triangles; t++) {
-        if ((work++ & (PACE_EVERY - 1)) === 0) await pace();
-        // Triangle t of a list, a strip (its odd triangles are wound the other way) and a fan.
-        const a = mode === TRIANGLES ? 3 * t : mode === TRIANGLE_STRIP ? t : t + 1;
-        const b = mode === TRIANGLES ? 3 * t + 1 : mode === TRIANGLE_STRIP ? t + 1 + (t & 1) : t + 2;
-        const c = mode === TRIANGLES ? 3 * t + 2 : mode === TRIANGLE_STRIP ? t + 2 - (t & 1) : 0;
-        indices[corner] = vertexAt(a);
-        indices[corner + 1] = vertexAt(mirrored ? c : b);
-        indices[corner + 2] = vertexAt(mirrored ? b : c);
-        corner += 3;
+    // An attribute the extension does not list is the identity; each is read forward, copy by copy.
+    const translations = copies?.translation ? elementsOf(data, copies.translation, 3) : null;
+    const rotations = copies?.rotation ? elementsOf(data, copies.rotation, 4) : null;
+    const scales = copies?.scale ? elementsOf(data, copies.scale, 3) : null;
+    for (let copy = 0; copy < count; copy++) {
+      translations?.(copy, 1, translation);
+      rotations?.(copy, 1, rotation);
+      scales?.(copy, 1, scale);
+      const toModel = copies ? multiply(atNode, trs(translations ? translation : undefined, rotations ? rotation : undefined, scales ? scale : undefined)) : atNode;
+      const bases: number[] = [];
+      for (const view of plan.positions) {
+        bases.push(vertex);
+        // From its first element for every copy: the cursor over a sparse accessor's indices starts again.
+        const fill = elementsOf(data, view, 3);
+        for (let done = 0; done < view.count; ) {
+          await pace();
+          const n = Math.min(PACE_EVERY, view.count - done);
+          fill(done, n, scratch);
+          transformPoints(toModel, scratch.subarray(0, 3 * n), positions, 3 * vertex);
+          for (let i = 3 * vertex; i < 3 * (vertex + n); i += 3) {
+            if (Number.isFinite(positions[i]) && Number.isFinite(positions[i + 1]) && Number.isFinite(positions[i + 2])) continue;
+            bad++;
+            positions.fill(0, i, i + 3);
+            positions[i] = Number.NaN;
+          }
+          vertex += n;
+          done += n;
+        }
+      }
+      // A mirroring transform turns the triangles inside out: swap two corners to keep them outward.
+      const mirrored = det3(toModel) < 0;
+      for (const primitive of plan.primitives) {
+        const { mode, indices: view } = primitive;
+        const position = plan.positions[primitive.slot];
+        const base = bases[primitive.slot];
+        if (position === undefined || base === undefined) throw parseFailed();
+        const read = view ? componentReader(data, view.componentType, false) : null;
+        const vertexAt = (k: number): number => {
+          if (!view || !read) return base + k;
+          const v = read(view.offset + k * view.stride);
+          if (v >= position.count) throw parseFailed({ offset: view.offset + k * view.stride });
+          return base + v;
+        };
+        for (let t = 0; t < primitive.triangles; t++) {
+          if ((work++ & (PACE_EVERY - 1)) === 0) await pace();
+          // Triangle t of a list, a strip (its odd triangles are wound the other way) and a fan.
+          const a = mode === TRIANGLES ? 3 * t : mode === TRIANGLE_STRIP ? t : t + 1;
+          const b = mode === TRIANGLES ? 3 * t + 1 : mode === TRIANGLE_STRIP ? t + 1 + (t & 1) : t + 2;
+          const c = mode === TRIANGLES ? 3 * t + 2 : mode === TRIANGLE_STRIP ? t + 2 - (t & 1) : 0;
+          indices[corner] = vertexAt(a);
+          indices[corner + 1] = vertexAt(mirrored ? c : b);
+          indices[corner + 2] = vertexAt(mirrored ? b : c);
+          corner += 3;
+        }
       }
     }
   }
 
   let nanDropped = 0;
   let kept: Uint32Array = indices;
-  if (bad) {
-    const flags = bad;
-    kept = dropTriangles(indices, bodies, { has: (v) => flags[v] === 1 });
+  if (bad > 0) {
+    kept = dropTriangles(indices, bodies, { has: (v) => Number.isNaN(positions[3 * v]) });
     nanDropped = (indices.length - kept.length) / 3;
+    for (let i = 0; i < positions.length; i += 3) {
+      if ((work++ & (PACE_EVERY - 1)) === 0) await pace();
+      if (Number.isNaN(positions[i])) positions[i] = 0;
+    }
   }
   const nonEmpty = bodies.filter((b) => b.triCount > 0);
   return { mesh: meshWithBodies(positions, kept, nonEmpty), bodies: nonEmpty, declaredUnit: 'm', scaleToMm: 1000, nanDropped };

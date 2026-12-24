@@ -25,7 +25,7 @@ import { repairMesh } from '../geom/repair';
 import { extentOf, maxExtent, TWIN_DEG, UP_PRIOR_MIN } from '../geom/tolerances';
 import { cross, dot } from '../geom/vec';
 import type { Body, ModelData, MountContext, Plane, Proxy, Vec3 } from '../geom/types';
-import { LIMITS } from '../io/limits';
+import { LIMITS, type MemoryRule } from '../io/limits';
 import { loadModel } from '../io/load';
 import { suggestUnit, UNIT_SCALE } from '../io/units';
 import { suggest, type SearchInput } from '../placement/search';
@@ -131,7 +131,7 @@ async function scaledFrom(base: Float32Array, r: number, pace: Pace): Promise<Fl
  * ctx.check() and only then assigns it, so a failed or cancelled op leaves the state as it was.
  * `pacer` is injectable so that a test can make every pace point a check (session.test's cancel sweep).
  */
-export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbove?: number } = {}): Session {
+export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbove?: number; memory?: MemoryRule } = {}): Session {
   const paceOf = options.pacer ?? ((tick: Tick) => pacer(tick));
   const proxyAbove = options.proxyAbove ?? PROXY_ABOVE;
   let state: SessionState | null = null;
@@ -214,7 +214,10 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       }
       ctx.progress('parse', null);
       const tick = tickOf(ctx);
-      const parsed = await loadModel(new Uint8Array(args.file), args.name, tick, LIMITS, paceOf(tick));
+      // The answer to the memory question is this request's alone: nothing of it is kept.
+      const { memory } = options;
+      const limits = { ...LIMITS, memory: memory && { ...memory, anyway: args.anyway === true } };
+      const parsed = await loadModel(new Uint8Array(args.file), args.name, tick, limits, paceOf(tick));
       const { model, props } = await repaired(parsed, ctx, tick, paceOf, proxyAbove);
       // The model is complete before this check and assigned in one step after it, so a
       // cancelled load leaves the session as it was.

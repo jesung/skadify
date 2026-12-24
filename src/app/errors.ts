@@ -76,6 +76,8 @@ export const RECOGNISED_FORMAT = { message: 'This file type is not supported.', 
 
 /** The text for an error; after a second worker crash the client has stopped, and only a reload helps (§4.5). */
 export function describeError(error: AppErrorJSON): { message: string; action: string } {
+  const say = error.detail?.say;
+  if (typeof say === 'string') return { message: error.message, action: say };
   const recognised = error.code === 'unsupported-format' && error.detail?.format !== undefined;
   const { message, action } = recognised ? RECOGNISED_FORMAT : ERROR_TEXT[error.code];
   return { message, action: error.detail?.reload === 1 ? RELOAD_ACTION : action };

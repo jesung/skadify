@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { binaryStl, garbage, glbOf, plyElements, plyFile, slab } from '../test/fixtures/gen.ts';
-import { cancelLargeLoad, dropFile, openGuided, pickBoardCard } from './helpers.ts';
+import { cancelLargeLoad, dropFile, instancedGlb, openGuided, pickBoardCard, requestsOf, workerMemory, workerReports } from './helpers.ts';
 
 const FAKE_F3D = readFileSync(new URL('../test/fixtures/static/fake.f3d', import.meta.url));
 const TINY_3MF = readFileSync(new URL('../test/fixtures/static/tiny.3mf', import.meta.url));
@@ -14,13 +14,18 @@ const F3D_FIGURE_ALT =
   'Three steps: in Fusion, open the File menu and choose Export; in the Export dialog, set the type to 3MF ' +
   'and click Export; then drop the saved .3mf file here.';
 const SLAB_SIZE = '100 × 20 × 60 mm';
+/** Marks the test whose worker is made to read 16 as its device memory. */
+const REPORTS_16 = '@reports16';
 
 async function expectError(page: Page, message: string, action: string): Promise<void> {
   await expect(page.getByTestId('load-error-message')).toHaveText(message);
   await expect(page.getByTestId('load-error-action')).toHaveText(action);
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, info) => {
+  // The memory case goes by what the browser reports about the device: 16 there, whatever this machine has. Every
+  // other test runs the worker as built.
+  if (info.tags.includes(REPORTS_16)) await workerReports(page, 16);
   await openGuided(page);
   // Board is answered first (B1): the drop card these tests watch comes after it.
   await pickBoardCard(page);
@@ -76,6 +81,25 @@ test('a PLY cut short could not be read', async ({ page }) => {
   await dropFile(page, 'cut.ply', whole.subarray(0, whole.length - 20));
   await expectError(page, 'This file could not be read. It may be damaged or incomplete.', 'Export it again from the program that made it.');
   await expect(page.getByTestId('g-drop')).toBeVisible();
+});
+
+test('a GLB estimated over what skadify can count on is refused, with both numbers', { tag: REPORTS_16 }, async ({ page, baseURL }) => {
+  expect(await workerMemory(page)).toBe(16);
+  // One triangle on 100,000 vertices, 20,000 copies: 2 × 10⁹ vertices written out, 32.2 GB estimated, in under 1 MB.
+  const file = instancedGlb(20_000, 0.001, { vertices: 100_000 });
+  expect(file.length).toBeLessThan(1_000_000);
+  const requests = requestsOf(page);
+  await dropFile(page, 'copies.glb', file);
+  await expectError(page, 'This model needs about 32.3 GB of memory to open, and skadify can only count on about 9.0 GB here.', 'Export it with less detail.');
+  await expect(page.getByTestId('load-error-dismiss')).toBeVisible();
+  await expect(page.getByTestId('load-anyway')).toHaveCount(0);
+  await expect(page.getByTestId('load-not')).toHaveCount(0);
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+
+  await dropFile(page, 'slab.stl', binaryStl(await slab()));
+  await expect(page.getByTestId('model-size')).toHaveText(SLAB_SIZE);
+  await expect(page.getByTestId('load-error')).toHaveCount(0);
+  expect(requests.filter((r) => r !== `GET ${new URL(baseURL ?? '').origin}`)).toEqual([]);
 });
 
 test('a failed load keeps the model loaded before on screen', async ({ page }) => {

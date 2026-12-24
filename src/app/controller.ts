@@ -100,6 +100,8 @@ export class Controller {
   private readonly store: Store;
   private readonly createClient: () => GeomClient;
   private client: GeomClient | null = null;
+  /** The file the memory question is open for. */
+  private asked: Pick<File, 'name' | 'size' | 'arrayBuffer'> | null = null;
   /** The number of the latest loadFile call: the current load. */
   private current = 0;
   /** The current load's. */
@@ -172,8 +174,9 @@ export class Controller {
   }
 
   /** Never rejects: every outcome ends in the store. */
-  loadFile(file: Pick<File, 'name' | 'size' | 'arrayBuffer'>): Promise<void> {
+  loadFile(file: Pick<File, 'name' | 'size' | 'arrayBuffer'>, anyway?: true): Promise<void> {
     const id = ++this.current;
+    this.asked = null;
     this.abortAll();
     this.stopped = false;
     const abort = new AbortController();
@@ -185,8 +188,13 @@ export class Controller {
     const { place, mount, choice, fit, spacing, boardT, orientation } = this.store.get();
     const before: PlaceBefore | null = place ? { place, keepKey: this.keepKey, mount, choice, fit, spacing, boardT, orientation } : null;
     this.store.set({ phase: 'loading', busy: { stage: 'read', frac: null }, error: null, ...this.clearPlace() });
-    this.previous = this.load(id, file, abort.signal, this.previous, before);
+    this.previous = this.load(id, file, abort.signal, this.previous, before, anyway);
     return this.previous;
+  }
+
+  /** The memory question's Open anyway: the file it was asked for, read and loaded again with the override. */
+  openAnyway(): void {
+    if (this.asked) void this.loadFile(this.asked, true);
   }
 
   /**
@@ -227,6 +235,7 @@ export class Controller {
   /** Clears a shown error: back to the model loaded before, or to empty. No effect outside `error`. */
   dismissError(): void {
     const { phase, model } = this.store.get();
+    this.asked = null;
     if (phase === 'error') this.store.set({ phase: model ? 'ready' : 'empty', error: null });
   }
 
@@ -994,6 +1003,7 @@ export class Controller {
     signal: AbortSignal,
     previous: Promise<void>,
     before: PlaceBefore | null = null,
+    anyway?: true,
   ): Promise<void> {
     // Sent before the previous load settles, this call would queue behind the aborted op and
     // be rejected with it by the respawn of a hard cancel. Afterwards, it follows the replay.
@@ -1017,7 +1027,7 @@ export class Controller {
       // sets workerAhead, even when an earlier call's answer was still on its way.
       const model = await this.geom().call(
         'session.load',
-        { file: buffer, name: file.name },
+        { file: buffer, name: file.name, anyway },
         {
           signal,
           transfer: [buffer],
@@ -1059,7 +1069,9 @@ export class Controller {
         const after = this.store.get();
         if (after.model && after.back?.confirmed && after.mount) void this.retry();
       } else {
-        this.store.set({ phase: 'error', busy: null, error: toErrorJSON(e) });
+        const error = toErrorJSON(e);
+        if (error.detail?.yes) this.asked = file;
+        this.store.set({ phase: 'error', busy: null, error });
       }
       this.resync();
     }

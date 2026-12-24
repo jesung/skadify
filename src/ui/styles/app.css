@@ -522,7 +522,8 @@
     min-height: var(--tap);
   }
 
-  .view-side .button {
+  .view-side .button,
+  .stage-banners .button {
     min-height: var(--tap);
   }
 }

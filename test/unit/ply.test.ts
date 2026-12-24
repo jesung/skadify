@@ -1,18 +1,19 @@
 import { strToU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { PACE_EVERY, TEXT_PACE_EVERY } from '../../src/geom/pace';
-import { LIMITS } from '../../src/io/limits';
+import { LIMITS, type MemoryRule } from '../../src/io/limits';
+import { estimateBytes } from '../../src/io/memory';
 import { parsePly } from '../../src/io/ply';
 import { AppError } from '../../src/rpc/protocol';
-import { bufferProblems, concatBytes as concat, PLY_SIZES as SIZES, plyFile, plyHeader, putPlyScalar as putScalar, type PlyElement, type PlyFormat, type PlyProperty, type PlyRow } from '../fixtures/gen';
+import { bufferProblems, concatBytes as concat, PLY_SIZES as SIZES, plyFile, plyHeader, putPlyScalar as putScalar, solidOf, type PlyElement, type PlyFormat, type PlyProperty, type PlyRow } from '../fixtures/gen';
 
 // --- Fixtures. ---
 
 const FORMATS: PlyFormat[] = ['ascii', 'binary_little_endian', 'binary_big_endian'];
 const BINARY: PlyFormat[] = ['binary_little_endian', 'binary_big_endian'];
 const tick = async (): Promise<void> => {};
-const read = (bytes: Uint8Array, maxTriangles = LIMITS.maxTriangles) => parsePly(bytes, maxTriangles, tick);
-const readText = (text: string, maxTriangles?: number) => read(strToU8(text), maxTriangles);
+const read = (bytes: Uint8Array, maxTriangles = LIMITS.maxTriangles, memory?: MemoryRule) => parsePly(bytes, maxTriangles, tick, memory);
+const readText = (text: string, maxTriangles?: number, memory?: MemoryRule) => read(strToU8(text), maxTriangles, memory);
 
 // A 10 × 20 × 30 box at (1, 2, 3), as six outward quads.
 const CUBE_VERTICES: number[][] = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [1 + 10 * (i & 1), 2 + 20 * ((i >> 1) & 1), 3 + 30 * (i >> 2)]);
@@ -102,6 +103,11 @@ const vertexHeader = (format: string, declared: number | string, type = 'float')
   `ply\nformat ${format} 1.0\nelement vertex ${declared}\nproperty ${type} x\nproperty ${type} y\nproperty ${type} z\n`;
 const faceHeader = (declared: number | string, count = 'uchar', item = 'int'): string => `element face ${declared}\nproperty list ${count} ${item} vertex_indices\n`;
 const SQUARE = '0 0 0\n1 0 0\n1 1 0\n0 1 0\n';
+/** The header's text, `end_header` and its newline included. */
+const textOfHeader = (bytes: Uint8Array): string => {
+  const text = new TextDecoder('latin1').decode(bytes);
+  return text.slice(0, text.indexOf('end_header\n') + 'end_header\n'.length);
+};
 /** An ASCII file of the unit square's four vertices and the given face lines. */
 const squareText = (faces: string[]): string => `${vertexHeader('ascii', 4)}${faceHeader(faces.length)}end_header\n${SQUARE}${faces.map((f) => `${f}\n`).join('')}`;
 /** A file of the unit square's vertices and one face element. */
@@ -110,6 +116,11 @@ const squareFile = (format: PlyFormat, faces: number[][], count = 'uchar', item 
     { name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] },
     { name: 'face', properties: [{ name: 'vertex_indices', count, item }], rows: faces.map((face) => [face]) },
   ]);
+
+const SQUARE_VERTICES: PlyElement = { name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] };
+const stripElement = (strips: number[][], item = 'int', count = 'int'): PlyElement => ({ name: 'tristrips', properties: [{ name: 'vertex_indices', count, item }], rows: strips.map((strip) => [strip]) });
+/** A file of the unit square's vertices and one `tristrips` element, one strip a row. */
+const stripFile = (format: PlyFormat, strips: number[][], item?: string): Uint8Array => plyFile(format, [SQUARE_VERTICES, stripElement(strips, item)]);
 
 const parseFailure = { name: 'AppError', code: 'parse-failed' };
 
@@ -181,6 +192,45 @@ describe('io/ply', () => {
     const { mesh } = await readText(text);
     expect([...mesh.positions]).toEqual([0, 0, 0, 1.5, 0, 0, 0, 2, 0]);
     expect([...mesh.indices]).toEqual([0, 1, 2]);
+  });
+
+  // Tokens.coordinate reads a decimal from its bytes (exactly up to 15 digits and a power of ten within 22; to the
+  // float32 it rounds to up to 40 digits and a power within 66) and any other token through a string; every token
+  // must give the float32 Number() gives.
+  it('reads every ASCII decimal as Number() does, whichever way the token is read', async () => {
+    const tokens = [
+      ...['0', '-0', '+0', '-0.0', '.5', '-.5', '+.5', '5.', '-5.', '007', '0.1', '-0.1', '1.5', '90', '0.000000000000001', '999999999999999', '-999999999999999', '99999.9999999999', '.000000000000123', '123456789012345.', '000000000000000'],
+      // Halfway between two float32, and a hair to either side.
+      ...['16777217', '16777217.000001', '16777216.999999', '0.100000001490116', '1.00000005960464', '1.00000005960465'],
+      // Exponents, to the edge of what is read from the bytes and past it.
+      ...['1e3', '-2.5E-3', '1.e2', '.5e1', '1.234560e+01', '-9.999999e-05', '1e22', '1e23', '1e-22', '1e-23', '999999999999999e22', '0.000000000000001e37', '123456789012345e-20', '1.5e-45', '7e-46', '1e-400', '1e0022', '1e+000', '0e99'],
+      // 16 digits and more, and powers past 22: read to the float32 they round to.
+      ...['1234567890123456', '0.30000000000000004', '0000000000000001.5', '1.0000000596046448', '3.4028234663852886e38', '1234567890123456e-10', '45.12345678901234567', '1e30', '1e38', '3.5e38', '1e39', '-1e39', '1e-44', '1e-46', '-1e-46', '1e66', '1e-66', '1e67', '1e-67', '0.0000000000000000000000000000000000000001', '0.00000000000000000000000000000000000000001', '0000000000000000000000000000000000000000', '00000000000000000000000000000000000000000'],
+      // The largest float32, and around the half step over it.
+      ...['340282346638528859811704183484516925440', '340282356779733661637539395458142568447', '340282356779733661637539395458142568448', '3.40282356e38', '3.40282357e38'],
+      // On and a hair off the middle of two float32, where a read within SLACK cannot tell: through a string.
+      ...[16777217, 33554434, 33554438, 1073741888, 1073742016].flatMap((middle) => [`${middle}`, `${middle}.00000000000000000001`, `${middle - 1}.99999999999999999999`, `${middle}0000000000000000e-16`, `-${middle}.00000000000000000001`]),
+    ];
+    // Seeded: one to 44 digits, a point anywhere or nowhere, either sign or none, and for one in three an exponent.
+    let seed = 0x9e3779b9;
+    const random = (n: number): number => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+    while (tokens.length < 12000) {
+      const digits = Array.from({ length: 1 + random(random(2) === 0 ? 16 : 44) }, () => String(random(10))).join('');
+      const point = random(digits.length + 2);
+      const exponent = random(3) === 0 ? `${['e', 'E'][random(2)]}${['', '-', '+'][random(3)]}${random(80)}` : '';
+      tokens.push(['', '-', '+'][random(3)] + (point > digits.length ? digits : `${digits.slice(0, point)}.${digits.slice(point)}`) + exponent);
+    }
+    // One token a vertex: a vertex with a coordinate beyond float32 is zeroed whole.
+    const { mesh } = await readText(`${vertexHeader('ascii', tokens.length, 'double')}end_header\n${tokens.map((token) => `${token} 1 2\n`).join('')}`);
+    expect(mesh.positions.length).toBe(3 * tokens.length);
+    let beyond = 0;
+    tokens.forEach((token, i) => {
+      const value = Math.fround(Number(token));
+      if (!Number.isFinite(value)) beyond++;
+      const expected = Number.isFinite(value) ? [value, 1, 2] : [0, 0, 0];
+      if (!expected.every((e, k) => Object.is(mesh.positions[3 * i + k], e))) throw new Error(`${token}: ${mesh.positions[3 * i]}`);
+    });
+    expect(beyond).toBeGreaterThan(10);
   });
 
   it('a point cloud gives zero triangles', async () => {
@@ -283,18 +333,81 @@ describe('io/ply', () => {
       expect((await read(squareFile(format, [[0, 1, 3]]))).mesh.indices.length).toBe(3);
     });
 
-    // A binary row of three uchar is 3 bytes in the file and 12 as positions: the file's size is no bound.
-    it.each(FORMATS)('refuses more vertices than the triangle limit could use: %s', async (format) => {
+    // A binary row of three uchar is 3 bytes in the file and 12 as positions: the file's size is no bound, and the
+    // triangle limit is none either. The memory estimate is.
+    it.each(FORMATS)('refuses or asks by the memory estimate, not by a vertex count: %s', async (format) => {
       const vertices = (count: number, type: string): PlyElement => ({ name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type })), rows: Array.from({ length: count }, () => [0, 0, 0]) });
       const face: PlyElement = { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: [[[0, 1, 2]]] };
       for (const type of ['uchar', 'float']) {
-        expect((await read(plyFile(format, [vertices(6, type), face]), 2)).mesh.positions.length).toBe(18);
-        const tooMany = { name: 'AppError', code: 'too-large', detail: { vertices: 7, limit: 6 } };
-        await expect(read(plyFile(format, [vertices(7, type), face]), 2)).rejects.toMatchObject(tooMany);
-        await expect(read(plyFile(format, [face, vertices(7, type)]), 2)).rejects.toMatchObject(tooMany);
+        for (const order of [(v: PlyElement) => [v, face], (v: PlyElement) => [face, v]]) {
+          const six = plyFile(format, order(vertices(6, type)));
+          const seven = plyFile(format, order(vertices(7, type)));
+          // Where HEAD answered too-large { vertices: 7, limit: 6 }.
+          expect((await read(seven, 2)).mesh.positions.length).toBe(21);
+          const memory = { bytes: Math.ceil((estimateBytes(six.length, 1, 6) * 110) / 100) };
+          expect((await read(six, 2, memory)).mesh.positions.length).toBe(18);
+          const over = { memory: estimateBytes(seven.length, 1, 7), limit: Math.floor((memory.bytes * 100) / 110), triangles: 1, vertices: 7 };
+          const refused: unknown = await read(seven, 2, memory).catch((e: unknown) => e);
+          expect(refused).toMatchObject({ name: 'AppError', code: 'too-large', detail: { ...over, say: 'Export it with less detail.' } });
+          expect((refused as AppError).detail).not.toHaveProperty('yes');
+          await expect(read(seven, 2, { ...memory, anyway: true })).rejects.toMatchObject({ code: 'too-large', detail: over });
+          await expect(read(seven, 2, { ...memory, ask: true })).rejects.toMatchObject({ name: 'AppError', code: 'too-large', detail: { ...over, yes: 'Open anyway', no: 'Don’t open' } });
+          expect((await read(seven, 2, { ...memory, ask: true, anyway: true })).mesh.positions.length).toBe(21);
+        }
       }
       // A declared count alone is not refused as too large: the rows must be there.
       await expect(readText(`${vertexHeader(format, 7, 'uchar')}end_header\n`, 2)).rejects.toMatchObject(parseFailure);
+      await expect(readText(`${vertexHeader(format, 4_000_000_000, 'uchar')}end_header\n`, 2, { bytes: 1 })).rejects.toMatchObject(parseFailure);
+    });
+
+    // The first check stands before the positions are made (fixed binary rows; rows with a list; ASCII): its refusal
+    // has the triangles read so far. The check after the last element would say 1 where the vertices come first.
+    it.each(FORMATS)('refuses over the memory estimate at the vertex element, before its positions are made: %s', async (format) => {
+      const face: PlyElement = { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: [[[0, 1, 2]]] };
+      for (const withList of [false, true]) {
+        const properties: PlyProperty[] = ['x', 'y', 'z'].map((name) => ({ name, type: 'float' }));
+        if (withList) properties.push({ name: 'weights', count: 'uchar', item: 'float' });
+        const vertex: PlyElement = { name: 'vertex', properties, rows: Array.from({ length: 7 }, (_, i): PlyRow => (withList ? [i, 0, 0, [1]] : [i, 0, 0])) };
+        for (const [elements, triangles] of [[[vertex, face], 0], [[face, vertex], 1]] as const) {
+          const bytes = plyFile(format, [...elements]);
+          const detail = { memory: estimateBytes(bytes.length, triangles, 7), limit: 0, triangles, vertices: 7 };
+          await expect(read(bytes, 2, { bytes: 1 })).rejects.toMatchObject({ name: 'AppError', code: 'too-large', detail });
+          await expect(read(bytes, 2, { bytes: 1, ask: true })).rejects.toMatchObject({ code: 'too-large', detail: { ...detail, yes: 'Open anyway' } });
+          expect((await read(bytes, 2, { bytes: 1, ask: true, anyway: true })).mesh.positions.length).toBe(21);
+        }
+      }
+    });
+
+    // The vertices' array is not made for rows the bytes cannot hold; the rows are read all the same, and the failure is
+    // the one HEAD (dae6c41) gave, pinned there before the reader changed.
+    it.each([
+      ['runs out after the face line', 1000, '3 0 1 2\n', 15],
+      ['runs out one row over', 5, '3 0 1 2\n', 15],
+      ['meets a bad token first', 1000, '3 0 x 2\n', 14],
+      ['runs out on the last line', 4_000_000_000, '3 0 1 2', 14],
+    ])('an ASCII file declaring more vertices than its bytes hold %s', async (_, declared, last, line) => {
+      await expect(readText(`${vertexHeader('ascii', declared)}${faceHeader(1)}end_header\n${SQUARE}${last}`)).rejects.toMatchObject({ ...parseFailure, detail: { line } });
+    });
+
+    it.each(BINARY)('a binary file with a list in its vertex rows, declaring more than its bytes hold, fails at its end: %s', async (format) => {
+      const vertex = (count: number): PlyElement => ({ name: 'vertex', properties: [{ name: 'x', type: 'float' }, { name: 'y', type: 'float' }, { name: 'z', type: 'float' }, { name: 'w', count: 'uchar', item: 'float' }], rows: Array.from({ length: count }, () => [1, 2, 3, []]) });
+      const bytes = plyFile(format, [vertex(4)]);
+      expect((await read(bytes)).mesh.positions).toEqual(new Float32Array([1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3]));
+      const text = textOfHeader(bytes).replace('element vertex 4', 'element vertex 4000000000');
+      const declared = concat(strToU8(text), bytes.subarray(textOfHeader(bytes).length));
+      await expect(read(declared)).rejects.toMatchObject({ ...parseFailure, detail: { offset: declared.length } });
+    });
+
+    it.each(FORMATS)('returns positions that own their buffer exactly, whatever the rows: %s', async (format) => {
+      for (const options of [{}, { extras: true }, { faceFirst: true }, { leading: true, extras: true }]) {
+        const { positions } = (await read(plyFile(format, cubeElements(options)))).mesh;
+        expect(positions).toEqual(CUBE_POSITIONS);
+        expect([positions.byteOffset, positions.buffer.byteLength]).toEqual([0, 4 * 24]);
+      }
+      // 1,000 vertices: where a doubling builder would have held 4,096 floats before its copy.
+      const rows = Array.from({ length: 1000 }, (_, i) => [i, 0, 0]);
+      const many = await read(plyFile(format, [{ name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows }]));
+      expect([many.mesh.positions.byteOffset, many.mesh.positions.buffer.byteLength]).toEqual([0, 12_000]);
     });
 
     it.each(FORMATS)('rejects a face when there is no vertex: %s', async (format) => {
@@ -311,6 +424,132 @@ describe('io/ply', () => {
       const cut = squareFile(format, [[0, 1, 2, 3, 0, 1, 2, 3]]);
       const code = format === 'ascii' ? 'too-large' : 'parse-failed';
       await expect(read(cut.subarray(0, cut.length - (format === 'ascii' ? 6 : 12)), 2)).rejects.toMatchObject({ code });
+    });
+  });
+
+  describe('tristrips', () => {
+    it.each(FORMATS)('reads a strip, its odd triangles wound the other way: %s', async (format) => {
+      for (const item of ['int', 'short', 'char', 'uint', 'uchar']) {
+        const result = await read(stripFile(format, [[0, 1, 2, 3]], item));
+        expect([...result.mesh.indices]).toEqual([0, 1, 2, 1, 3, 2]);
+        expect(result.mesh.positions).toEqual(new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]));
+        expect(result.bodies).toEqual([{ name: 'Body 1', triStart: 0, triCount: 2, solid: false, included: true }]);
+        expect(result.nanDropped).toBe(0);
+        expect(bufferProblems(result.mesh)).toEqual([]);
+      }
+    });
+
+    it.each(FORMATS)('ends a run at −1, and at the end of a row: %s', async (format) => {
+      for (const item of ['int', 'short', 'char']) {
+        expect([...(await read(stripFile(format, [[0, 1, 2, -1, 1, 3, 2]], item))).mesh.indices]).toEqual([0, 1, 2, 1, 3, 2]);
+        // The parity starts again with each run.
+        expect([...(await read(stripFile(format, [[0, 1, 2, 3, -1, 0, 1, 2, 3], [-1, -1, 3, 2, 1, -1]], item))).mesh.indices]).toEqual([0, 1, 2, 1, 3, 2, 0, 1, 2, 1, 3, 2, 3, 2, 1]);
+      }
+      expect([...(await read(stripFile(format, [[0, 1, 2], [1, 3, 2]]))).mesh.indices]).toEqual([0, 1, 2, 1, 3, 2]);
+    });
+
+    it.each(FORMATS)('gives nothing for a run of fewer than three: %s', async (format) => {
+      const result = await read(stripFile(format, [[], [0], [0, 1], [0, 1, -1, 2, 3], [-1], [0, 1], [2, 3]]));
+      expect(result.mesh.indices).toEqual(new Uint32Array(0));
+      expect(result.bodies.map((b) => b.triCount)).toEqual([0]);
+      expect(result.mesh.positions.length).toBe(12);
+    });
+
+    it.each(FORMATS)('reads faces and strips in file order: %s', async (format) => {
+      const faces: PlyElement = { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: [[[3, 2, 1, 0]]] };
+      const strips = stripElement([[0, 1, 2, 3]]);
+      expect([...(await read(plyFile(format, [SQUARE_VERTICES, faces, strips]))).mesh.indices]).toEqual([3, 2, 1, 3, 1, 0, 0, 1, 2, 1, 3, 2]);
+      expect([...(await read(plyFile(format, [SQUARE_VERTICES, strips, faces]))).mesh.indices]).toEqual([0, 1, 2, 1, 3, 2, 3, 2, 1, 3, 1, 0]);
+      // Strips before the vertices they name, and with properties and an element to skip around them.
+      const rich: PlyElement = { name: 'tristrips', properties: [{ name: 'material', type: 'short' }, { name: 'vertex_index', count: 'uchar', item: 'short' }, { name: 'uv', count: 'uchar', item: 'float' }], rows: [[7, [0, 1, 2, 3], [0.5]]] };
+      const result = await read(plyFile(format, [rich, cubeElements({ leading: true })[0] as PlyElement, SQUARE_VERTICES, faces]));
+      expect([...result.mesh.indices]).toEqual([0, 1, 2, 1, 3, 2, 3, 2, 1, 3, 1, 0]);
+      expect(result.bodies[0]?.triCount).toBe(4);
+    });
+
+    it.each(FORMATS)('reads a tetrahedron written as one strip as a closed solid: %s', async (format) => {
+      const vertices: PlyElement = { ...SQUARE_VERTICES, rows: [[0, 0, 0], [0, 10, 0], [10, 0, 0], [0, 0, 10]] };
+      const result = await read(plyFile(format, [vertices, stripElement([[0, 1, 2, 3, 0, 1]])]));
+      expect([...result.mesh.indices]).toEqual([0, 1, 2, 1, 3, 2, 2, 3, 0, 3, 1, 0]);
+      const solid = await solidOf(result.mesh);
+      expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+      expect(solid.volume).toBeCloseTo(1000 / 6, 3);
+    });
+
+    // A stitch: a triangle that names a vertex twice is the file's, and repair's to leave out.
+    it.each(FORMATS)('emits the triangles that name a vertex twice: %s', async (format) => {
+      const result = await read(stripFile(format, [[0, 1, 2, 2, 1, 3]]));
+      expect([...result.mesh.indices]).toEqual([0, 1, 2, 1, 2, 2, 2, 2, 1, 2, 3, 1]);
+      expect(result.bodies[0]?.triCount).toBe(4);
+      expect(result.nanDropped).toBe(0);
+    });
+
+    it.each(FORMATS)('rejects a negative index other than −1, where it stands: %s', async (format) => {
+      // A header of 10 lines and 4 vertex rows; the second strip's third index is 8 bytes before the end.
+      const bytes = stripFile(format, [[0, 1, 2], [0, 1, -2, 3]]);
+      await expect(read(bytes)).rejects.toMatchObject({ ...parseFailure, detail: format === 'ascii' ? { line: 16 } : { offset: bytes.length - 8 } });
+      const first = stripFile(format, [[-3]], 'short');
+      await expect(read(first)).rejects.toMatchObject({ ...parseFailure, detail: format === 'ascii' ? { line: 15 } : { offset: first.length - 2 } });
+    });
+
+    it('has no restart in an unsigned list', async () => {
+      for (const item of ['uint', 'ushort', 'uchar']) {
+        await expect(read(stripFile('ascii', [[0, 1, 2, -1, 1, 3, 2]], item))).rejects.toMatchObject({ ...parseFailure, detail: { line: 15 } });
+      }
+      // In binary the same bits are an index, and no vertex has it.
+      for (const format of BINARY) {
+        const bytes = stripFile(format, [[0, 1, 2, 4294967295, 1, 3, 2]], 'uint');
+        await expect(read(bytes)).rejects.toMatchObject({ ...parseFailure, detail: { offset: bytes.length - 16 } });
+        await expect(read(stripFile(format, [[0, 1, 2, 255, 1, 3, 2]], 'uchar'))).rejects.toMatchObject(parseFailure);
+      }
+    });
+
+    it.each(FORMATS)('rejects a strip index outside the vertices, in a run of any length: %s', async (format) => {
+      const bytes = stripFile(format, [[0, 1, 2], [1, 3, 4]]);
+      await expect(read(bytes)).rejects.toMatchObject({ ...parseFailure, detail: format === 'ascii' ? { line: 16 } : { offset: bytes.length - 4 } });
+      await expect(read(stripFile(format, [[0, 9]]))).rejects.toMatchObject(parseFailure);
+      await expect(read(plyFile(format, [stripElement([[0, 1, 2]])]))).rejects.toMatchObject(parseFailure);
+      expect((await read(stripFile(format, [[0, 3]]))).mesh.indices.length).toBe(0);
+    });
+
+    it.each(FORMATS)('counts strip triangles against the limit as they are emitted: %s', async (format) => {
+      expect((await read(stripFile(format, [[0, 1, 2, 3, 0]]), 3)).mesh.indices.length).toBe(9);
+      const tooMany = { name: 'AppError', code: 'too-large', detail: { limit: 2 } };
+      await expect(read(stripFile(format, [[0, 1, 2, 3, 0]]), 2)).rejects.toMatchObject(tooMany);
+      // With the faces': two of a quad and one of a strip.
+      const faces: PlyElement = { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: [[[0, 1, 2, 3]]] };
+      await expect(read(plyFile(format, [SQUARE_VERTICES, faces, stripElement([[0, 1, 2]])]), 2)).rejects.toMatchObject(tooMany);
+      expect((await read(plyFile(format, [SQUARE_VERTICES, faces, stripElement([[0, 1, -1, 2]])]), 2)).mesh.indices.length).toBe(6);
+    });
+
+    it('rejects a tristrips element without an index list at its header line', async () => {
+      for (const format of FORMATS) {
+        for (const property of ['property list int int indices', 'property int vertex_indices', 'property list int float vertex_indices', 'property float quality']) {
+          const text = `${vertexHeader(format, 0)}element tristrips 0
+${property}
+end_header
+`;
+          await expect(readText(text)).rejects.toMatchObject({ ...parseFailure, detail: { line: 7 } });
+        }
+        await expect(readText(`${vertexHeader(format, 0)}element tristrips 0
+end_header
+`)).rejects.toMatchObject({ ...parseFailure, detail: { line: 7 } });
+      }
+    });
+
+    it.each(FORMATS)('rejects a negative count on a strip list: %s', async (format) => {
+      if (format === 'ascii') {
+        const text = `${vertexHeader('ascii', 0)}element tristrips 1
+property list int int vertex_indices
+end_header
+-1
+`;
+        await expect(readText(text)).rejects.toMatchObject({ ...parseFailure, detail: { line: 10 } });
+        return;
+      }
+      const bytes = stripFile(format, [[]]);
+      putScalar(new DataView(bytes.buffer), bytes.length - 4, 'int', -1, format === 'binary_little_endian');
+      await expect(read(bytes)).rejects.toMatchObject({ ...parseFailure, detail: { offset: bytes.length - 4 } });
     });
   });
 
@@ -522,6 +761,27 @@ describe('io/ply', () => {
       expect(read12).toBeLessThan(20);
     });
 
+    it.each(FORMATS)('a %s file of faces and strips cut at any byte is an AppError or a valid mesh', async (format) => {
+      const elements = [...cubeElements({ extras: true, leading: true }), stripElement([[0, 1, 2, 3, -1, 4, 5, 6], [7, 6, 5, 4]], 'short', 'uchar')];
+      const bytes = plyFile(format, elements);
+      expect((await read(bytes)).mesh.indices.length).toBe(3 * (12 + 2 + 1 + 2));
+      let valid = 0;
+      for (let length = 0; length < bytes.length; length++) {
+        const outcome: unknown = await read(bytes.slice(0, length)).catch((e: unknown) => e);
+        if (outcome instanceof Error || !(typeof outcome === 'object' && outcome !== null && 'mesh' in outcome)) {
+          expect(outcome, `cut at ${length}`).toBeInstanceOf(AppError);
+          expect(outcome, `cut at ${length}`).toMatchObject({ code: 'parse-failed' });
+          continue;
+        }
+        const { mesh } = outcome as Awaited<ReturnType<typeof read>>;
+        expect(bufferProblems(mesh), `cut at ${length}`).toEqual([]);
+        expect(mesh.indices.every((v) => v < mesh.positions.length / 3)).toBe(true);
+        valid++;
+      }
+      // A binary file is whole or it is not; an ASCII one still reads without its last line end.
+      expect(valid).toBeLessThanOrEqual(format === 'ascii' ? 1 : 0);
+    });
+
     it('random bytes after a valid header never throw anything but an AppError', async () => {
       let seed = 12345;
       const random = (): number => {
@@ -530,11 +790,31 @@ describe('io/ply', () => {
       };
       for (const format of FORMATS) {
         const header = strToU8(plyHeader(format, cubeElements({ extras: true, leading: true, count: 'int' })));
+        // The same after a header of strips: with no vertex, with eight, and with signed bytes that can restart a run.
+        const strips = strToU8(plyHeader(format, [stripElement([], 'char', 'uchar')]).replace('tristrips 0', 'tristrips 40'));
+        const afterVertices = concat(strToU8(plyHeader(format, [cubeElements()[0] as PlyElement, stripElement([], 'char', 'uchar')]).replace('tristrips 0', 'tristrips 40')), plyFile(format, [cubeElements()[0] as PlyElement]).slice(strToU8(plyHeader(format, [cubeElements()[0] as PlyElement])).length));
+        let [ok, failed] = [0, 0];
         for (let round = 0; round < 200; round++) {
           const data = Uint8Array.from({ length: random() * 2 }, () => (format === 'ascii' ? (strToU8('0123456789 -.e\n')[random() % 15] ?? 0) : random()));
           const outcome: unknown = await read(concat(header, data), 1000).catch((e: unknown) => e);
           if (outcome instanceof Error) expect(outcome).toBeInstanceOf(AppError);
+          // Small values, so that some rows are whole strips of the eight vertices.
+          const small = Uint8Array.from({ length: 40 + random() * 2 }, () => (format === 'ascii' ? (strToU8('0123456 -1\n')[random() % 11] ?? 0) : [0, 1, 2, 3, 4, 5, 6, 7, 3, 0xff][random() % 10] ?? 0));
+          for (const head of [strips, afterVertices]) {
+            const result: unknown = await read(concat(head, small), 1000).catch((e: unknown) => e);
+            if (result instanceof Error) {
+              expect(result).toBeInstanceOf(AppError);
+              failed++;
+            } else {
+              const { mesh } = result as Awaited<ReturnType<typeof read>>;
+              expect(bufferProblems(mesh)).toEqual([]);
+              expect(mesh.indices.every((v) => v < mesh.positions.length / 3)).toBe(true);
+              ok++;
+            }
+          }
         }
+        expect(failed).toBeGreaterThan(0);
+        if (format !== 'ascii') expect(ok).toBeGreaterThan(0);
       }
     });
   });
@@ -563,6 +843,8 @@ describe('io/ply', () => {
       expect(await paces(plyFile(format, [vertices(3), faces([Array.from({ length: 3 * PACE_EVERY }, (_, i) => i % 3)])]))).toBe(4);
       // Rows with a list are counted with their items: 4096 rows of one item each.
       expect(await paces(plyFile(format, [vertices(1), faces(Array.from({ length: PACE_EVERY }, () => [0]))]))).toBe(3);
+      // A strip's items, its restarts included.
+      expect(await paces(plyFile(format, [vertices(3), stripElement([Array.from({ length: 3 * PACE_EVERY }, (_, i) => (i % 4) - 1)])]))).toBe(4);
     });
 
     it('awaits pace every TEXT_PACE_EVERY ASCII rows, list items and skipped tokens', async () => {
@@ -570,6 +852,7 @@ describe('io/ply', () => {
       expect(await paces(plyFile('ascii', [vertices(3), faces([Array.from({ length: 3 * TEXT_PACE_EVERY }, (_, i) => i % 3)])]))).toBe(4);
       const skipped: PlyElement = { name: 'other', properties: [{ name: 'values', count: 'int', item: 'int' }], rows: [[Array.from({ length: 3 * TEXT_PACE_EVERY }, () => 1)]] };
       expect(await paces(plyFile('ascii', [skipped]))).toBe(4);
+      expect(await paces(plyFile('ascii', [vertices(3), stripElement([Array.from({ length: 3 * TEXT_PACE_EVERY }, (_, i) => (i % 4) - 1)])]))).toBe(4);
     });
 
     it('rejects with what pace rejects with', async () => {

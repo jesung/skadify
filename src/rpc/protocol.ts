@@ -123,7 +123,7 @@ export interface PickHit {
 /** Ops of the geometry worker. Later landings add the other session ops and the analysis and build ops. */
 export interface GeomOps {
   /** Reads a file (transferred in), or takes a model main holds (replay, resync), as the session. */
-  'session.load': (a: { file: ArrayBuffer; name: string } | { model: ModelData }) => ModelData;
+  'session.load': (a: { file: ArrayBuffer; name: string; anyway?: true } | { model: ModelData }) => ModelData;
   /** Applies a unit: the positions rescaled from those the session was loaded with. */
   'session.setUnit': (a: { unit: Unit }) => ModelData;
   /** Sets each body's `included` flag; at least one must be true. */

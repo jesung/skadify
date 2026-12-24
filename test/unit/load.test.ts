@@ -122,6 +122,23 @@ describe('io/load', () => {
     await expect(loadModel(glbOf(slabMesh), 'slab.glb', tick, { ...LIMITS, maxTriangles: 11 })).rejects.toMatchObject({ code: 'too-large' });
   });
 
+  it('applies the memory rule to PLY and GLB, and to no other format', async () => {
+    const limits = { ...LIMITS, memory: { bytes: 1 } };
+    // A rule this small refuses a PLY at its vertices, before its faces are read: no triangle is counted yet.
+    const over = { code: 'too-large', detail: { memory: expect.any(Number) as number, limit: 0, triangles: 0, vertices: 8, say: 'Export it with less detail.' } };
+    await expect(loadModel(plyFile('ascii', plyElements(slabMesh)), 'slab.ply', tick, limits)).rejects.toMatchObject(over);
+    await expect(loadModel(plyFile('binary_little_endian', plyElements(slabMesh)), 'slab.ply', tick, limits)).rejects.toMatchObject(over);
+    await expect(loadModel(glbOf(slabMesh), 'slab.glb', tick, limits)).rejects.toMatchObject({ ...over, detail: { ...over.detail, triangles: 12 } });
+    // The question, and its answer, reach the readers.
+    await expect(loadModel(glbOf(slabMesh), 'slab.glb', tick, { ...LIMITS, memory: { bytes: 1, ask: true } })).rejects.toMatchObject({ code: 'too-large', detail: { yes: 'Open anyway' } });
+    expect((await loadModel(glbOf(slabMesh), 'slab.glb', tick, { ...LIMITS, memory: { bytes: 1, ask: true, anyway: true } })).format).toBe('glb');
+    expect((await loadModel(slabStl, 'slab.stl', tick, limits)).format).toBe('stl');
+    expect((await loadModel(objFile(slabMesh), 'slab.obj', tick, limits)).format).toBe('obj');
+    expect((await loadModel(fixture('tiny.3mf'), 'tiny.3mf', tick, limits)).format).toBe('3mf');
+    // Without a rule the readers take the floor: these load.
+    expect((await loadModel(glbOf(slabMesh), 'slab.glb', tick)).format).toBe('glb');
+  });
+
   it('bounds only the vertices that kept triangles use', async () => {
     const obj = 'v 1 1 1\nv 2 1 1\nv 2 2 2\nv 1000 1000 1000\nv nan 0 0\nf 1 2 3\nf 1 2 5\n';
     const model = await loadModel(strToU8(obj), 'x.obj', tick);

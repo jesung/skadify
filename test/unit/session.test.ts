@@ -28,6 +28,8 @@ import {
   join,
   meshOf,
   objFile,
+  plyElements,
+  plyFile,
   open,
   slab,
   soup,
@@ -97,6 +99,35 @@ describe('workers/session', () => {
     const cancelled = session.load({ file: fileOf(binaryStl(await binOnPlate())), name: 'binOnPlate.stl' }, context(2));
     await expect(cancelled).rejects.toMatchObject({ code: 'cancelled' });
     expect(session.current()).toBe(m);
+  });
+
+  it('refuses a PLY over the memory rule and leaves the model as it was; the answer in the request counts only where the rule asks', async () => {
+    const ply = plyFile('binary_little_endian', plyElements(await slab()));
+    const stl = { file: fileOf(binaryStl(await binOnPlate())), name: 'binOnPlate.stl' };
+    const request = (anyway?: true) => ({ file: fileOf(ply), name: 'slab.ply', anyway });
+
+    const refusing = createSession({ memory: { bytes: 1 } });
+    const before = await refusing.load(stl, context());
+    for (const anyway of [undefined, true] as const) {
+      const error: unknown = await settled(() => refusing.load(request(anyway), context())).catch((e: unknown) => e);
+      expect(error).toMatchObject({ code: 'too-large', detail: { say: 'Export it with less detail.', vertices: 8 } });
+      expect((error as AppError).detail).not.toHaveProperty('yes');
+      expect(refusing.current()).toBe(before);
+    }
+
+    const asking = createSession({ memory: { bytes: 1, ask: true } });
+    const open = await asking.load({ file: fileOf(binaryStl(await binOnPlate())), name: 'binOnPlate.stl' }, context());
+    const question = { code: 'too-large', detail: { yes: 'Open anyway', no: 'Don’t open' } };
+    await expect(asking.load(request(), context())).rejects.toMatchObject(question);
+    expect(asking.current()).toBe(open);
+    const opened = await asking.load(request(true), context());
+    expect(opened.format).toBe('ply');
+    expect(asking.current()).toBe(opened);
+    // Nothing of the answer is kept: the next request is asked again.
+    await expect(asking.load(request(), context())).rejects.toMatchObject(question);
+    expect(asking.current()).toBe(opened);
+
+    expect((await createSession().load(request(), context())).format).toBe('ply');
   });
 
   it('repairs soup into a solid with its mass properties', async () => {

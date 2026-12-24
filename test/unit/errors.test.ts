@@ -56,6 +56,16 @@ describe('app/errors', () => {
     expect(ERROR_TEXT['too-large'].message).toContain(`${LIMITS.maxTriangles / 1e6} million triangles`);
   });
 
+  it('shows the words an error carries (the memory rule, written in the worker) in place of its code’s', () => {
+    const carried = { code: 'too-large', message: 'This model needs about 5.4 GB.', recoverable: true, detail: { memory: 1, say: 'Export it with less detail.' } } as const;
+    expect(describeError(carried)).toEqual({ message: 'This model needs about 5.4 GB.', action: 'Export it with less detail.' });
+    expect(describeError({ ...carried, detail: { say: 'Second line.', yes: 'Open anyway', no: 'Don’t open', reload: 1 } })).toEqual({ message: carried.message, action: 'Second line.' });
+    // Without it, the code's own text, and the reload action as before.
+    expect(describeError({ ...carried, detail: { limit: 2 } })).toEqual(ERROR_TEXT['too-large']);
+    expect(describeError({ ...carried, detail: { say: 1 } })).toEqual(ERROR_TEXT['too-large']);
+    expect(describeError({ ...carried, detail: { reload: 1 } })).toEqual({ message: ERROR_TEXT['too-large'].message, action: RELOAD_ACTION });
+  });
+
   it('turns anything thrown into an AppErrorJSON', () => {
     const tooLarge = new AppError('too-large', 'Too large.', { detail: { bytes: 684, limit: 100 } });
     expect(toErrorJSON(tooLarge)).toEqual(tooLarge.toJSON());
