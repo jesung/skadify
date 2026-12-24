@@ -61,6 +61,11 @@ export const ERROR_TEXT: Record<ErrorCode, { message: string; action: string }> 
     message: 'No connector placement fits this model.',
     action: 'Try another connector, or add a flat pad.',
   },
+  // §8.3: the cut itself failed, or its result did not verify; the session's model is as it was.
+  'removal-failed': {
+    message: 'The old connectors could not be removed. The part is unchanged.',
+    action: 'Pick another surface, or go on with the part as it is.',
+  },
   'wasm-init-failed': {
     message: 'The geometry engine could not start.',
     action: 'Reload the page; if it keeps failing, your browser may not support WebAssembly.',

@@ -14,9 +14,10 @@ import { expect, type Download, type Locator, type Page } from '@playwright/test
  *   downloads;
  * - `slots`: Multiboard or openGrid (`a.system`) chosen, laid out and downloaded; `slot-coupons`: its fit test;
  * - `skadis-again`: back to Skadis;
+ * - `old-connectors`: a part with connectors of its own dropped, and they removed, put back and removed again (R1a2);
  * - `tiny`: tiny.3mf dropped, turned on the board and confirmed; `f3d`: a Fusion archive.
  */
-export type Visit = 'skadis' | 'slots' | 'slot-coupons' | 'skadis-again' | 'tiny' | 'f3d';
+export type Visit = 'skadis' | 'slots' | 'slot-coupons' | 'skadis-again' | 'old-connectors' | 'tiny' | 'f3d';
 
 export interface FlowA {
   readonly page: Page;

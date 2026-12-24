@@ -7,7 +7,7 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type Page, type Worker } from '@playwright/test';
-import { big } from '../test/fixtures/gen.ts';
+import { big, bigWithPegs } from '../test/fixtures/gen.ts';
 import { cardReady, inDrawer, openGuided, seated, viewerReady, workspace } from './helpers.ts';
 
 /** perf-budget.json's gated rows; its `measured` and `recorded` values are written by hand from three runs. */
@@ -103,16 +103,19 @@ async function bigScaled(n: number, s: number): Promise<Uint8Array> {
   return bytes;
 }
 
+/** The file `withBig` writes: big(n) as `big-<n>.stl`, unless a test names another. */
+type BigFile = { name: string; bytes: () => Promise<Uint8Array> };
+
 /**
  * Runs `body` with big(n) written to the run's output directory and the app open in a context of its own. However
  * it ends, the context is closed and the file deleted (250 MB at 5 M). The run's output directory has a plain ASCII
  * path: Chromium's file chooser read nothing from a path through a test's own, whose name carries the title's "§".
- * `inches`: big(n) drawn in inches, 25.4 times smaller, as `big-<n>-inches.stl`.
+ * `file`: another model of `n` triangles to write in its place (big(n) drawn in inches; a part with old connectors).
  */
-async function withBig(browser: Browser, n: number, body: (path: string, opened: Opened) => Promise<void>, inches = false): Promise<void> {
-  const path = join(test.info().project.outputDir, inches ? `big-${n}-inches.stl` : `big-${n}.stl`);
+async function withBig(browser: Browser, n: number, body: (path: string, opened: Opened) => Promise<void>, file: BigFile = { name: `big-${n}.stl`, bytes: () => big(n) }): Promise<void> {
+  const path = join(test.info().project.outputDir, file.name);
   try {
-    writeFileSync(path, inches ? await bigScaled(n, 1 / 25.4) : await big(n));
+    writeFileSync(path, await file.bytes());
     const before = new Set(await rendererPids(browser));
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     try {
@@ -221,6 +224,68 @@ async function buildAndEncode(page: Page): Promise<{ build: number; encode: numb
   return { build: Math.round((marks.READY ?? Number.NaN) - joined), encode, bytes };
 }
 
+/**
+ * Clicks `testId` and resolves once what `until` names holds in the page: ms from the click event to the first change
+ * of the page after which it holds. For what no `change` event starts (`timed`) and the status strip may not show.
+ * `preview`: the marking card's status line has its sentence of what comes off. `ready`: the strip reads READY after a
+ * working label.
+ */
+async function clickTimed(page: Page, testId: string, until: 'preview' | 'ready'): Promise<number> {
+  const elapsed = page.evaluate(
+    ([id, until]) =>
+      new Promise<number>((resolve) => {
+        const text = (testId: string): string => document.querySelector(`[data-testid="${testId}"]`)?.textContent ?? '';
+        let t0 = Number.NaN;
+        let worked = false;
+        document.querySelector(`[data-testid="${id}"]`)?.addEventListener('click', () => void (t0 = performance.now()), { capture: true, once: true });
+        const observer = new MutationObserver(() => {
+          if (Number.isNaN(t0)) return;
+          const label = text('status-text');
+          worked ||= label.startsWith('WORKING: ');
+          if (until === 'preview' ? !text('g-old-mount-status').startsWith('This removes') : !(worked && label === 'READY')) return;
+          observer.disconnect();
+          resolve(Math.round(performance.now() - t0));
+        });
+        observer.observe(document.body, { attributes: true, characterData: true, childList: true, subtree: true });
+      }),
+    [testId, until] as const,
+  );
+  await page.getByTestId(testId).click();
+  return elapsed;
+}
+
+/**
+ * Runs `act` (a file chosen) and resolves once the seat card's "Looks good!" can be pressed: ms from the first change of
+ * the page that shows the seat card to the one that draws its example (`example`: `place.suggest` and `build.preview`),
+ * to the one that gives its line about old connectors the scan's answer (`scan`, with what it found; the scan goes to
+ * the worker once the example is drawn, so the scan alone is `scan` less `example`), and to the one that enables
+ * "Looks good!" (`good`). The scan sets no `busy`, so the strip the other rows read never shows it.
+ */
+async function seatTimed(page: Page, act: () => Promise<void>): Promise<{ example: number; scan: number; found: string; good: number }> {
+  await page.evaluate(() => {
+    const marks: { seat?: number; example?: number; scan?: number; good?: number; found?: string } = {};
+    Reflect.set(window, '__seat', marks);
+    new MutationObserver(() => {
+      const now = performance.now();
+      if (!document.querySelector('[data-testid="g-seat"]')) return;
+      marks.seat ??= now;
+      if ((document.querySelector('[data-testid="viewer-canvas"]')?.getAttribute('data-example-triangles') ?? '0') !== '0') marks.example ??= now;
+      const found = document.querySelector('[data-testid="g-found"]')?.getAttribute('data-found');
+      if (found) {
+        marks.scan ??= now;
+        marks.found ??= found;
+      }
+      if (document.querySelector<HTMLButtonElement>('[data-testid="g-seat-good"]')?.disabled === false) marks.good ??= now;
+    }).observe(document.body, { attributes: true, characterData: true, childList: true, subtree: true });
+  });
+  await act();
+  type Marks = { seat: number; example: number; scan: number; good: number; found: string };
+  const marks = (): Promise<Partial<Marks>> => page.evaluate(() => Reflect.get(window, '__seat') as Partial<Marks>);
+  await expect.poll(async () => Object.keys(await marks()), { timeout: 120_000 }).toEqual(expect.arrayContaining(['seat', 'example', 'scan', 'good']));
+  const { seat, example, scan, good, found } = (await marks()) as Marks;
+  return { example: Math.round(example - seat), scan: Math.round(scan - seat), found, good: Math.round(good - seat) };
+}
+
 /** Chooses `path` through the drop card's Choose a file, the path a user's file takes. */
 async function choose(page: Page, path: string): Promise<void> {
   // The drop card comes after the board pictures (B1): on a first visit Board is answered first, by a picture's click.
@@ -298,7 +363,72 @@ test.describe('performance @perf', () => {
         await expect(page.getByTestId('mount-face')).toHaveText('Back: the −Y side');
         record('setUnit1M', { inch, afterUnitHwm: memoryOf(renderer)?.hwm ?? null });
       },
-      true,
+      // big(n) drawn in inches, 25.4 times smaller.
+      { name: 'big-1000000-inches.stl', bytes: () => bigScaled(1_000_000, 1 / 25.4) },
+    );
+  });
+
+  // perf-budget.json's recorded removal1M (not gated; R1a2): a part of 1 M triangles with old connectors on its back.
+  // The marking card's list and previews take no `busy`, so the strip the other rows read never shows them: the first
+  // preview is timed on the card's own status line, from the link's click. "Remove them" is timed on the strip, to
+  // READY, the analysis of the cleaned part included. What the row shows is what DESIGN §8.2's rule costs: nothing of
+  // the card is aborted, so a call left in flight runs this long before the worker takes the next.
+  test('removes the old connectors of bigWithPegs(1_000_000): the first preview, then Remove them to READY', async ({ browser }) => {
+    test.setTimeout(180_000);
+    await withBig(
+      browser,
+      1_000_000,
+      async (path, { page, renderer, worker }) => {
+        await timed(page, () => choose(page, path));
+        await expect(page.getByTestId('viewer')).toHaveAttribute('aria-label', '3D view of pegs-1000000.stl: 120 × 74 × 120 mm, 1,000,000 triangles');
+        await seated(page);
+        await page.getByTestId('g-seat-no').click();
+        await cardReady(page, 'g-old-mount-link');
+        const line = page.getByTestId('g-old-mount-status');
+        const preview = await clickTimed(page, 'g-old-mount-link', 'preview');
+        // The hooked back is Surface A at this size: the row times the cut that the removal then makes.
+        await expect(line).toHaveText('This removes 4 pieces that stick out up to 10 mm.');
+        const remove = await clickTimed(page, 'g-old-mount-go', 'ready');
+        await expect(page.getByTestId('g-removed')).toBeVisible({ timeout: 60_000 });
+        await seated(page);
+        await expect(page.getByTestId('viewer-canvas')).not.toHaveAttribute('data-model-triangles', '1000000');
+        record('removal1M', { preview, remove, rendererHwm: memoryOf(renderer)?.hwm ?? null, wasmHeap: await wasmHeap(worker) });
+      },
+      { name: 'pegs-1000000.stl', bytes: () => bigWithPegs(1_000_000) },
+    );
+  });
+
+  // perf-budget.json's recorded detect1M (not gated; R1b2): what the scan for a part's own connectors (§8.1) adds
+  // between the seat card and its "Looks good!", on §11.4's part, which has none, and on one that has four; and the
+  // line's link, "Show what would come off", to the marking card's first preview sentence.
+  test('scans big(1_000_000) and bigWithPegs(1_000_000) for old connectors: the seat card to its line, to Looks good!, and the link to the first preview', async ({ browser }) => {
+    test.setTimeout(240_000);
+    let plain: Awaited<ReturnType<typeof seatTimed>> | null = null;
+    await withBig(browser, 1_000_000, async (path, { page }) => {
+      plain = await seatTimed(page, () => choose(page, path));
+      expect(plain.found).toBe('none');
+      await expect(page.getByTestId('g-found-show')).toHaveCount(0);
+      await seated(page);
+    });
+    await withBig(
+      browser,
+      1_000_000,
+      async (path, { page, renderer, worker }) => {
+        const pegs = await seatTimed(page, () => choose(page, path));
+        expect(pegs.found).toBe('sure');
+        await expect(page.getByTestId('g-found')).toContainText('skadify found connectors this part already has.');
+        await seated(page);
+        const show = await clickTimed(page, 'g-found-show', 'preview');
+        await expect(page.getByTestId('g-old-mount-status')).toHaveText('This removes 4 pieces that stick out up to 10 mm.');
+        record('detect1M', {
+          big: plain,
+          pegs,
+          show,
+          rendererHwm: memoryOf(renderer)?.hwm ?? null,
+          wasmHeap: await wasmHeap(worker),
+        });
+      },
+      { name: 'pegs-1000000.stl', bytes: () => bigWithPegs(1_000_000) },
     );
   });
 

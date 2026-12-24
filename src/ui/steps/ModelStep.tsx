@@ -21,7 +21,7 @@ import {
 import type { ModelData, Unit } from '../../geom/types';
 import type { StageName } from '../../rpc/protocol';
 import { checkSize } from '../../app/sizeRule';
-import { CHANGES_TITLE, changeRepairs } from '../../app/copy/spacing';
+import { CHANGES_TITLE } from '../../app/copy/spacing';
 import { Banner } from '../Banner';
 import { Segmented } from '../controls/Segmented';
 import { Mark } from '../Mark';
@@ -41,7 +41,7 @@ import {
   sizeLine,
   sizeWords,
   stageLine,
-  unitChanged,
+  changesOf,
 } from '../../app/copy/model';
 import '../styles/steps/model.css';
 
@@ -151,7 +151,7 @@ export function ModelStep({
   const notSolid = notSolidText(bodies);
   const proxy = banners.includes('proxy') ? model.proxy : null;
   // What skadify changed in the part, away from the file (owner decision 20): said here, where it applies.
-  const changes = [...(unit.applied === (unit.declared ?? 'mm') ? [] : [unitChanged(unit.applied, unit.declared)]), ...changeRepairs(model.report)];
+  const changes = changesOf(model);
 
   /**
    * A banner button hands focus on before its banner can go (§9.8): to the unit's radio, or outside

@@ -58,4 +58,7 @@ A pull request passes `npm run check`. Anything touching privacy is checked with
 ## How work lands
 
 The design is [docs/DESIGN.md](docs/DESIGN.md); the queue is [TODO.md](TODO.md). The
-project's working loop is in [AGENTS.md](AGENTS.md).
+project's working loop is in [AGENTS.md](AGENTS.md). Its check records and receipts
+(`.mergereceipt/checks/`, `.mergereceipt/receipts/`) are not committed here: they are left out of each commit
+([docs/HOSTING.md](docs/HOSTING.md), Settled). A pull request follows
+[the template](.github/pull_request_template.md).

@@ -13,6 +13,7 @@ import { HoleLayer } from './holeLayer';
 import { ModelLayer } from './modelLayer';
 import { ArrowLayer, FillLayer, OutlineLayer } from './mountLayer';
 import { attachPicking } from './picking';
+import { RemovalLayer } from './removalLayer';
 import { seatedInUsed } from './seat';
 import { inchBox, SizeLayer } from './sizeLayer';
 
@@ -28,6 +29,8 @@ export interface ViewerServices {
   ray(originM: Vec3, dirM: Vec3): Promise<PickHit | null>;
   /** A click: the controller's pick. */
   pickAt(originM: Vec3, dirM: Vec3): void;
+  /** A click on the part while the marking card is open (`mark`): the surface under it is marked (§8.2). */
+  markAt?(originM: Vec3, dirM: Vec3): void;
   /** The board to draw for a state (app/board.ts, from the registry); the same object while nothing it reads changes. */
   boardOf(state: Pick<AppState, 'mount' | 'place' | 'choice'> & Partial<Pick<AppState, 'model' | 'dismissed' | 'hookEdit' | 'layoutKind' | 'comparePreview'>>): BoardSpec | null;
   /** B3b: the holes to mark while the picked layout is edited at Hooks (app/hookEdit.ts); null outside that view. */
@@ -69,7 +72,11 @@ export interface ViewerServices {
   quiet?(): boolean;
 }
 
-export type ViewStep = 'side' | 'hangs' | 'size' | 'start' | 'edit' | 'other';
+/**
+ * `mark`: the card that removes the connectors a part already has is open (§8.2). The view decides it itself, from
+ * `state.removal`, whatever `ViewerServices.step` says; it draws the part alone, with what would come off in red.
+ */
+export type ViewStep = 'side' | 'hangs' | 'size' | 'start' | 'edit' | 'mark' | 'other';
 
 // ── What a step's view shows (B2). Each condition is decided here and nowhere else: a step that draws its view another
 // way changes these, and `cameraFor` in createViewer for the camera. ──
@@ -80,12 +87,18 @@ export const outlinesOn = (step: ViewStep): boolean => step === 'side';
  * Side is answered, when no side and no up is the user's yet; not while the size question shows the part and the board.
  */
 export const arrowOn = (step: ViewStep): boolean => step === 'hangs' || step === 'other' || step === 'edit';
-/** Board on: the board is drawn behind the part in every step but Side. */
-export const boardOn = (step: ViewStep): boolean => step !== 'side';
+/** Board on: the board is drawn behind the part in every step but Side and the marking card. */
+export const boardOn = (step: ViewStep): boolean => step !== 'side' && step !== 'mark';
 /** Marks on: the holes under the part are marked, and a tap on one edits, while the picked layout is edited (B3b). */
 export const marksOn = (step: ViewStep): boolean => step === 'edit';
 /** Example on: the pose's connectors are drawn dashed while Hangs asks. */
 export const exampleOn = (step: ViewStep): boolean => step === 'hangs';
+/**
+ * Model view on: without a mount the camera goes back to the model frame's view whenever nothing is in flight. Not on
+ * the marking card, whose list and previews take no `busy`: it would turn the camera back at every change of its
+ * status line.
+ */
+export const modelViewOn = (step: ViewStep, mount: AppState['mount']): boolean => step !== 'mark' && mount === null;
 /**
  * A part smaller than one hole of the board it is drawn on (B1's size rule, as the view sees it): its board is what the
  * camera frames, in every step that draws the board.
@@ -99,8 +112,9 @@ export const zoomOf = (step: ViewStep): number => (step === 'hangs' ? HANGS_ZOOM
 export const HOVER_MAX_TRIS = 1_000_000;
 
 /**
- * A back face exists and nothing is in flight. Hover and click pick only then, and only while the frame shows the Side
- * step (`ViewerServices.sidePicking`, L1): a reopened Side picks too, and a tap on Hangs never changes the side.
+ * A back face exists and nothing is in flight. Hover and click pick only then, and only where the app says a click
+ * picks a side (`ViewerServices.sidePicking`, L1): on Side, a reopened one too, and on Hangs only on the seat card's
+ * detour and on the seat card that no hook fits (`guided.takesSideClick`). Any other tap on Hangs changes no side.
  */
 export const pickable = ({ phase, busy, back }: Pick<AppState, 'phase' | 'busy' | 'back'>): boolean =>
   phase === 'ready' && busy === null && back !== null;
@@ -141,6 +155,27 @@ export function viewOf(frame: Frame | null, behind = false): ViewAxes {
   const x: Vec3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
   const k = behind ? 1 : -1;
   return { up: u, from: [k * (x[0] + n[0]) + 0.8 * u[0], k * (x[1] + n[1]) + 0.8 * u[1], k * (x[2] + n[2]) + 0.8 * u[2]] };
+}
+
+/** The marking card's view: the surface's normal turned this far toward up and sideways, degrees. */
+export const MARK_VIEW = { up: 25, side: 20 } as const;
+/** A surface whose normal is within this of ±Z_M is looked at with +Y_M up, degrees. */
+export const MARK_FLAT_DEG = 30;
+
+/**
+ * The marking card's view of a surface (§8.2): from the surface's side, a little from above and from the side, so the
+ * neighbouring faces stay in sight and can be clicked. Up is +Z_M, or +Y_M for a surface that faces up or down.
+ */
+export function markView({ n }: Pick<Plane, 'n'>): ViewAxes {
+  const up: Vec3 = Math.abs(n[2]) > Math.cos((MARK_FLAT_DEG * Math.PI) / 180) ? [0, 1, 0] : [0, 0, 1];
+  // The up across the surface, and the direction to its side.
+  const along = up[0] * n[0] + up[1] * n[1] + up[2] * n[2];
+  const a: Vec3 = [up[0] - along * n[0], up[1] - along * n[1], up[2] - along * n[2]];
+  const len = Math.hypot(...a);
+  const u: Vec3 = [a[0] / len, a[1] / len, a[2] / len];
+  const x: Vec3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const [p, q] = [Math.tan((MARK_VIEW.up * Math.PI) / 180), Math.tan((MARK_VIEW.side * Math.PI) / 180)];
+  return { up, from: [n[0] + p * u[0] + q * x[0], n[1] + p * u[1] + q * x[1], n[2] + p * u[2] + q * x[2]] };
 }
 
 /** Hangs' view in W: mostly from the front (−Y_W), a little from the left and from above. */
@@ -295,7 +330,9 @@ function addCameraLight(camera: PerspectiveCamera, light: DirectionalLight, [x, 
 }
 
 export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subscribe'>, services: ViewerServices): Viewer {
-  const canPick = (state: AppState): boolean => pickable(state) && services.sidePicking(state);
+  /** The marking card is open (§8.2): the view's own test. The card's unmount clears `removal`, which ends it. */
+  const marking = (state: AppState): boolean => !!state.removal && state.phase === 'ready';
+  const canPick = (state: AppState): boolean => pickable(state) && (marking(state) || services.sidePicking(state));
   // First, so a missing WebGL 2 throws before anything else exists.
   const renderer = createRenderer();
   const canvas = renderer.domElement;
@@ -343,11 +380,13 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     const connectors = new ConnectorLayer(group);
     const example = new ExampleLayer(group, services.quiet?.() ?? false);
     const sizeMark = new SizeLayer(group);
+    const removal = new RemovalLayer(group);
     const holes = new HoleLayer(host, canvas, camera, (site) => services.tapHole(site), (site) => services.hoverHook?.(site));
     undo.push(() => {
       holes.dispose();
       example.dispose();
       sizeMark.dispose();
+      removal.dispose();
       connectors.dispose();
       board.dispose();
       outline.dispose();
@@ -395,7 +434,7 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       canvas.dataset.exampleAt = example.centre()?.map((x) => Math.round(x * 10) / 10 + 0).join(',') ?? '';
       // How far down the view the lowest of what Hangs must show is drawn (the part's top edge, the example), as a
       // share of the view's height to three decimals; empty in every other step.
-      const seen = exampleOn(framed) || underSheet() ? mustSee() : [];
+      const seen = exampleOn(framed) || framed === 'mark' || underSheet() ? mustSee() : [];
       canvas.dataset.mustSeeBottom = seen.length > 0 ? String(Math.round(((1 - screenSpan(seen).lo) / 2) * 1000) / 1000) : '';
       canvas.dataset.board = board.shown ? '1' : '0';
       canvas.dataset.boardSlots = String(board.slots);
@@ -408,6 +447,8 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       canvas.dataset.framedOn = onBoard ? 'board' : 'part';
       canvas.dataset.connectorTriangles = String(connectors.triangles);
       canvas.dataset.connectorPlacement = connectors.shown?.id ?? '';
+      // What the marking card shows in red: the triangles of the solid that would come off; 0 for none.
+      canvas.dataset.removalTriangles = String(removal.triangles);
       // The hole marks follow the camera: placed after the scene is drawn, from the matrices it was drawn with.
       holes.project();
       canvas.dataset.holeMarks = String(holes.count);
@@ -520,15 +561,18 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     };
     /**
      * What Hangs must keep in sight: the part's top edge (the corners of its box furthest along the up) and the
-     * example connectors' corners.
+     * example connectors' corners. The marking card keeps the part's whole box in sight.
      */
     const mustSee = (): Vec3[] => {
       const mount = store.get().mount;
-      if (!shown || !mount) return [];
+      if (!shown) return [];
       const { min, max } = shown.bbox;
-      const u = mount.frame.upM;
       const corners: Vec3[] = [];
       for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) corners.push([x, y, z]);
+      // The marking card: the whole part, above the card's bar. It needs no mount.
+      if (framed === 'mark') return corners;
+      if (!mount) return [];
+      const u = mount.frame.upM;
       // Under a phone's sheet the whole part and its connectors: what the layouts compared differ in (GF18).
       if (!exampleOn(framed)) return [...corners, ...connectors.corners()];
       const along = (p: Vec3): number => p[0] * u[0] + p[1] * u[1] + p[2] * u[2];
@@ -543,7 +587,8 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       return { lo: Math.min(...ys), hi: Math.max(...ys) };
     };
     /**
-     * Set after a fit or a new example while the example is on; `draw` then moves the camera so that `mustSee` is above
+     * Set after a fit or a new example while the example is on, and on the marking card at each framing and each time
+     * its work ends (its status line has its sentence and its bar its height by then); `draw` then moves the camera so that `mustSee` is above
      * what the frame lays over the view's bottom (`clearOf`). In `draw`, not in `fit`: the legend's own row for the
      * example is laid out by then. Never after an orbit alone, so the user's own view is left as it is.
      */
@@ -630,8 +675,8 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       board.set(!boardOn(step) ? null : services.boardOf(shownExample ? { ...state, place: shownExample } : state));
       const preview = state.place?.preview ?? null;
       // Side asks about the side alone: opened again with a layout chosen, it draws the part and its outlines, as it
-      // did the first time, and no connectors.
-      const drawn = outlinesOn(step) ? null : preview;
+      // did the first time, and no connectors. The marking card draws the part alone.
+      const drawn = outlinesOn(step) || step === 'mark' ? null : preview;
       if (drawn !== connectors.shown) {
         connectors.set(drawn);
         newPreview = drawn !== null;
@@ -654,7 +699,7 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
         outline.mark(sides.selected, sides.focused);
         selectedSide = sides.selected;
       }
-      const fillPlane = model ? (services.fill?.(state) ?? null) : null;
+      const fillPlane = model && step !== 'mark' ? (services.fill?.(state) ?? null) : null;
       if (!fillPlane || !model) {
         if (filled) fill.set(null, null);
         filled = null;
@@ -675,6 +720,8 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
         hovered = null;
         outline.setHover(null, null);
       }
+      // What would come off, in red, while the marking card previews it: the worker's mesh, by reference.
+      removal.set(step === 'mark' ? (state.removal?.preview?.removed ?? null) : null, !!model?.proxy);
       const mark = step === 'size' && model ? { model, mount } : null;
       if (mark?.model.bbox !== marked?.model.bbox || mark?.mount !== marked?.mount) {
         marked = mark;
@@ -746,10 +793,13 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
      * is answered from in front, the part on its board; Side looks at the selected side from behind the board, or at the
      * model as the file has it while none is selected; Hangs from in front, as it hangs (B2); every later step from behind unless the toggle says front
      * (§9.2 F). Null without a mount: the view stays, or is the model frame's (`update`). Call after `decorate`, which
-     * sets the selected side.
+     * sets the selected side. The marking card (§8.2) faces the surface selected on it.
      */
     const cameraFor = (state: AppState, step: ViewStep): ViewAxes | null => {
       const { mount } = state;
+      // The marking card faces the selected surface, on a part with no way up too (no mount); with none selected the
+      // camera stays. The axes are the same for the same plane, so a store update that leaves the plane keeps an orbit.
+      if (step === 'mark') return state.removal?.plane ? markView(state.removal.plane) : null;
       if (mount === null) return null;
       if (step === 'size') return sizeView(mount.frame);
       if (step === 'side') return selectedSide >= 0 ? viewOf(mount.frame, true) : MODEL_VIEW;
@@ -758,9 +808,12 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       if (step === 'edit') return editOf(mount.frame, holes.shown?.behind ?? true);
       return viewOf(mount.frame, behindOf(state));
     };
+    /** The marking card was working at the last update, and the plane it faced then. */
+    let markWorking = false;
+    let markPlane: Plane | null = null;
     const update = (state: AppState): void => {
       const { model, mount, busy } = state;
-      const step = services.step(state);
+      const step = marking(state) ? 'mark' : services.step(state);
       // B3b: the hole marks, and the connectors at full orange over the board, while the picked layout is edited.
       const marks = marksOn(step) && mount ? services.holes(state) : null;
       const opened = holes.set(marks);
@@ -768,16 +821,21 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       const was = framed;
       framed = step;
       const fresh = model !== shown && (model === null || model.mesh !== shown?.mesh); // show() refits it
-      const turned = mount ? false : model !== null && (model.mesh !== shown?.mesh || busy === null) && turnTo(MODEL_VIEW);
-      // A new model, or the step closed (Use this side, a busy state) without a pointer event: the hover goes.
-      if (model !== shown || (hovered && !canPick(store.get()))) {
+      const turned = modelViewOn(step, mount) && model !== null && (model.mesh !== shown?.mesh || busy === null) && turnTo(MODEL_VIEW);
+      // A new model, or the step closed (Use this side, a busy state) without a pointer event: the hover goes. The
+      // marking card shows none: one on screen as it opens (the pointer resting on the part) goes too.
+      if (model !== shown || (hovered && (step === 'mark' || !canPick(store.get())))) {
         hovered = null;
         outline.setHover(null, null);
       }
       decorate(state, step);
       show(model);
       const want = cameraFor(state, step);
-      const refit = turned || (want !== null && turnTo(want));
+      // The marking card is framed again for another plane, by value: one with the same normal has the same axes.
+      const plane = step === 'mark' ? (state.removal?.plane ?? null) : null;
+      const moved = plane !== null && !(plane.d === markPlane?.d && plane.n.every((x, k) => x === markPlane?.n[k]));
+      markPlane = plane;
+      const refit = turned || (want !== null && turnTo(want)) || moved;
       if (marks && (refit || opened || fresh)) {
         // The edit view has its own fit: the part plus one hole of margin, or nearer where touch targets need it.
         fitHoles(marks);
@@ -794,6 +852,10 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       // Hangs, newly framed or with a new example: clear of the legend before it is drawn. Under a phone's sheet, the
       // comparison's part and the card in view's connectors at every update: the sheet is laid out only after it.
       if (exampleOn(step) && (refit || fresh || newPreview)) clearPending = true;
+      // The marking card: clear of its bar at each framing, and each time its work ends.
+      const working = step === 'mark' && state.removal?.working != null;
+      if (step === 'mark' && (refit || (markWorking && !working))) clearPending = true;
+      markWorking = working;
       if (step === 'other' && !marks) sheetPending = true;
       newPreview = false;
       request();
@@ -814,6 +876,8 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     // Hover previews what a click would choose: the support plane of the hit face's normal and its contact (MVP2).
     let hovered: Vec3 | null = null;
     const hover = (hit: PickHit | null): void => {
+      // The marking card shows nothing on hover.
+      if (framed === 'mark') return;
       const model = shown;
       const n = hit && model ? services.triNormal(model.mesh, hit.tri) : null;
       const included = model ? model.bodies.reduce((sum, b) => sum + (b.included ? b.triCount : 0), 0) : 0;
@@ -831,11 +895,13 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       attachPicking(canvas, camera, {
         enabled: () => canPick(store.get()),
         ray: (o, d) => {
+          // The marking card's hover asks no ray.
+          if (framed === 'mark') return Promise.resolve(null);
           // An answer for a model no longer shown is dropped.
           const asked = shown;
           return services.ray(o, d).then((hit) => (shown === asked ? hit : null));
         },
-        pick: (o, d) => services.pickAt(o, d),
+        pick: (o, d) => (framed === 'mark' ? services.markAt?.(o, d) : services.pickAt(o, d)),
         hover,
       }),
     );

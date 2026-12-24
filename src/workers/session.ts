@@ -1,7 +1,9 @@
 // The geometry worker's session: the model main holds, what its ops need to change it, the
 // ops that set it and the analysis that reads it (DESIGN §4.2). A module of its own so that
 // Node can import it; geom.worker.ts serves it.
-import { backFaces, planeAt, type BackBasis } from '../analysis/backFace';
+import { backFaces, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
+import { detectMounts } from '../analysis/detectMount';
+import { surfaceAt, surfaces } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
 import { seating, type SeatKept } from '../analysis/seat';
 import { buildBvh, rayFirstHit, type Bvh } from '../geom/bvh';
@@ -9,13 +11,15 @@ import { mountContext } from '../analysis/mountFrame';
 import { previewMesh } from '../build/preview';
 import { applyBuild, buildKey, type BuildSummary, type BuiltPart } from '../build/apply';
 import { couponParts } from '../build/coupon';
+import { cutAt } from '../build/removeMount';
+import { namedForRemoval } from '../export/changes';
 import { exportTransform } from '../export/orient';
 import { couponName, exportName } from '../export/naming';
 import { writeStl } from '../export/stl';
 import { write3mf } from '../io/threemf/write';
 import { identity } from '../geom/mat4';
 import { upCandidates } from '../analysis/up';
-import { OPEN } from '../geom/adjacency';
+import { adjacency, OPEN } from '../geom/adjacency';
 import { isSolid, manifold } from '../geom/manifoldBridge';
 import { bodyProps, combine, type BodyProps } from '../geom/massprops';
 import { NO_PACE, PACE_EVERY, pacer, type Pace, type Tick } from '../geom/pace';
@@ -24,7 +28,7 @@ import { distanceToEdge, summedArea } from '../geom/raster';
 import { repairMesh } from '../geom/repair';
 import { extentOf, maxExtent, TWIN_DEG, UP_PRIOR_MIN } from '../geom/tolerances';
 import { cross, dot } from '../geom/vec';
-import type { Body, ModelData, MountContext, Plane, Proxy, Vec3 } from '../geom/types';
+import type { Body, ModelData, MountContext, Plane, Proxy, TriMesh, Vec3 } from '../geom/types';
 import { LIMITS } from '../io/limits';
 import { loadModel } from '../io/load';
 import { suggestUnit, UNIT_SCALE } from '../io/units';
@@ -35,6 +39,7 @@ import { checkInput, checkPlacement } from '../placement/check';
 import { AppError, type BackResult, type FrameRef, type GeomOps } from '../rpc/protocol';
 import type { BuildRequest } from '../build/apply';
 import { systemOf } from '../systems/registry';
+import { SKADIS } from '../systems/skadis';
 import type { Handlers, OpContext } from '../rpc/server';
 
 export interface SessionState {
@@ -52,6 +57,8 @@ export interface SessionState {
   baseScale: number;
   /** The proxy as loaded, scaled from as basePositions is; null when the model has none. */
   baseProxy: Proxy | null;
+  /** The offset of the last removal's plane (`model.removed.plane.d`) as loaded, scaled from as basePositions is. */
+  baseCutD: number | null;
   /** The last setFrame's mount context; null after every change of the model, which it was built on. */
   mount: MountContext | null;
 }
@@ -71,6 +78,11 @@ export interface Session {
   coupon: Handlers<GeomOps>['coupon.build'];
   ray: Handlers<GeomOps>['pick.ray'];
   planeAt: Handlers<GeomOps>['analyze.planeAt'];
+  surfaces: Handlers<GeomOps>['analyze.surfaces'];
+  surfaceAt: Handlers<GeomOps>['analyze.surfaceAt'];
+  mounts: Handlers<GeomOps>['analyze.mounts'];
+  removal: Handlers<GeomOps>['build.removal'];
+  removeMount: Handlers<GeomOps>['session.removeMount'];
   /** The model main holds: state()?.model ?? null. */
   current(): ModelData | null;
   state(): Readonly<SessionState> | null;
@@ -80,8 +92,23 @@ export interface Session {
  *  `samePlane`, which main compares sides by). */
 const SAME_SIDE_COS = Math.cos((TWIN_DEG * Math.PI) / 180);
 const SAME_SIDE_OFFSET = 0.05;
+/** §8.3: a cut's normal is unit when its length is within this of 1. */
+const UNIT_EPS = 1e-6;
 
 const noModel = (): AppError => new AppError('internal', 'No model is loaded.');
+/** The picked triangle must be one the analysis reads (§6.3): a full-mesh id, a whole number, in an included body. */
+function includedTri(bodies: readonly Body[], tri: number): void {
+  if (!Number.isInteger(tri) || !bodies.some((b) => b.included && tri >= b.triStart && tri < b.triStart + b.triCount)) {
+    throw new AppError('internal', 'The picked triangle is not in an included body.', { detail: { tri } });
+  }
+}
+/** §8.3: the plane of a cut is one analyze.surfaces or analyze.surfaceAt answered, n unit and d finite. A longer n
+ *  would scale every length the cut compares along it, and a NaN reads as nothing standing out. */
+function cutPlane({ n, d }: Plane): void {
+  if (!(Math.abs(Math.hypot(n[0], n[1], n[2]) - 1) <= UNIT_EPS) || !Number.isFinite(d)) {
+    throw new AppError('internal', 'The plane of a cut has no unit normal or no offset.', { detail: { n: String(n), d } });
+  }
+}
 
 const sameVec = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((x, k) => Object.is(x, b[k]));
 
@@ -104,6 +131,7 @@ const loadedState = (model: ModelData, bodyProps: BodyProps[]): SessionState => 
   basePositions: model.mesh.positions,
   baseScale: model.unit.scaleToMm,
   baseProxy: model.proxy,
+  baseCutD: model.removed?.plane.d ?? null,
   mount: null,
 });
 
@@ -226,7 +254,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     setUnit: async ({ unit }, ctx) => {
       const before = state;
       if (!before) throw noModel();
-      const { model, basePositions: base, baseScale, baseProxy } = before;
+      const { model, basePositions: base, baseScale, baseProxy, baseCutD } = before;
       if (unit === model.unit.applied) return model;
       const pace = paceOf(tickOf(ctx));
       const r = UNIT_SCALE[unit] / baseScale;
@@ -245,6 +273,8 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         bbox: { min, max },
         ...combine(model.bodies, props, diag),
         proxy,
+        // The cut plane moves with the positions (§8.3): from the base value, so changing back restores it exactly.
+        ...(model.removed && baseCutD !== null ? { removed: { ...model.removed, plane: { n: model.removed.plane.n, d: baseCutD * r } } } : {}),
       };
       ctx.check();
       state = { ...before, model: next, bodyProps: props, mount: null };
@@ -269,13 +299,16 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     },
 
     // Reads the model main holds: its positions at the applied unit, its included bodies, their COM. Changes nothing.
+    // After a removal the side on the cut plane goes first (§6.6, `preferCut`): the one switch of that preference. The
+    // seat's rows were taken from the analysis's own order and are matched by plane, so the new order moves nothing there.
     back: async (_args, ctx) => {
       if (!state) throw noModel();
+      const { model } = state;
       ctx.progress('candidates', null);
-      const { result, keep } = await analysed(state.model, ctx);
+      const { result, keep } = await analysed(model, ctx);
       ctx.check();
       keep();
-      return result;
+      return preferCut(result, model.removed?.plane);
     },
 
     // Reads the model as analyze.back does, for the back plane main chose. Changes nothing. The opening it keeps up
@@ -365,8 +398,9 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const { systemId, connectorId } = req.placement;
       // Spacing is named on every object of the 3MF (owner decision 20); an STL has no names.
       const suffix = spacingSuffix(spacingOf(req.placement.params));
-      // A file skadify spread before, loaded back, keeps one suffix: the old one goes first.
-      const named = namedForSpacing(parts, suffix);
+      // A file skadify spread before, loaded back, keeps one suffix: the old one goes first. A body whose old
+      // connectors were cut off says so first (§8.3; the parts are in body order).
+      const named = namedForSpacing(namedForRemoval(parts, state?.model.removed?.bodies ?? []), suffix);
       const bytes = format === 'stl' ? await writeStl(meshes, T, pace) : await write3mf(named, T, pace);
       ctx.check();
       return {
@@ -403,14 +437,91 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       if (!state) throw noModel();
       const { model } = state;
       const { mesh, bodies, comM } = model;
-      if (!bodies.some((b) => b.included && tri >= b.triStart && tri < b.triStart + b.triCount)) {
-        throw new AppError('internal', 'The picked triangle is not in an included body.', { detail: { tri } });
-      }
+      includedTri(bodies, tri);
       ctx.progress('candidates', null);
       const found = await planeAt(mesh, includedTris(bodies), comM, tri, paceOf(tickOf(ctx)), basis?.model === model ? basis.basis : null);
       if (!found) throw new AppError('no-back-face', 'The picked face has no area.', { detail: { tri } });
       ctx.check();
       return found;
+    },
+
+    // The card's list (§8.3): the flat surfaces of the included bodies with something sticking out. Changes nothing.
+    surfaces: async (_args, ctx) => {
+      if (!state) throw noModel();
+      const { mesh, bodies } = state.model;
+      ctx.progress('detect', null);
+      const found = await surfaces(mesh, includedTris(bodies), paceOf(tickOf(ctx)));
+      ctx.check();
+      return found;
+    },
+
+    // The flat surface a picked triangle of an included body lies on (§8.3); null is main's "not flat". Changes nothing.
+    surfaceAt: async ({ tri }, ctx) => {
+      if (!state) throw noModel();
+      const { mesh, bodies } = state.model;
+      includedTri(bodies, tri);
+      ctx.progress('detect', null);
+      const found = await surfaceAt(mesh, includedTris(bodies), tri, paceOf(tickOf(ctx)));
+      ctx.check();
+      return found;
+    },
+
+    // The wall the included bodies' own Skadis-style connectors stand on, found without being shown (§8.1); null when
+    // none is found. Paced, with no manifold call, so it can be stopped softly. Changes nothing.
+    mounts: async (_args, ctx) => {
+      if (!state) throw noModel();
+      const { mesh, bodies } = state.model;
+      // §8.1 fits the board's point lattice; a rail has none.
+      const { lattice } = SKADIS;
+      if (lattice.kind !== 'points') throw new AppError('internal', 'Skadis has no point lattice.');
+      ctx.progress('detect', null);
+      const found = await detectMounts(mesh, includedTris(bodies), lattice, paceOf(tickOf(ctx)));
+      ctx.check();
+      return found;
+    },
+
+    // What a cut at `plane` would take off, or why it is refused (§8.3). Changes nothing: the cut is a pure function of
+    // the model and the plane, and session.removeMount runs it again.
+    removal: async ({ plane }, ctx) => {
+      if (!state) throw noModel();
+      cutPlane(plane);
+      const cut = await cutAt(await manifold(), state.model, plane, paceOf(tickOf(ctx)), (stage) => ctx.progress(stage, null));
+      ctx.check();
+      if (cut.blocked) return { plane, removed: null, pieces: 0, depth: cut.depth, blocked: cut.blocked };
+      return { plane, removed: cut.removed, pieces: cut.pieces, depth: cut.depth, blocked: null };
+    },
+
+    // §8.3: the model without what stood past `plane`, as a new session around a new model (loadedState, not a patch
+    // of the old state: setUnit rescales from basePositions, and the uncut base against the new indices would be a
+    // corrupt mesh). The cut bodies come out of manifold welded and closed and the others were repaired at load, so the
+    // result is measured, not repaired: no weld quantum of the smaller extent, no seam between a fresh cap and a
+    // neighbouring body. `unit` and `report` stay the model's own: the size question and the repair list are about
+    // the file. Built completely before the last check, so a failed or cancelled op leaves the session as it was.
+    removeMount: async ({ plane }, ctx) => {
+      const before = state;
+      if (!before) throw noModel();
+      const { model } = before;
+      cutPlane(plane);
+      const tick = tickOf(ctx);
+      const pace = paceOf(tick);
+      const cut = await cutAt(await manifold(), model, plane, pace, (stage) => ctx.progress(stage, null));
+      // Main previews every plane it sends (build.removal), so a refusal here is the caller's error; gaps keep their code.
+      if (cut.blocked === 'not-solid') throw new AppError('not-solid', 'This part has gaps in its surface, so nothing can be cut from it.');
+      if (cut.blocked) throw new AppError('internal', `A cut that is refused (${cut.blocked}) cannot be applied.`, { detail: { blocked: cut.blocked } });
+      const { mesh } = cut;
+      const { neighbors } = await adjacency(mesh.indices, mesh.positions.length / 3, mesh.bodyOfTri ?? null, pace);
+      // The solid check runs on the cut bodies only; a body that was not cut carries its flag. The bodies are the
+      // model's, one for one and in order (cutAt and measured() each map them), so only the flags can have changed.
+      const { bodies, props, bbox, volume, comM, proxy } = await measured(mesh, cut.bodies, neighbors, (i) => cut.cut.includes(i), ctx, tick, paceOf, proxyAbove);
+      const gappy = cut.cut.find((i) => !bodies[i]?.solid);
+      if (gappy !== undefined) throw new AppError('removal-failed', 'The old connectors could not be removed.', { detail: { status: 'not-solid', body: gappy } });
+      const cutBefore = model.removed?.bodies ?? [];
+      // The plane of this cut replaces an earlier one's: the first side is where the part hung last (§6.6).
+      const removed = { bodies: [...new Set([...cutBefore, ...cut.cut])].sort((a, b) => a - b), plane: { n: [plane.n[0], plane.n[1], plane.n[2]] as Vec3, d: plane.d } };
+      const next: ModelData = { ...model, mesh, bodies, bbox, volume, comM, proxy, removed };
+      ctx.check();
+      state = loadedState(next, props);
+      return next;
     },
 
     current: () => state?.model ?? null,
@@ -419,9 +530,9 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
 }
 
 /**
- * The parsed model with its mesh repaired, each body checked as a solid, its mass properties, the
- * repaired bbox, the unit suggestion and, over `proxyAbove` triangles, its render proxy; and each
- * body's properties.
+ * The parsed model with its mesh repaired (weld, seam, hole fill: `repairMesh`), then measured: each body checked as a
+ * solid, its mass properties, the repaired bbox, the unit suggestion and, over `proxyAbove` triangles, its render
+ * proxy; and each body's properties.
  */
 async function repaired(
   parsed: ModelData,
@@ -437,7 +548,40 @@ async function repaired(
       detail: { degenerate: report.degenerate },
     });
   }
+  const { bodies, props, bbox, volume, comM, proxy } = await measured(mesh, found, neighbors, () => true, ctx, tick, paceOf, proxyAbove);
+  // Repair drops degenerate triangles and their vertices: the size shown, and the unit suggested
+  // from it, are the repaired mesh's.
+  const model: ModelData = {
+    ...parsed,
+    mesh,
+    bodies,
+    unit: { ...parsed.unit, suggestion: suggestUnit(maxExtent(bbox), parsed.unit.declared) },
+    bbox,
+    volume,
+    comM,
+    report: { ...report, nanDropped: parsed.report.nanDropped },
+    proxy,
+  };
+  return { model, props };
+}
 
+/**
+ * What the session reads off a mesh it does not repair: each body `check` names checked as a solid (any other carries
+ * its flag), every body's mass properties, the bbox, the combined mass fields and, over `proxyAbove` triangles, the
+ * render proxy. `neighbors` are the mesh's edge neighbours (adjacency): the solid check's open-edge test. A load runs
+ * it after the repair, on every body; session.removeMount runs it alone, on the bodies it cut (§8.3).
+ */
+async function measured(
+  mesh: TriMesh,
+  found: readonly Body[],
+  neighbors: Int32Array,
+  check: (body: number) => boolean,
+  ctx: OpContext,
+  tick: Tick,
+  paceOf: (tick: Tick) => Pace,
+  proxyAbove: number,
+): Promise<{ bodies: Body[]; props: BodyProps[]; proxy: Proxy | null } & Pick<ModelData, 'bbox' | 'volume' | 'comM'>> {
+  const pace = paceOf(tick);
   ctx.progress('solid', null);
   // A model may have up to 65 535 bodies: progress is posted when the pace yields, not per body.
   let checked = 0;
@@ -446,19 +590,17 @@ async function repaired(
     await tick();
   });
   const bodies: Body[] = [];
-  for (const body of found) {
+  for (const [i, body] of found.entries()) {
     await solidPace();
     // manifold-3d refuses every open edge, so a body with one is not solid without the call. The call
     // itself is one WASM call and is not paced: a cancel during it is the hard cancel (§4.5).
-    const open = neighbors.subarray(3 * body.triStart, 3 * (body.triStart + body.triCount)).includes(OPEN);
-    bodies.push({ ...body, solid: !open && (await isSolid(mesh, body)) });
+    const open = (): boolean => neighbors.subarray(3 * body.triStart, 3 * (body.triStart + body.triCount)).includes(OPEN);
+    bodies.push(check(i) ? { ...body, solid: !open() && (await isSolid(mesh, body)) } : body);
     checked++;
   }
 
   const props: BodyProps[] = [];
   for (const body of bodies) props.push(await bodyProps(mesh, body, pace));
-  // Repair drops degenerate triangles and their vertices: the size shown, and the unit suggested
-  // from it, are the repaired mesh's.
   const { min, max, diag } = await extentOf(mesh, pace);
   const bbox = { min, max };
   let proxy: Proxy | null = null;
@@ -468,15 +610,5 @@ async function repaired(
     // Every body under about one cell: the mesh is drawn, not a proxy of no triangle under a banner.
     if (proxy.indices.length === 0) proxy = null;
   }
-  const model: ModelData = {
-    ...parsed,
-    mesh,
-    bodies,
-    unit: { ...parsed.unit, suggestion: suggestUnit(maxExtent(bbox), parsed.unit.declared) },
-    bbox,
-    ...combine(bodies, props, diag),
-    report: { ...report, nanDropped: parsed.report.nanDropped },
-    proxy,
-  };
-  return { model, props };
+  return { bodies, props, bbox, ...combine(bodies, props, diag), proxy };
 }

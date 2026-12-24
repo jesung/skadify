@@ -104,7 +104,7 @@ export function Card({
 }
 
 /** The key to the colours on the part: each mark drawn as it is in the view, with its name. */
-export function Key({ items, testId }: { items: readonly { mark: 'side' | 'up' | 'hook' | 'example'; name: string }[]; testId: string }) {
+export function Key({ items, testId }: { items: readonly { mark: 'side' | 'up' | 'hook' | 'example' | 'remove'; name: string }[]; testId: string }) {
   return (
     <ul class="g-key" data-testid={testId}>
       {items.map((item) => (

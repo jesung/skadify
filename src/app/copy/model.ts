@@ -1,8 +1,9 @@
 // Model (step 2; B1): the file or the sample, the reading stages in the panel, and the size question measured against
 // the board. Dimensions are words on the screen only: nothing here is stored.
-import type { Unit } from '../../geom/types';
+import type { ModelData, Unit } from '../../geom/types';
 import type { StageName } from '../../rpc/protocol';
 import { UNIT_LABEL } from '../strings';
+import { CHANGE_REMOVED, changeRepairs } from './spacing';
 
 export const MODEL_QUESTION = 'Which model do you want to hang?';
 /** The drop card's small print, before its help. */
@@ -40,6 +41,17 @@ export const unitChanged = (applied: Unit, declared: Unit | null): string =>
   declared === null
     ? `The file does not say its unit: its numbers are read as ${UNIT_LABEL[applied]}, not mm.`
     : `The file says ${UNIT_LABEL[declared]}: its numbers are read as ${UNIT_LABEL[applied]} instead.`;
+
+/**
+ * What skadify changed in the part, away from the file (owner decision 20), for Model's list: the unit, the repairs,
+ * then a removal of the connectors the part had (§8.4). Here, not beside the repairs' words in copy/spacing.ts: that
+ * module is in the chunk every page loads, and an import of this one from it would carry these words there.
+ */
+export const changesOf = ({ unit, report, removed }: Pick<ModelData, 'unit' | 'report' | 'removed'>): string[] => [
+  ...(unit.applied === (unit.declared ?? 'mm') ? [] : [unitChanged(unit.applied, unit.declared)]),
+  ...changeRepairs(report),
+  ...(removed ? [CHANGE_REMOVED] : []),
+];
 
 /**
  * The red dot's reasons (change 1, change 10). A model with gaps, said as the build treats it (`src/build/apply.ts`):

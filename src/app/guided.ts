@@ -4,7 +4,7 @@
 // flags.
 import { hookAttention } from './hookGround';
 import { pickedSuggestion } from './layoutPick';
-import { selectedSide } from './side';
+import { noHookFits, selectedSide, type HangsExample } from './side';
 import { sizeAsked } from './sizeRule';
 import { modelBanners, type AppState, type StepId, type Use } from './store';
 import type { FlowView } from './flow';
@@ -47,7 +47,7 @@ export function autoPick(result: SuggestResult, use: Use | null): Suggestion | u
   return result.suggestions[autoLayout(result, use)];
 }
 
-export type GuidedScreen = 'board' | 'drop' | 'reading' | 'seat' | 'pick-side' | 'use' | 'hooks' | 'download' | 'after' | 'wait' | 'stopped' | 'drawer';
+export type GuidedScreen = 'board' | 'drop' | 'reading' | 'seat' | 'pick-side' | 'old-mount' | 'use' | 'hooks' | 'download' | 'after' | 'wait' | 'stopped' | 'drawer';
 
 /**
  * The panel to show in the drawer, for what the guided cards do not ask themselves: the size question, a part with no
@@ -58,7 +58,7 @@ export function guidedDrawer(s: AppState, view: FlowView, f: GuidedFlags = flags
   // The size question, and what Model says about the file before going on (gaps, a unit guess, a simplified view):
   // its panel says them, and its Continue goes on. A reopened Model is the drop card.
   if (shown === 'model' && s.model !== null && s.phase !== 'loading' && (sizeAsked(s) || (s.flow.open !== 'model' && modelBanners(s.model, s.dismissed).length > 0))) return 'model';
-  if (shown === 'side' && s.phase === 'ready' && s.back !== null && (s.back.candidates.length === 0 || f.list === true)) return 'side';
+  if (shown === 'side' && s.phase === 'ready' && s.back !== null && !s.removal && (s.back.candidates.length === 0 || f.list === true)) return 'side';
   if (shown === 'fit' && s.flow.open === 'fit') return 'fit';
   if (shown === 'hooks' && f.manual && s.phase === 'ready' && s.place !== null) return 'hooks';
   return null;
@@ -72,6 +72,9 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
   if (s.phase === 'loading') return 'reading';
   // A file that failed to read: the banner says why, and the drop card is there for the next one.
   if (shown === 'model') return s.model === null || s.flow.open === 'model' || s.phase === 'error' ? 'drop' : 'wait';
+  // The card that removes the connectors a part already has (§8.2), opened from the seat card's detour or the
+  // pick-side card: it stays while `removal` is set.
+  if (s.removal && s.phase === 'ready' && (shown === 'side' || shown === 'hangs')) return 'old-mount';
   // No analysis and none under way (stopped, or failed): only this wait can end that way. Fit and Print, which
   // skadify answers itself a moment later, are a plain wait.
   if (shown === 'side' && s.back === null) return s.busy === null ? 'stopped' : 'wait';
@@ -81,6 +84,21 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
   if (shown === 'hooks') return 'hooks';
   if (shown === 'review') return s.downloaded ? 'after' : 'download';
   return 'wait';
+}
+
+/**
+ * Whether a click or a tap on the part in the view picks the side under it (the view's `sidePicking`): on Side; on
+ * the seat card's detour, once the user said the seat is not right; and on the seat card when no hook fits the pose
+ * shown, whose title asks for the click. That last case holds only while the card on screen is the seat card in the
+ * ready phase: not under the card that removes old connectors (there a click marks a surface), not in the error phase,
+ * and not while the example is pending, failed or another pose's. No drawer opens over Hangs, so the screen test comes
+ * to that; it is asked all the same, as the rule's one tie to the card on screen.
+ */
+export function takesSideClick(s: AppState, view: FlowView, f: GuidedFlags, example: HangsExample | null): boolean {
+  if (view.shown === 'side') return true;
+  if (view.shown !== 'hangs') return false;
+  if (f.fixing) return true;
+  return s.phase === 'ready' && guidedScreen(s, view, f) === 'seat' && noHookFits(s, example);
 }
 
 export type AutoStep = { do: 'model' | 'side' | 'fit' | 'print' } | { do: 'pick'; index: number } | null;

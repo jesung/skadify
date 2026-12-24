@@ -78,11 +78,34 @@
   font-size: 12px;
 }
 
-/* The hooks card's lock-plug notes, under its help line (GF14). The card lets the pointer through to the view; the
-   notes take it, for their link. */
-.g-head .lock-notes {
+/* The card that removes the connectors a part already has (ui/steps/OldMount.tsx; DESIGN §8.2). The key's mark is the
+   view's red for what comes off. The status line is a line of its own above the chips, in both layouts. A link that
+   cannot be pressed (something is in flight) looks it. */
+.g-key-remove {
+  background: #b3361c;
+}
+.g-status {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  text-align: center;
+}
+.g-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The hooks card's lock-plug notes, under its help line (GF14), and the seat card's two lines (§8.4): after a removal,
+   and what the scan found. The card lets the pointer through to the view; the notes take it, for their link. */
+.g-head .lock-notes,
+.g-note {
   margin-top: 6px;
   pointer-events: auto;
+}
+/* The found line reads as the help line above it, without being a second `.g-help` of the card. */
+.g-found {
+  color: var(--text-muted);
+  font-size: 13px;
 }
 .g-head .lock-notes p:last-child {
   margin-bottom: 0;
@@ -97,7 +120,8 @@
     height: 80px;
   }
   /* A link on the card is a target of 44 px (decision 8), as in the comparison's cards. */
-  .g-head .lock-notes a {
+  .g-head .lock-notes a,
+  .g-note .g-link {
     min-height: var(--tap);
     padding: 12px 0;
   }
