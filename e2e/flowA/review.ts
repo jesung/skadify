@@ -3,6 +3,7 @@
 // followed.
 import { readFileSync } from 'node:fs';
 import { expect, type Download, type Page } from '@playwright/test';
+import { SETTINGS_KEY } from '../../src/app/settings.ts';
 import { built, download, inDrawer, modelOf, relaid, type FlowA } from './context.ts';
 
 /** The download card's format: its Download button names it, and the card's link turns to the other. */
@@ -32,12 +33,26 @@ export async function pass(a: FlowA): Promise<void> {
   switch (a.visit) {
     case 'skadis': {
       await built(page);
-      // The board thickness set in Fit (L4c1, owner decision 20): the card names what the file is built for, and the
-      // feedback text carries the number the user typed. After Reset both are gone. No request.
+      // The board thickness set in Fit (L4c1, L4c2, owner decision 20): the download card and the hooks card name what
+      // is built as a warning, and the feedback text carries the number the user typed. After Reset all are gone, and
+      // so is the stored item. No request.
       {
         const before = a.requests();
         const preview = page.getByTestId('feedback-preview');
-        await expect(page.getByTestId('g-board-t')).toHaveText('Built for a board 4 mm thick.');
+        const line = page.getByTestId('g-board-t');
+        const stored = (): Promise<unknown> =>
+          page.evaluate((key) => (JSON.parse(localStorage.getItem(key) ?? '{}') as { thickness?: unknown }).thickness ?? null, SETTINGS_KEY);
+        await expect(line).toHaveText('Not the standard board: built for a board 4 mm thick.');
+        await expect(line).toHaveClass('card-warning');
+        await expect(line).toHaveAttribute('role', 'note');
+        expect(await stored()).toBe(4);
+        // The hooks card, where the layout is judged, says it too.
+        await page.getByTestId('g-back').click();
+        await expect(page.getByTestId('g-hooks')).toBeVisible();
+        await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText('Not the standard board: built for a board 4 mm thick.');
+        await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveClass('card-warning');
+        await page.getByTestId('g-hooks-good').click();
+        await built(page);
         await page.getByTestId('header-feedback').click();
         await expect(preview).toHaveValue(/\nSpacing: \+0\.3%\nBoard thickness: 4 mm\n/);
         await page.keyboard.press('Escape');
@@ -45,22 +60,32 @@ export async function pass(a: FlowA): Promise<void> {
         await page.getByTestId('g-fit').click();
         await inDrawer(page, 'fit');
         await expect(page.getByTestId('board-t-box')).toBeVisible();
+        await expect(page.getByTestId('board-t-box')).toHaveValue('4');
+        // Reset goes back to the standard at once, unasked, and removes the stored item.
         await page.getByTestId('board-t-reset').click();
+        await expect(page.getByTestId('board-t-ask')).toHaveCount(0);
         await expect(page.getByTestId('board-t-box')).toHaveValue('5');
         await expect(page.getByTestId('board-t-reset')).toHaveCount(0);
         await expect(page.getByTestId('board-t-range')).toBeFocused();
         await relaid(page);
         await inDrawer(page, 'fit');
         await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
+        expect(await stored()).toBeNull();
+        await expect(page.getByTestId('panel-fit').getByTestId('device-note')).not.toContainText('board thickness');
         await page.getByTestId('fit-primary').click();
         await built(page);
-        await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+        await expect(line).toHaveCount(0);
+        await page.getByTestId('g-back').click();
+        await expect(page.getByTestId('g-hooks')).toBeVisible();
+        await expect(line).toHaveCount(0);
+        await page.getByTestId('g-hooks-good').click();
+        await built(page);
         await page.getByTestId('header-feedback').click();
         await expect(preview).toHaveValue(/\nSpacing: \+0\.3%\n/);
         await expect(preview).not.toHaveValue(/Board thickness/);
         await page.keyboard.press('Escape');
         await expect(page.getByTestId('header-feedback-dialog')).toBeHidden();
-        expect(a.requests(), 'the board thickness on the card and in the feedback text makes no request').toBe(before);
+        expect(a.requests(), 'the board thickness on the cards and in the feedback text makes no request').toBe(before);
       }
       // Owner decision 37: the part is downloaded as it lies in the file; the card offers no position.
       await expect(page.getByTestId('g-download')).toContainText('The part lies as it does in your file.');

@@ -13,6 +13,7 @@ import { editSummary, editView, holeMarks, lockLineNow, pointedHook, type HoleMa
 // The editing itself: this import brings it into the chunk, and it provides itself to the controller as it loads.
 import { hookEditorOf } from '../../app/hookEditing';
 import { boardTParams } from '../../app/boardThickness';
+import { applyBoardThickness } from '../../app/boardThicknessAsk';
 import { fitTestFailed } from '../../app/copy/fitTestPieces';
 import { couponsFor, downloadCoupons } from '../../app/coupons';
 import type { FlowView } from '../../app/flow';
@@ -153,7 +154,7 @@ export function LaterSteps({
         narrowed={place?.build?.ok ? builtNarrower(place.build.summary, orientation) : null}
         spacing={state.spacing}
         boardT={state.boardT}
-        onBoardT={(mm) => void controller.setBoardThickness(mm)}
+        onBoardT={(mm) => applyBoardThickness(controller, mm)}
         place={place}
         coupons={coupons}
         onCoupons={saveCoupons}

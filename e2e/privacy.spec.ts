@@ -365,6 +365,8 @@ async function normalUseSendsNothing(page: Page, privacy: PrivacyLog): Promise<v
       // audit accepts, and on removes it. None of it asks anything of the network.
       const requestsBeforeForget = privacy.requests.length;
       const stored = (): Promise<string | null> => page.evaluate((key) => localStorage.getItem(key), SETTINGS_KEY);
+      // The list of what is saved names the board thickness (L4c2a).
+      await expect(page.getByTestId('privacy-storage').locator('li')).toContainText(['the thickness you set for your Skadis board, if it is not 5 mm;']);
       const remember = page.getByTestId('privacy-remember');
       await expect(remember).toBeChecked();
       await page.getByTestId('privacy-forget').click();

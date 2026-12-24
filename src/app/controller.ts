@@ -12,7 +12,7 @@ import { supportMargin } from '../build/margin';
 import { connectorOf, systemOf } from '../systems/registry';
 import { setEmptyBoard } from './board';
 import { download } from './download';
-import { boardTParams, clampBoardT } from './boardThickness';
+import { BOARD_T, boardTParams, validBoardT } from './boardThickness';
 import { choiceParams } from './slotFit';
 import { withSpacing } from './spacing';
 import { clampSpacingPct } from '../systems/spacing';
@@ -1194,8 +1194,8 @@ export class Controller {
 
   /**
    * Forget (owner decision 2), after its one confirmation: empties what is stored and the Remembered marks. Before any
-   * model the visit is a first visit again: nothing picked, Board asked, and a Use answer that came from storage gone
-   * with its mark. With a model loaded the board and the use in use stay in use for this visit. A later pick is stored
+   * model the visit is a first visit again: nothing picked, Board asked, the standard board thickness, and a Use answer
+   * that came from storage gone with its mark. With a model loaded the board and the use in use stay in use for this visit. A later pick is stored
    * again.
    */
   forgetSettings(): void {
@@ -1206,7 +1206,8 @@ export class Controller {
     this.store.set({
       remembered: { board: false, use: false, fit: false },
       // B4: the fit shown goes back to Normal, untested (`fitForgotten`, region fit).
-      ...(fresh ? { flow: { ...s.flow, answered: {}, open: null }, ...(s.remembered.use ? { use: null } : {}), ...this.fitForgotten(s) } : {}),
+      // A thickness restored from storage goes with it (L4c2).
+      ...(fresh ? { boardT: null, flow: { ...s.flow, answered: {}, open: null }, ...(s.remembered.use ? { use: null } : {}), ...this.fitForgotten(s) } : {}),
     });
   }
   // ── end region: board ──
@@ -1720,13 +1721,14 @@ export class Controller {
   /**
    * The SKADIS board's thickness (L4c1), mm: the user's value, never set by the app. The hooks reach that far behind
    * the board, so the layouts are found again with it, as on a fit change, and the picked one is chosen again by its
-   * key; Hooks and Fit keep their answers. On a slot board the value is kept for Skadis and nothing is laid out. No
-   * effect when nothing changes, or for a non-number. Never rejects.
+   * key; Hooks and Fit keep their answers. On a slot board the value is kept for Skadis and nothing is laid out. A
+   * valid value is used exactly as given; one that is not `validBoardT` changes nothing (L4c2: never clamped or
+   * snapped). No effect when nothing changes. Never rejects.
    */
   setBoardThickness(mm: number): Promise<void> {
-    const boardT = clampBoardT(mm);
+    const boardT = mm === BOARD_T.default ? null : mm;
     const s = this.store.get();
-    if (s.boardT === boardT || !Number.isFinite(mm)) return Promise.resolve();
+    if (s.boardT === boardT || !validBoardT(mm)) return Promise.resolve();
     if (s.choice.system !== 'skadis') {
       this.store.set({ boardT });
       return Promise.resolve();
@@ -1813,9 +1815,11 @@ export class Controller {
 
   /**
    * A return visit: the stored fit of the board in use pre-fills Fit, marked Remembered. It does not answer the step.
+   * The stored board thickness is put in use with it (L4c2), set here: `loadFit` returns early with no fit stored.
    * Reads only; called once at start-up, after `restoreBoard`.
    */
   restoreFit(): void {
+    this.store.set({ boardT: this.useSettings().storedThickness() ?? null });
     this.loadFit(this.store.get());
   }
 

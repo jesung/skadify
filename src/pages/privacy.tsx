@@ -125,6 +125,7 @@ export function PrivacyPage() {
         <ul>
           <li>your board (Skadis, Multiboard or openGrid);</li>
           <li>the fit you chose for each board, the day you tested it, if you did, and its Spacing, if you set one;</li>
+          <li>the thickness you set for your Skadis board, if it is not 5 mm;</li>
           <li>your answer to “How will you use it?”;</li>
           <li>whether you chose “Don’t show tips again”;</li>
           <li>the day you last changed one of these, so they can be deleted in time.</li>

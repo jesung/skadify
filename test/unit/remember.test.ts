@@ -11,6 +11,8 @@ describe('remembering copy (owner decision 28)', () => {
     expect(DEVICE_FILE).toBe('Your file stays on this device and nothing is uploaded.');
     expect(deviceRemembered(['board', 'tips'].map((k) => STORED_WORD[k] ?? k))).toBe('Your choices are remembered here too (board, tips hidden).');
     expect(deviceRemembered(['board', 'fit', 'use'].map((k) => STORED_WORD[k] ?? k))).toBe('Your choices are remembered here too (board, fit, use).');
+    // L4c2: the stored board thickness is named in the paragraph's words.
+    expect(deviceRemembered(['board', 'fit', 'thickness'].map((k) => STORED_WORD[k] ?? k))).toBe('Your choices are remembered here too (board, fit, board thickness).');
     expect(DEVICE_WILL_REMEMBER).toBe('Your choices will be remembered here.');
     expect(DEVICE_NOT_REMEMBERED).toBe('Your choices are not remembered.');
     expect(REMEMBER_OFF_LINE).toBe('Not remembered on this device.');

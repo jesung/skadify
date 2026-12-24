@@ -1985,12 +1985,12 @@ describe('app/controller: a chosen card left undrawn (L4b-lite check 2)', () => 
     await found(s, 3, set);
     expect(store.get()).toMatchObject({ boardT: 4, busy: null, place: { selected: 2, preview: { id: 's2' } }, flow: { answered: { hooks: true } } });
     expect(selectedSuggestion(store.get().place)?.key).toBe('k2');
-    // A value off the step is snapped, out of range clamped: what is stored is what is sent.
-    const snapped = controller.setBoardThickness(4.83);
+    // A value off the slider's step is used exactly as given (L4c2: nothing is snapped): what is stored is what is sent.
+    const exact = controller.setBoardThickness(4.83);
     await flush();
-    expect(store.get().boardT).toBe(4.85);
-    expect(suggestParams(client.nth(5)).boardT).toBe(4.85);
-    await found(s, 5, snapped);
+    expect(store.get().boardT).toBe(4.83);
+    expect(suggestParams(client.nth(5)).boardT).toBe(4.83);
+    await found(s, 5, exact);
     // Back to the usual board: no boardT is sent, the engine's default builds.
     const usual = controller.setBoardThickness(5);
     expect(store.get()).toMatchObject({ boardT: null, place: null });
@@ -2036,26 +2036,98 @@ describe('app/controller: a chosen card left undrawn (L4b-lite check 2)', () => 
     expect(store.get().kept).toBeNull();
   });
 
-  it('board thickness: the same value twice makes no call, nor does the usual thickness while none is set', async () => {
+  it('board thickness: the same value twice makes no call, nor does the usual thickness while none is set; a value that is not valid changes nothing (L4c2)', async () => {
     const s = await chose2();
     const { store, client, controller } = s;
     const place = store.get().place;
     await controller.setBoardThickness(5);
-    await controller.setBoardThickness(5.01);
-    await controller.setBoardThickness(NaN);
+    // Out of range, finer than 0.01 mm, not a number: never clamped or snapped into a value, so nothing happens.
+    const invalid = [45, 2.99, 6.01, 4.834, NaN, Infinity, -Infinity];
+    for (const v of invalid) await controller.setBoardThickness(v);
+    await flush();
     expect(client.calls).toHaveLength(3);
     expect(store.get().place).toBe(place);
+    expect(store.get().boardT).toBeNull();
     await found(s, 3, controller.setBoardThickness(4));
     const calls = client.calls.length;
     const placed4 = store.get().place;
     await controller.setBoardThickness(4);
-    await controller.setBoardThickness(4.01);
-    // A non-number is not the usual board: a set thickness stays.
-    for (const v of [NaN, Infinity, -Infinity]) await controller.setBoardThickness(v);
+    // A value that is not valid is not the usual board either: a set thickness stays.
+    for (const v of invalid) await controller.setBoardThickness(v);
     await flush();
     expect(client.calls).toHaveLength(calls);
     expect(store.get().place).toBe(placed4);
     expect(store.get().boardT).toBe(4);
+  });
+
+  // L4c2: the thickness is stored as `thickness` and put in use at start-up.
+  const kept = (initial?: string) => {
+    const data = new Map<string, string>(initial === undefined ? [] : [[SETTINGS_KEY, initial]]);
+    const storage: StorageLike = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
+    return { storage, stored: () => data.get(SETTINGS_KEY) ?? null };
+  };
+
+  it('a return visit (L4c2): restoreFit puts the stored thickness in use and place.suggest carries it; nothing is written', async () => {
+    const { store, client, controller } = setup(analysed());
+    const record = JSON.stringify({ thickness: 4, changed: today() });
+    const { storage, stored } = kept(record);
+    controller.useSettings(createSettingsStore(storage, null));
+    expect(store.get().boardT).toBeNull();
+    controller.restoreFit();
+    expect(store.get().boardT).toBe(4);
+    // No fit is stored: the thickness is set in restoreFit itself, and Fit is as on a first visit.
+    expect(store.get()).toMatchObject({ fit: null, remembered: { fit: false } });
+    void controller.retry();
+    await flush();
+    expect(client.nth(0)).toMatchObject({ op: 'place.suggest', args: { systemId: 'skadis' } });
+    expect(suggestParams(client.nth(0)).boardT).toBe(4);
+    expect(stored()).toBe(record);
+  });
+
+  it('a return visit with a slot board chosen: the stored thickness waits, and the slot board’s search carries none', async () => {
+    const { store, client, controller } = setup(analysed());
+    controller.useSettings(createSettingsStore(kept(JSON.stringify({ thickness: 4, changed: today() })).storage, null));
+    controller.restoreFit();
+    void controller.setChoice({ system: 'multiboard' });
+    await flush();
+    expect(client.nth(0)).toMatchObject({ op: 'place.suggest', args: { systemId: 'multiboard' } });
+    expect(suggestParams(client.nth(0))).not.toHaveProperty('boardT');
+    expect(store.get().boardT).toBe(4);
+  });
+
+  it('a return visit with nothing stored, or with a thickness the codec drops: the standard board', () => {
+    for (const record of [undefined, JSON.stringify({ board: 'skadis', thickness: 45, changed: today() }), JSON.stringify({ board: 'skadis', thickness: 4.834, changed: today() })]) {
+      const { store, controller } = setup({ ...initialState, boardT: 4 });
+      controller.useSettings(createSettingsStore(kept(record).storage, null));
+      controller.restoreFit();
+      expect(store.get().boardT, String(record)).toBeNull();
+    }
+  });
+
+  it('Forget with no model loaded: a restored thickness goes back to the standard', () => {
+    const { store, controller } = setup();
+    const { storage, stored } = kept(JSON.stringify({ board: 'skadis', thickness: 4, changed: today() }));
+    controller.useSettings(createSettingsStore(storage, null));
+    controller.restoreBoard();
+    controller.restoreFit();
+    expect(store.get()).toMatchObject({ boardT: 4, remembered: { board: true } });
+    expect(controller.savedKeys()).toEqual(['board', 'thickness']);
+    controller.forgetSettings();
+    expect(store.get().boardT).toBeNull();
+    expect(stored()).toBeNull();
+    expect(controller.savedKeys()).toEqual([]);
+  });
+
+  it('Forget with a model loaded: the thickness stays in use for the visit and is no longer stored', () => {
+    const { store, controller } = setup(analysed());
+    const { storage, stored } = kept(JSON.stringify({ board: 'skadis', thickness: 4, changed: today() }));
+    controller.useSettings(createSettingsStore(storage, null));
+    controller.restoreFit();
+    expect(controller.savedKeys()).toContain('thickness');
+    controller.forgetSettings();
+    expect(store.get().boardT).toBe(4);
+    expect(controller.savedKeys()).not.toContain('thickness');
+    expect(stored()).toBeNull();
   });
 
   it('board thickness changed twice before the layouts answer: the chosen layout is kept by its key', async () => {

@@ -14,6 +14,7 @@ import {
   isDay,
   loadSettings,
   parseSettings,
+  sanitizeSettings,
   saveSettings,
   serializeSettings,
   storedState,
@@ -23,6 +24,7 @@ import {
 } from '../../src/app/settings';
 import { SLOT_PCT } from '../../src/systems/multiconnect';
 import { SYSTEMS } from '../../src/systems/registry';
+import { BOARD_T } from '../../src/app/boardThickness';
 import { storageProblems } from '../storageAudit';
 
 /** An in-memory Storage that counts writes. */
@@ -136,6 +138,45 @@ describe('settings schema', () => {
       const dirty = serializeSettings({ fit: { skadis: { value: 4.7, testedOn: null, spacing } } } as never, DAY);
       expect(JSON.parse(dirty)).toEqual({ fit: { skadis: { value: 4.7, testedOn: null } }, changed: DAY });
     }
+  });
+
+  it('round-trips the board thickness beside board, fit, use and tips, in the stored order (L4c2)', () => {
+    const settings = { board: 'skadis', fit: { skadis: { value: 4.6, testedOn: '2026-12-16' } }, thickness: 4.83, use: 'pulled-often', tips: 'off' } as const;
+    const raw = serializeSettings(settings, DAY);
+    expectOnlyAllowedKeys(raw);
+    expect(Object.keys(JSON.parse(raw) as object)).toEqual(['board', 'fit', 'thickness', 'use', 'tips', 'changed']);
+    expect(parseSettings(raw)).toEqual({ settings, ok: true, changed: DAY });
+    // Alone, it is a record.
+    expect(parseSettings(serializeSettings({ thickness: 4 }, DAY))).toEqual({ settings: { thickness: 4 }, ok: true, changed: DAY });
+    expect([...ALLOWED_KEYS.top]).toEqual(['board', 'fit', 'thickness', 'use', 'tips', 'changed']);
+  });
+
+  it('keeps a thickness of 3 to 6 mm to 0.01 mm, never 5; anything else is dropped on read and on write, never moved into range', () => {
+    for (const thickness of [3, 6, 4, 4.83, 5.01, 4.99]) {
+      expect(parseSettings(JSON.stringify({ thickness, changed: DAY })).settings, String(thickness)).toEqual({ thickness });
+      expect(JSON.parse(serializeSettings({ thickness }, DAY)), String(thickness)).toEqual({ thickness, changed: DAY });
+    }
+    for (const thickness of [5, 2.9, 6.1, 4.834, '4', Number.NaN, Infinity, -4, null, [4], { mm: 4 }, true]) {
+      // The rest of the record stands, as with a bad Spacing.
+      expect(parseSettings(JSON.stringify({ board: 'skadis', thickness, changed: DAY })).settings, String(thickness)).toEqual({ board: 'skadis' });
+      expect(JSON.parse(serializeSettings({ board: 'skadis', thickness } as never, DAY)), String(thickness)).toEqual({ board: 'skadis', changed: DAY });
+      // Alone it leaves nothing valid.
+      expect(sanitizeSettings({ thickness }), String(thickness)).toEqual({});
+    }
+    // NaN and Infinity as a script would hand them over, not as JSON writes them (null).
+    expect(sanitizeSettings({ thickness: Number.NaN })).toEqual({});
+    expect(sanitizeSettings({ thickness: Infinity })).toEqual({});
+  });
+
+  it('the thickness range written here is the registry’s: 3, 6 and the standard 5 (this module imports nothing)', () => {
+    expect([BOARD_T.min, BOARD_T.max, BOARD_T.default]).toEqual([3, 6, 5]);
+    expect(sanitizeSettings({ thickness: BOARD_T.min })).toEqual({ thickness: BOARD_T.min });
+    expect(sanitizeSettings({ thickness: BOARD_T.max })).toEqual({ thickness: BOARD_T.max });
+    expect(sanitizeSettings({ thickness: BOARD_T.default })).toEqual({});
+    expect(sanitizeSettings({ thickness: BOARD_T.min - 0.01 })).toEqual({});
+    expect(sanitizeSettings({ thickness: BOARD_T.max + 0.01 })).toEqual({});
+    // Every value the control can apply is one the codec keeps, but the standard.
+    for (let i = 300; i <= 600; i++) expect(sanitizeSettings({ thickness: i / 100 }), String(i)).toEqual(i === 500 ? {} : { thickness: i / 100 });
   });
 
   it('drops unknown keys and bad values on write', () => {
@@ -280,6 +321,58 @@ describe('createSettingsStore', () => {
     expect(stored(s)).toEqual({ fit: { skadis: { value: 4.8, testedOn: '2026-12-17' } }, use: 'light-moved' });
   });
 
+  it('stores the thickness as its own item: named in order, kept by a fit change, read afresh, removed by undefined (L4c2)', () => {
+    const s = new MemoryStorage();
+    const store = createSettingsStore(s, null);
+    expect(store.storedThickness()).toBeUndefined();
+    expect(store.update({ tips: 'off', use: 'stays-put', thickness: 4, board: 'skadis' })).toBe('saved');
+    store.setFit('skadis', { value: 4.6, testedOn: null });
+    expect(store.storedKeys()).toEqual(['board', 'fit', 'thickness', 'use', 'tips']);
+    expect(stored(s)).toEqual({ board: 'skadis', fit: { skadis: { value: 4.6, testedOn: null } }, thickness: 4, use: 'stays-put', tips: 'off' });
+    expectOnlyAllowedKeys(s.getItem(SETTINGS_KEY) ?? '');
+    expect(store.storedThickness()).toBe(4);
+    // Read afresh: another tab's change is what is stored now, whatever this tab's copy holds.
+    const other = createSettingsStore(s, null);
+    other.update({ thickness: 4.83 });
+    expect(store.settings.thickness).toBe(4);
+    expect(store.storedThickness()).toBe(4.83);
+    // A fit saved from this tab keeps the thickness the other stored.
+    store.setFit('skadis', { value: 4.7, testedOn: null });
+    expect(store.storedThickness()).toBe(4.83);
+    // A value the codec drops is not stored, and what was stored goes: the caller never sends one (applyBoardThickness).
+    expect(store.update({ thickness: undefined })).toBe('saved');
+    expect(store.storedThickness()).toBeUndefined();
+    expect(store.storedKeys()).toEqual(['board', 'fit', 'use', 'tips']);
+  });
+
+  it('the thickness goes with the rest: Forget, the switch, and the 12-month limit', () => {
+    const s = new MemoryStorage();
+    const store = createSettingsStore(s, null);
+    store.update({ thickness: 4 });
+    expect(store.forget()).toBe('forgotten');
+    expect(s.getItem(SETTINGS_KEY)).toBeNull();
+    expect(store.storedThickness()).toBeUndefined();
+    expect(store.settings).toEqual({});
+    store.update({ thickness: 4 });
+    expect(setRemembering(false, s)).toBe('off');
+    expect(s.getItem(SETTINGS_KEY)).toBe(REMEMBER_OFF);
+    expect(store.storedThickness()).toBeUndefined();
+    expect(store.storedKeys()).toEqual([]);
+    // While remembering is off it is not saved.
+    expect(store.update({ thickness: 4.5 })).toBe('off');
+    expect(s.getItem(SETTINGS_KEY)).toBe(REMEMBER_OFF);
+    // A record 12 months old is deleted on its first read.
+    const old = new MemoryStorage();
+    old.data.set(SETTINGS_KEY, serializeSettings({ thickness: 4 }, '2025-12-17'));
+    const late = createSettingsStore(old, null, () => at(DAY));
+    expect(late.loadStatus).toBe('expired');
+    expect(late.storedThickness()).toBeUndefined();
+    expect(old.getItem(SETTINGS_KEY)).toBeNull();
+    const kept = new MemoryStorage();
+    kept.data.set(SETTINGS_KEY, serializeSettings({ thickness: 4 }, '2025-12-18'));
+    expect(createSettingsStore(kept, null, () => at(DAY)).storedThickness()).toBe(4);
+  });
+
   it('forget empties the key and the memory; a later change saves only itself', () => {
     const s = new MemoryStorage();
     const store = createSettingsStore(s, null);
@@ -345,6 +438,13 @@ describe('storageProblems (Flow A’s oracle)', () => {
     expect(storageProblems({ [SETTINGS_KEY]: '{"fit":{"skadis":{"value":4.6,"testedOn":null,"spacing":"wide"}}}' }, forbidden)).toEqual([
       'fit.skadis.spacing is not a number',
     ]);
+    // L4c2: the board thickness is a number at the top level.
+    store.update({ thickness: 4.83 });
+    expect(JSON.parse(s.getItem(SETTINGS_KEY) ?? '{}')).toMatchObject({ thickness: 4.83 });
+    expect(storageProblems(Object.fromEntries(s.data), forbidden)).toEqual([]);
+    expect(storageProblems({ [SETTINGS_KEY]: '{"thickness":"4"}' }, forbidden)).toEqual(['thickness is not a number']);
+    expect(storageProblems({ [SETTINGS_KEY]: '{"thickness":{"mm":4}}' }, forbidden)).toEqual(['thickness is not a number']);
+    expect(storageProblems({ [SETTINGS_KEY]: '{"boardT":4}' }, forbidden)).toEqual(['the settings has the key "boardT"']);
   });
 
   it('passes the tips’ tips: off (Don’t show tips again, owner decision 72), and flags any other value', () => {

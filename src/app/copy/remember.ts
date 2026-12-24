@@ -14,7 +14,7 @@ export const DEVICE_WILL_REMEMBER = 'Your choices will be remembered here.';
 /** Remembering is switched off, or this browser's storage cannot be used. */
 export const DEVICE_NOT_REMEMBERED = 'Your choices are not remembered.';
 /** What is stored, by settings.ts's key names, in the paragraph's words (owner: `tips hidden`, not `tips`). */
-export const STORED_WORD: Readonly<Record<string, string>> = { board: 'board', fit: 'fit', use: 'use', tips: 'tips hidden' };
+export const STORED_WORD: Readonly<Record<string, string>> = { board: 'board', fit: 'fit', thickness: 'board thickness', use: 'use', tips: 'tips hidden' };
 /** Where a fit could not be saved while remembering is off (in `copy/rememberOff.ts`); the tips have their own two lines (`copy/tips.ts`). */
 export { REMEMBER_OFF_LINE } from './rememberOff';
 /** The line's link to the privacy page's switch. */

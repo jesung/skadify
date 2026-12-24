@@ -21,6 +21,9 @@ const LATER = [
   // The board thickness (L4c1): its control and its words; app/boardThickness.ts (the value) is in the first load.
   'ui/BoardThickness.tsx',
   'app/copy/boardThickness.ts',
+  // L4c2: reading a typed thickness, the pop-up and applying; none of it is in the first load.
+  'app/boardThicknessAsk.ts',
+  'ui/BoardThicknessAsk.tsx',
   'ui/FitTest.tsx',
   'ui/FitAdjust.tsx',
   'ui/controls/SlotFit.tsx',

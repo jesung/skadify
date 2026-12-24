@@ -6,9 +6,14 @@
   read: export it again without compression.
 - **Board thickness** (SKÅDIS): for a board that is not the usual 5 mm, set its thickness, from 3 to 6 mm, under
   "Hooks too tight or loose" on the download card, below Spacing. The hooks are built to reach that far behind the
-  board, the fit test downloaded there is built for it too, and the download card says so. It is not remembered: a
-  reload goes back to 5 mm, and the fit test on the fit-test page is still for a 5 mm board. Checked by geometry only;
-  no hook has been printed for a board that is not 5 mm.
+  board, and the fit test downloaded there is built for it too. The value you type or slide to is used only when you
+  press "Use 4 mm" (or Enter), exactly as typed, to 0.01 mm; a value that cannot be used (not a number, outside 3 to
+  6 mm, more than two decimals) is not changed for you: the line under the box says why. Leaving 5 mm asks first, in a
+  pop-up: measure your board, and only 5 mm hooks have been printed and tried. The hooks card, the download card, Fit
+  and the fit test then say "Not the standard board: built for a board 4 mm thick." It is remembered on this device
+  with your other choices (named "board thickness", listed on the Privacy page, gone with Forget) and is in use, and
+  said, on your next visit; Reset goes back to 5 mm. The fit test on the fit-test page is still for a 5 mm board.
+  Checked by geometry only; no hook has been printed for a board that is not 5 mm.
 
 ## 1.0.0
 

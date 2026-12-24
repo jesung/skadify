@@ -8,7 +8,7 @@ import { REMEMBER_OFF, SETTINGS_KEY } from '../src/app/settings.ts';
 import { binaryStl, binOnPlate } from '../test/fixtures/gen.ts';
 import { storageProblems } from '../test/storageAudit.ts';
 import { download, modelOf, objectNames } from './flowA/context.ts';
-import { built, dropTo, inDrawer, openFit, openGuided, pickBoardCard, relaid, shot, toDownload, workspace } from './helpers.ts';
+import { answerUse, built, cardReady, dropTo, engineReady, inDrawer, layoutRuns, looksGood, openFit, openGuided, pickBoardCard, relaid, shot, toDownload, workspace } from './helpers.ts';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Today as the fit lines write it (`17 Dec`) and as it is stored (`2026-12-17`), in the browser's own time. */
@@ -442,3 +442,317 @@ test('remembering switched off: a fit test’s answer holds for the visit, is no
   await expect(page.getByTestId('device-note')).toHaveCount(0);
   expect(await raw()).toBe(REMEMBER_OFF);
 });
+
+// L4c2: the board thickness is a draft until its Use button or Enter, leaving the standard is asked, an applied value
+// is remembered, and a remembered one is in use and named as a warning on the next visit.
+const PROMINENT_4 = 'Not the standard board: built for a board 4 mm thick.';
+
+/** A dated record put under the settings key, then the app loaded again with it: a return visit. */
+async function returnVisit(page: Page, record: Record<string, unknown>): Promise<void> {
+  await openGuided(page);
+  const { iso } = await todayIn(page);
+  await page.evaluate(([key, value]) => localStorage.setItem(key, value), [SETTINGS_KEY, JSON.stringify({ ...record, changed: iso })] as const);
+  await page.reload();
+  await engineReady(page);
+}
+
+/** binOnPlate dropped and the cards answered as far as the hooks card, ready. */
+async function toHooksCard(page: Page, board: 'skadis' | 'opengrid' = 'skadis'): Promise<void> {
+  if (await page.getByTestId('g-board').isVisible()) await pickBoardCard(page, board);
+  await dropTo(page, { name: 'binOnPlate.stl', bytes: binaryStl(await binOnPlate()) });
+  const guided = page.getByTestId('guided');
+  for (let guard = 0; guard < 12; guard++) {
+    const screen = await guided.getAttribute('data-screen');
+    if (screen === 'hooks') return cardReady(page, 'g-hooks-good');
+    if (screen === 'seat') await looksGood(page);
+    else if (screen === 'use') await answerUse(page);
+    else if (screen === 'wait' || screen === 'reading') await expect(guided).not.toHaveAttribute('data-screen', screen, { timeout: 60_000 });
+    else throw new Error(`toHooksCard: stuck at the ${screen} screen`);
+  }
+  throw new Error('toHooksCard: too many cards');
+}
+
+test('board thickness: the slider and the box are drafts; only Use or Enter applies, and leaving the standard is asked once', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openGuided(page);
+  await toFit(page);
+  const box = page.getByTestId('board-t-box');
+  const range = page.getByTestId('board-t-range');
+  const use = page.getByTestId('board-t-use');
+  const draft = page.getByTestId('board-t-draft');
+  const ask = page.getByTestId('board-t-ask');
+  const line = page.getByTestId('fit-board-t');
+  await page.getByTestId('board-t-open').click();
+  await expect(box).toHaveValue('5');
+  const runs = await layoutRuns(page);
+
+  // A drag from 5, a pause longer than any settle time, and a release: a draft only. No pop-up, nothing applied.
+  const at = await range.boundingBox();
+  if (!at) throw new Error('no slider');
+  const y = at.y + at.height / 2;
+  await page.mouse.move(at.x + (at.width * 2) / 3, y);
+  await page.mouse.down();
+  // The value follows the pointer: a third of the track to the left in small steps, thinner at each, never thicker
+  // (the Use button and Reset come under the row, so the track keeps its place and length under the pointer).
+  let last = Number(await range.inputValue());
+  expect(Math.abs(last - 5), 'the press is at 5 mm').toBeLessThanOrEqual(0.1);
+  for (let i = 1; i <= 20; i++) {
+    await page.mouse.move(at.x + at.width * (2 / 3 - i / 60), y);
+    await expect(box, `the box follows the slider at step ${i}`).toHaveValue(await range.inputValue());
+    const now = Number(await range.inputValue());
+    expect(now, `step ${i} of the drag`).toBeLessThanOrEqual(last);
+    last = now;
+  }
+  await page.waitForTimeout(600);
+  await expect(ask).toHaveCount(0);
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  expect(await range.boundingBox(), 'the slider did not move or change length').toEqual(at);
+  const dragged = Number(await box.inputValue());
+  // A third of a 3 mm track from 5: 4 mm, give or take the thumb's own width.
+  expect(Math.abs(dragged - 4)).toBeLessThanOrEqual(0.15);
+  await expect(use).toHaveText(`Use ${dragged} mm`);
+  await expect(draft).toHaveText(`${dragged} mm is not in use yet. Press Use ${dragged} mm.`);
+  await expect(ask).toHaveCount(0);
+  await expect(line).toHaveCount(0);
+  expect(await runs(), 'a slider drag asks for no layout').toBe(0);
+  expect((await stored(page)).settings?.thickness).toBeUndefined();
+  // Reset on a draft alone puts the draft back: nothing was applied, so nothing is built.
+  await page.getByTestId('board-t-reset').click();
+  await expect(box).toHaveValue('5');
+  await expect(use).toHaveCount(0);
+  await expect(draft).toHaveText('');
+  await expect(page.getByTestId('board-t-reset')).toHaveCount(0);
+  await expect(range).toBeFocused();
+
+  // The slider by keyboard: five ticks of 0.05 are a draft of 4.75, said under the row; Enter asks, once, for 4.75.
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+  await expect(box).toHaveValue('4.75');
+  await expect(use).toHaveText('Use 4.75 mm');
+  await expect(draft).toHaveText('4.75 mm is not in use yet. Press Use 4.75 mm.');
+  await expect(draft).toHaveAttribute('role', 'status');
+  await expect(range).toHaveAttribute('aria-valuetext', '4.75 mm, thinner than usual');
+  await expect(line).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(ask).toHaveCount(1);
+  await expect(ask.locator('p').first()).toHaveText('A SKÅDIS board is 5 mm thick. You set 4.75 mm.');
+  await expect(ask.getByTestId('board-t-ask-use')).toHaveText('Build for a 4.75 mm board');
+  await expect(ask.getByTestId('board-t-ask-keep')).toBeFocused();
+  // Keeping the standard changes nothing and keeps the draft; the focus goes to the box.
+  await ask.getByTestId('board-t-ask-keep').click();
+  await expect(ask).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('4.75');
+  await expect(line).toHaveCount(0);
+  expect(await runs(), 'a declined thickness asks for no layout').toBe(0);
+
+  // A typed 4 left unapplied, and the fit test opened: no pop-up of the thickness, the test is for the standard board
+  // and says nothing of a thickness, and back in the drawer the box shows what is in use.
+  await box.fill('4');
+  await expect(use).toHaveText('Use 4 mm');
+  await page.getByTestId('fit-test-open').click();
+  const details = page.getByTestId('fit-details');
+  await expect(details).toBeVisible();
+  await expect(ask).toHaveCount(0);
+  await expect(details.getByTestId('fit-test-built')).toHaveCount(0);
+  await details.getByTestId('fit-details-close').click();
+  await expect(page.getByTestId('board-t')).toHaveCount(0);
+  await expect(line).toHaveCount(0);
+  await page.getByTestId('fit-test-back').click();
+  await inDrawer(page, 'fit');
+  await page.getByTestId('board-t-open').click();
+  await expect(box).toHaveValue('5');
+  await expect(use).toHaveCount(0);
+  await expect(line).toHaveCount(0);
+  expect(await runs(), 'an unapplied thickness asks for no layout').toBe(0);
+  expect((await stored(page)).settings?.thickness).toBeUndefined();
+
+  // A draft does not wait in a closed drawer either: closed with "4.5" typed, it opens on what is in use.
+  await box.fill('4.5');
+  await expect(use).toHaveText('Use 4.5 mm');
+  await page.getByTestId('fit-primary').click();
+  await built(page);
+  await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  await openFit(page);
+  await expect(page.getByTestId('board-t-use')).toHaveCount(0);
+  await expect(line).toHaveCount(0);
+  await page.getByTestId('board-t-open').click();
+  await expect(box).toHaveValue('5');
+});
+
+test('a return visit with a stored thickness: in use with no pop-up, named as a warning on every screen that names a build; Reset removes it', async ({ page }) => {
+  test.setTimeout(120_000);
+  await returnVisit(page, { thickness: 4 });
+  const ask = page.getByTestId('board-t-ask');
+  const card = page.getByTestId('g-board-t');
+  await expect(ask).toHaveCount(0);
+  // The hooks card, where the layout is judged, and the other arrangements.
+  await toHooksCard(page);
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(card).toHaveClass('card-warning');
+  await expect(card).toHaveAttribute('role', 'note');
+  await page.getByTestId('g-hooks-no').click();
+  await expect(page.getByTestId('g-alts')).toBeVisible();
+  await expect(page.getByTestId('g-alts').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(card).toHaveClass('card-warning');
+  await page.getByTestId('g-back').click();
+  await expect(page.getByTestId('g-hooks')).toBeVisible();
+  // The download card.
+  await toDownload(page);
+  await expect(page.getByTestId('g-download').getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await expect(card).toHaveClass('card-warning');
+  await expect(ask).toHaveCount(0);
+  // Fit: the panel's line, and the control open on the value in use, with Reset.
+  await openFit(page);
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByTestId('fit-board-t')).toHaveText('Not the standard board: built for a board 4 mm thick, set below.');
+  await expect(page.getByTestId('fit-board-t')).toHaveClass('card-warning');
+  await expect(page.getByTestId('board-t-box')).toBeVisible();
+  await expect(page.getByTestId('board-t-box')).toHaveValue('4');
+  await expect(page.getByTestId('board-t-use')).toHaveCount(0);
+  await expect(page.getByTestId('board-t-reset')).toBeVisible();
+  await expect(page.getByTestId('panel-fit').getByTestId('device-note')).toContainText('board thickness');
+  // The fit test is built for it, and says so in its pop-up.
+  await page.getByTestId('fit-test-open').click();
+  await expect(page.getByTestId('fit-details').getByTestId('fit-test-built')).toHaveText(PROMINENT_4);
+  await expect(page.getByTestId('fit-details').getByTestId('fit-test-built')).toHaveClass('card-warning');
+  await page.getByTestId('fit-details').getByTestId('fit-details-close').click();
+  await expect(page.getByTestId('fit-board-t')).toHaveText(PROMINENT_4);
+  await page.getByTestId('fit-test-back').click();
+  // The control is back on the screen: what is typed the moment it is there stays typed, and Enter applies it
+  // (between two values off the standard, unasked).
+  await page.getByTestId('board-t-box').fill('4.5');
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId('board-t-box')).toHaveValue('4.5');
+  await expect(page.getByTestId('board-t-use')).toHaveText('Use 4.5 mm');
+  await page.getByTestId('board-t-box').press('Enter');
+  await expect(page.getByTestId('fit-board-t')).toHaveText('Not the standard board: built for a board 4.5 mm thick, set below.');
+  await relaid(page);
+  await inDrawer(page, 'fit');
+  expect((await stored(page)).settings?.thickness).toBe(4.5);
+  await expect(ask).toHaveCount(0);
+  // Reset: the standard at once, unasked; the line goes everywhere and the stored item with it.
+  await page.getByTestId('board-t-reset').click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByTestId('board-t-box')).toHaveValue('5');
+  await relaid(page);
+  await inDrawer(page, 'fit');
+  await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
+  expect((await stored(page)).settings?.thickness).toBeUndefined();
+  await page.getByTestId('fit-primary').click();
+  await built(page);
+  await expect(card).toHaveCount(0);
+  await page.getByTestId('g-back').click();
+  await expect(page.getByTestId('g-hooks')).toBeVisible();
+  await expect(card).toHaveCount(0);
+});
+
+test('Forget with no model loaded: the control, not yet shown, goes back to the standard with the thickness', async ({ page }) => {
+  await returnVisit(page, { thickness: 4 });
+  // Fit's panel is in the page before any model, hidden: its control holds the stored thickness.
+  const box = page.getByTestId('board-t-box');
+  await expect(box).toHaveValue('4');
+  await expect(page.getByTestId('fit-board-t')).toHaveCount(1);
+  const card = page.getByTestId('g-board');
+  await card.getByTestId('saved-forget').click();
+  await card.getByTestId('saved-forget-yes').click();
+  expect((await stored(page)).settings).toBeNull();
+  await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
+  // No draft of the forgotten value is left behind, waiting for a Use.
+  await expect(box).toHaveValue('5');
+  await expect(page.getByTestId('board-t-use')).toHaveCount(0);
+  await expect(page.getByTestId('board-t-reset')).toHaveCount(0);
+  await expect(page.getByTestId('board-t-draft')).toHaveText('');
+});
+
+test('a stored thickness on openGrid: it waits in the record, unused and unnamed', async ({ page }) => {
+  test.setTimeout(120_000);
+  await returnVisit(page, { board: 'opengrid', thickness: 4 });
+  await toHooksCard(page, 'opengrid');
+  await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  await toDownload(page);
+  await expect(page.getByTestId('g-board-t')).toHaveCount(0);
+  await openFit(page);
+  await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
+  await expect(page.getByTestId('board-t')).toHaveCount(0);
+  await expect(page.getByTestId('board-t-ask')).toHaveCount(0);
+  expect((await stored(page)).settings).toMatchObject({ board: 'opengrid', thickness: 4 });
+});
+
+test('a typed thickness applied is in the record after a reload while remembering is on; while it is off it is used for the visit and not stored', async ({ page }) => {
+  test.setTimeout(180_000);
+  const apply4 = async (): Promise<void> => {
+    await toFit(page);
+    await page.getByTestId('board-t-open').click();
+    await page.getByTestId('board-t-box').fill('4');
+    await page.getByTestId('board-t-use').click();
+    await page.getByTestId('board-t-ask').getByTestId('board-t-ask-use').click();
+    await expect(page.getByTestId('board-t-ask')).toHaveCount(0);
+    await relaid(page);
+    await inDrawer(page, 'fit');
+    await expect(page.getByTestId('fit-board-t')).toHaveText('Not the standard board: built for a board 4 mm thick, set below.');
+  };
+  await openGuided(page);
+  await apply4();
+  expect((await stored(page)).settings).toMatchObject({ board: 'skadis', thickness: 4 });
+  expect(storageProblems((await stored(page)).raw, { fileNames: ['binOnPlate.stl'], dimensions: [] })).toEqual([]);
+  await expect(page.getByTestId('panel-fit').getByTestId('device-note')).toHaveAttribute('data-saved', 'board thickness');
+  await expect(page.getByTestId('panel-fit').getByTestId('device-note')).toContainText('Your choices are remembered here too (board, board thickness).');
+  await page.reload();
+  await engineReady(page);
+  expect((await stored(page)).settings).toMatchObject({ board: 'skadis', thickness: 4 });
+
+  // Remembering off: the same press builds for 4 mm, the paragraph says nothing is remembered, and nothing is stored.
+  await page.evaluate(([key, off]) => localStorage.setItem(key, off), [SETTINGS_KEY, REMEMBER_OFF] as const);
+  await page.reload();
+  await engineReady(page);
+  await apply4();
+  await expect(page.getByTestId('panel-fit').getByTestId('device-note')).toHaveText('Your file stays on this device and nothing is uploaded. Your choices are not remembered. Change');
+  expect((await stored(page)).raw[SETTINGS_KEY]).toBe(REMEMBER_OFF);
+  await page.getByTestId('fit-primary').click();
+  await built(page);
+  await expect(page.getByTestId('g-board-t')).toHaveText(PROMINENT_4);
+  await page.reload();
+  await engineReady(page);
+  expect((await stored(page)).raw[SETTINGS_KEY]).toBe(REMEMBER_OFF);
+});
+
+test('board thickness on a phone: a refusal without Enter, the pop-up inside the screen, 44 px targets @phone', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const phone = info.project.name === 'phone';
+  await openGuided(page);
+  await toFit(page);
+  const box = page.getByTestId('board-t-box');
+  const use = page.getByTestId('board-t-use');
+  const ask = page.getByTestId('board-t-ask');
+  await page.getByTestId('board-t-open').click();
+  // A phone's decimal keypad has no Enter: the refusal shows as the value is typed.
+  await box.fill('45');
+  await expect(page.getByTestId('board-t-refused')).toHaveText('45 is outside 3 to 6 mm, so it cannot be used. The thickness is still 5 mm.');
+  await expect(page.getByTestId('board-t-refused')).toBeVisible();
+  await expect(use).toHaveCount(0);
+  await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
+  await expectTargets(page, phone, []);
+  await box.fill('4');
+  await expect(use).toHaveText('Use 4 mm');
+  await use.scrollIntoViewIfNeeded();
+  await expectTargets(page, phone, [use]);
+  await use.click();
+  await expect(ask).toBeVisible();
+  const [at, view] = [await ask.boundingBox(), page.viewportSize()];
+  if (!at || !view) throw new Error('no dialog box');
+  expect(at.x, 'the pop-up is inside the screen').toBeGreaterThanOrEqual(0);
+  expect(at.y).toBeGreaterThanOrEqual(0);
+  expect(at.x + at.width).toBeLessThanOrEqual(view.width);
+  expect(at.y + at.height).toBeLessThanOrEqual(view.height);
+  await expectTargets(page, phone, [ask.getByTestId('board-t-ask-use'), ask.getByTestId('board-t-ask-keep')]);
+  await ask.getByTestId('board-t-ask-use').click();
+  await expect(ask).toHaveCount(0);
+  await relaid(page);
+  await inDrawer(page, 'fit');
+  await expect(page.getByTestId('fit-board-t')).toHaveText('Not the standard board: built for a board 4 mm thick, set below.');
+  await expect(page.getByTestId('fit-board-t')).toHaveClass('card-warning');
+  await expectTargets(page, phone, []);
+});
+

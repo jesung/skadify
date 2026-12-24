@@ -58,6 +58,15 @@ export function GuidedLater({
 }) {
   const { slots } = view;
   const { mount, place, busy, use } = state;
+  // Owner decision 20: a board thickness that is not the usual is named where the hooks are judged and where the file
+  // is offered, as a warning (L4c2; owner, 2026-12-24). Skadis only: on a slot board a set thickness waits unnamed.
+  const thick = setBoardT(state.choice.system, state.boardT);
+  const thickLine =
+    thick === null ? null : (
+      <p class="card-warning" role="note" data-testid="g-board-t">
+        {boardTBuilt(thick)}
+      </p>
+    );
   let body: ComponentChildren = null;
   if (screen === 'use') {
     const pick = (answer: Use): void => {
@@ -124,6 +133,7 @@ export function GuidedLater({
         <Card
           title={G.G_ALTS_TITLE}
           help={G.G_ALTS_HELP}
+          notes={thickLine}
           testId="g-alts"
           back={() => setAlts(false)}
           primary={<Go testId="g-hooks-good" disabled={attention !== null} onClick={() => controller.confirmHooks()} />}
@@ -152,7 +162,14 @@ export function GuidedLater({
           title={G.hooksTitle(slots)}
           help={attention ?? G.hooksLine(layoutName(place.result, state.choice.system, picked), autoReason(picked, use))}
           attention={attention !== null}
-          notes={lockLine !== null && <LockNotes line={lockLine} testId="g-hooks-lock" />}
+          notes={
+            (lockLine !== null || thickLine !== null) && (
+              <>
+                {lockLine !== null && <LockNotes line={lockLine} testId="g-hooks-lock" />}
+                {thickLine}
+              </>
+            )
+          }
           testId="g-hooks"
           back={() => controller.openStep(slots ? 'hangs' : 'use')}
           legend={<Key testId="g-key" items={[{ mark: 'hook', name: G.keyHooks(slots) }]} />}
@@ -203,19 +220,11 @@ export function GuidedLater({
       body = <Stopped onRetry={() => void controller.retry()} />;
     } else {
       const summary = build?.ok ? build.summary : null;
-      // Owner decision 20: a board thickness that is not the usual is named where the file is offered.
-      const thick = setBoardT(state.choice.system, state.boardT);
       body = (
         <Card
           title={summary ? G.G_READY : G.G_JOINING}
           help={`${G.G_AS_FILED} ${WEIGHT_UNTESTED}`}
-          notes={
-            thick !== null && (
-              <p class="g-help" data-testid="g-board-t">
-                {boardTBuilt(thick)}
-              </p>
-            )
-          }
+          notes={thickLine}
           testId="g-download"
           back={() => controller.openStep('hooks')}
           primary={

@@ -1,7 +1,10 @@
 // Flow A, step 7 Fit (B4) at `/`: Fit's panel, which the download card opens as a drawer ("Hooks too tight or loose"):
-// pick a word, download the fit test, answer a letter (which closes it), Spacing, the board thickness (L4c1), the same
+// pick a word, download the fit test, answer a letter (which closes it), Spacing, the board thickness (L4c1, L4c2), the same
 // download with them; on slot boards Adjust's slot fit (slider and text box), and the slot fit test.
 import { expect, type Page } from '@playwright/test';
+import { SETTINGS_KEY } from '../../src/app/settings.ts';
+import { storageProblems } from '../../test/storageAudit.ts';
+import { layoutRuns } from '../helpers.ts';
 import { built, download, fitTestDownload, inDrawer, modelOf, objectNames, openFitDetails, relaid, type FlowA } from './context.ts';
 
 /** The hook fit test a user downloads (owner decision 33): the fit question's own three pieces, whatever the Spacing. */
@@ -14,6 +17,10 @@ function extent(model: string): number[] {
   expect(at.length).toBeGreaterThan(0);
   return [0, 1, 2].map((k) => Math.max(...at.map((v) => v[k] ?? NaN)) - Math.min(...at.map((v) => v[k] ?? NaN)));
 }
+
+/** The stored board thickness (app/settings.ts `thickness`), or null. */
+const storedThickness = (page: Page): Promise<unknown> =>
+  page.evaluate((key) => (JSON.parse(localStorage.getItem(key) ?? '{}') as { thickness?: unknown }).thickness ?? null, SETTINGS_KEY);
 
 /** Picks one of the three words by its label (the radio itself is hidden under it). */
 async function word(page: Page, label: 'Snug' | 'Normal' | 'Loose'): Promise<void> {
@@ -104,51 +111,138 @@ export async function pass(a: FlowA): Promise<void> {
       // No test piece of the download has connectors that Spacing moves: no line claims one.
       await expect(page.getByTestId('spacing-coupons')).toHaveCount(0);
       expect(a.requests(), 'Spacing makes no request').toBe(before);
-      // The board's thickness (L4c1): behind its fold while it is the usual 5 mm. A typed value is a store change that
-      // finds the layouts again and builds the part for that board (worker round trips, no request); the panel names it.
+      // The board's thickness (L4c1, L4c2): behind its fold while it is the usual 5 mm. The box is a draft: nothing is
+      // built from it until its Use button or Enter, a value that cannot be used is refused in words, and leaving the
+      // standard is asked in a pop-up. An applied value is a store change that finds the layouts again and builds the
+      // part for that board (worker round trips), and one write to localStorage; no request. The panel names it.
       {
         const before = a.requests();
         const thickness = page.getByTestId('board-t-box');
+        const use = page.getByTestId('board-t-use');
+        const refused = page.getByTestId('board-t-refused');
+        const draft = page.getByTestId('board-t-draft');
+        const ask = page.getByTestId('board-t-ask');
+        const line = page.getByTestId('fit-board-t');
         await expect(page.getByTestId('board-t')).toHaveCount(1);
         await expect(thickness).toBeHidden();
-        await expect(page.getByTestId('fit-board-t')).toHaveCount(0);
+        await expect(line).toHaveCount(0);
         await page.getByTestId('board-t-open').click();
         await expect(page.getByTestId('board-t-open')).toHaveText('Board thicker or thinner than usual?');
         await expect(thickness).toHaveValue('5');
         await expect(thickness).toHaveAttribute('inputmode', 'decimal');
         await expect(page.getByTestId('board-t-reset')).toHaveCount(0);
+        await expect(use).toHaveCount(0);
+        await expect(draft).toHaveText('');
         await expect(page.getByTestId('board-t-help')).toHaveText('Measure your board: the hooks are built to reach that far behind it.');
         await expect(page.getByTestId('board-t-range')).toHaveAttribute('aria-valuetext', '5 mm, the usual board');
-        // A non-number goes back.
+        // A value that cannot be used says why at once, with no Enter: no button, nothing built, the box as typed.
+        const runs = await layoutRuns(page);
         await thickness.fill('thick');
+        await expect(refused).toHaveText('“thick” is not a number, so it cannot be used. The thickness is still 5 mm.');
+        await expect(refused).toHaveAttribute('role', 'alert');
+        await expect(thickness).toHaveAttribute('aria-describedby', 'board-t-help board-t-refused');
+        await expect(use).toHaveCount(0);
         await thickness.press('Enter');
-        await expect(thickness).toHaveValue('5');
-        // The slider by keyboard, and the fit test opened before it settles: what the slider showed is built, not
-        // dropped, and the test's screen and its pop-up, which holds the download, name the board the pieces are for.
-        await page.getByTestId('board-t-range').press('ArrowLeft');
-        await expect(thickness).toHaveValue('4.95');
+        await expect(thickness).toHaveValue('thick');
+        await thickness.fill('45');
+        await expect(refused).toHaveText('45 is outside 3 to 6 mm, so it cannot be used. The thickness is still 5 mm.');
+        await expect(use).toHaveCount(0);
+        await thickness.press('Enter');
+        await expect(thickness).toHaveValue('45');
+        await thickness.fill('4.834');
+        await expect(refused).toHaveText('4.834 has more than two decimals, so it cannot be used. The thickness is still 5 mm.');
+        await expect(use).toHaveCount(0);
+        await expect(ask).toHaveCount(0);
+        await expect(line).toHaveCount(0);
+        // A value typed with the unit shown beside the box can be used: it waits for its button, and says so.
+        await thickness.fill('4 mm');
+        await expect(refused).toHaveCount(0);
+        await expect(thickness).toHaveAttribute('aria-describedby', 'board-t-help');
+        await expect(use).toHaveText('Use 4 mm');
+        await expect(draft).toHaveText('4 mm is not in use yet. Press Use 4 mm.');
+        await expect(line).toHaveCount(0);
+        // Leaving the standard is asked: a modal pop-up, opened on the button that keeps the standard.
+        await thickness.press('Enter');
+        await expect(ask).toBeVisible();
+        expect(await ask.evaluate((el) => el.matches(':modal'))).toBe(true);
+        await expect(ask.getByTestId('board-t-ask-title')).toHaveText('Outside the SKÅDIS standard');
+        await expect(ask.locator('p')).toHaveText([
+          'A SKÅDIS board is 5 mm thick. You set 4 mm.',
+          'Measure your board first: hooks built for the wrong thickness may not go in, or may hang loose.',
+          'Only 5 mm hooks have been printed and tried. Other thicknesses were checked on a computer model, at sample sizes from 3 to 6 mm.',
+        ]);
+        await expect(ask.getByTestId('board-t-ask-use')).toHaveText('Build for a 4 mm board');
+        await expect(ask.getByTestId('board-t-ask-keep')).toHaveText('Keep the standard 5 mm');
+        await expect(ask.getByTestId('board-t-ask-keep')).toBeFocused();
+        // Escape: the standard stays in use, the draft stays in the box with the focus, and no layout was asked for.
+        await page.keyboard.press('Escape');
+        await expect(ask).toHaveCount(0);
+        await inDrawer(page, 'fit');
+        await expect(thickness).toHaveValue('4 mm');
+        await expect(thickness).toBeFocused();
+        await expect(use).toHaveText('Use 4 mm');
+        await expect(line).toHaveCount(0);
+        expect(await runs(), 'a refused, drafted or declined thickness asks for no layout').toBe(0);
+        expect(await storedThickness(page)).toBeNull();
+        // Enter again, and the pop-up's primary: built for a 4 mm board, named as a warning, and remembered.
+        await thickness.press('Enter');
+        await ask.getByTestId('board-t-ask-use').click();
+        await expect(ask).toHaveCount(0);
+        await expect(thickness).toBeFocused();
+        // The box keeps what was typed once it is in use too: nothing typed is rewritten.
+        await expect(thickness).toHaveValue('4 mm');
+        await relaid(page);
+        await inDrawer(page, 'fit');
+        await expect(line).toHaveText('Not the standard board: built for a board 4 mm thick, set below.');
+        await expect(line).toHaveClass('card-warning');
+        await expect(line).toHaveAttribute('role', 'note');
+        await expect(use).toHaveCount(0);
+        await expect(draft).toHaveText('');
+        await expect(page.getByTestId('board-t-range')).toHaveAttribute('aria-valuetext', '4 mm, thinner than usual');
+        await expect(page.getByTestId('board-t-reset')).toHaveAccessibleName('Reset Board thickness to 5 mm');
+        // Stored as its own item, a number, and named in the paragraph about this device; the audit passes with it.
+        expect(await storedThickness(page)).toBe(4);
+        const local = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k) ?? ''])));
+        expect(storageProblems(local, { fileNames: ['SENTINEL_cafe.stl'], dimensions: [123.456] })).toEqual([]);
+        await expect(page.getByTestId('panel-fit').getByTestId('device-note')).toContainText('board thickness');
+        // Between two values off the standard nothing is asked, and a typed value is built exactly as typed: 4.83,
+        // not the slider's nearest stop. The fit test's screen and its pop-up, which holds the download, name it.
+        await thickness.fill('4.83');
+        await expect(use).toHaveText('Use 4.83 mm');
+        // Until it is applied, what is built is still named.
+        await expect(line).toHaveText('Not the standard board: built for a board 4 mm thick, set below.');
+        await thickness.press('Enter');
+        await expect(ask).toHaveCount(0);
+        await expect(line).toHaveText('Not the standard board: built for a board 4.83 mm thick, set below.');
+        await relaid(page);
+        await inDrawer(page, 'fit');
+        await expect(thickness).toHaveValue('4.83');
+        await expect(page.getByTestId('board-t-range')).toHaveAttribute('aria-valuetext', '4.83 mm, thinner than usual');
+        expect(await storedThickness(page)).toBe(4.83);
         const details = await openFitDetails(a, 'fit-test', 'fit-test-again');
-        await expect(details.getByTestId('fit-test-built')).toHaveText('Built for a board 4.95 mm thick.');
+        await expect(details.getByTestId('fit-test-built')).toHaveText('Not the standard board: built for a board 4.83 mm thick.');
+        await expect(details.getByTestId('fit-test-built')).toHaveClass('card-warning');
         await details.getByTestId('fit-details-close').click();
         await expect(details).toHaveCount(0);
         await expect(page.getByTestId('board-t')).toHaveCount(0);
-        await expect(page.getByTestId('fit-board-t')).toHaveText('Built for a board 4.95 mm thick.');
+        await expect(line).toHaveText('Not the standard board: built for a board 4.83 mm thick.');
+        await expect(line).toHaveClass('card-warning');
         await page.getByTestId('fit-test-back').click();
-        await relaid(page);
         await inDrawer(page, 'fit');
-        await expect(page.getByTestId('fit-board-t')).toHaveText('Built for a board 4.95 mm thick, set below.');
         // Held open by what it holds.
         await expect(thickness).toBeVisible();
-        await expect(thickness).toHaveValue('4.95');
-        // A value typed with the unit shown beside the box is taken.
-        await thickness.fill('4 mm');
-        await thickness.press('Enter');
-        await expect(thickness).toHaveValue('4');
+        await expect(thickness).toHaveValue('4.83');
+        // Back to 4 mm by the Use button itself.
+        await thickness.fill('4');
+        await use.click();
+        await expect(ask).toHaveCount(0);
+        // The button goes once its value is in use: the focus is on the slider, not lost.
+        await expect(use).toHaveCount(0);
+        await expect(page.getByTestId('board-t-range')).toBeFocused();
         await relaid(page);
         await inDrawer(page, 'fit');
-        await expect(page.getByTestId('fit-board-t')).toHaveText('Built for a board 4 mm thick, set below.');
-        await expect(page.getByTestId('board-t-range')).toHaveAttribute('aria-valuetext', '4 mm, thinner than usual');
-        await expect(page.getByTestId('board-t-reset')).toHaveAccessibleName('Reset Board thickness to 5 mm');
+        await expect(line).toHaveText('Not the standard board: built for a board 4 mm thick, set below.');
+        expect(await storedThickness(page)).toBe(4);
         // Fit keeps its answer, and Spacing its value.
         await expect(page.getByTestId('fit-number')).toHaveText('Hook 4.6 mm wide for a 5 mm hole.');
         await expect(spacing).toHaveValue('0.3');
@@ -162,7 +256,7 @@ export async function pass(a: FlowA): Promise<void> {
         async (details) => {
           await expect(details.getByTestId('fit-test-spacing')).toHaveCount(0);
           await expect(details).not.toContainText('Spacing');
-          await expect(details.getByTestId('fit-test-built')).toHaveText('Built for a board 4 mm thick.');
+          await expect(details.getByTestId('fit-test-built')).toHaveText('Not the standard board: built for a board 4 mm thick.');
         },
         'fit-test-again',
       );

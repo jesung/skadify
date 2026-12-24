@@ -132,7 +132,16 @@ a listener.
 - A stored record carries its `changed` day and reads as a first visit 12 months on; a test that seeds storage dates it.
 - Forget's words are `FORGET_BUTTON` and `FORGET_AFTER` of `copy/remember.ts`, in the app and on /privacy/.
 - `controller.settingsChanged()` is called when storage changed outside the controller (another tab, the back-forward
-  cache, the tips' "Don't show tips again").
+  cache, the tips' "Don't show tips again", an applied board thickness).
+- The SKADIS board thickness (L4c2a; owner, 2026-12-24) is its own stored item, `thickness`, named "board thickness"
+  in the paragraph. The user's own change is saved and applied in one place, `applyBoardThickness`
+  (`src/app/boardThicknessAsk.ts`), reached only from the control's `Use` button, Enter, or Reset (back to 5 mm,
+  unasked): the box and the slider are drafts. A stored value is put in use at start-up by `controller.restoreFit`.
+  Nothing typed is clamped, snapped, reverted or rewritten, before or after it is applied (owner: "we shouldnt be
+  auto adjusting anything without telling the user"); a value that cannot be used is refused in words
+  (`BOARD_T_REFUSED`, `copy/boardThickness.ts`). Leaving 5 mm is asked in the pop-up
+  (`src/ui/BoardThicknessAsk.tsx`). A thickness that is not 5 mm is named with `boardTBuilt` in
+  `class="card-warning" role="note"` wherever a build is named. All of it is in the `steps` chunk.
 
 The "Did you know?" tips (owner decisions 29, 58 and 72; `src/ui/GuidedTips.tsx`, `copy/tips.ts`) are on the after
 card, in the `steps` chunk; their rules are in `styles/guidedLater.css`, with the later cards'.

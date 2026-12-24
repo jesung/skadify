@@ -48,7 +48,11 @@ function FitTestDetailsDialog({
       <p data-testid="fit-test-file" data-pieces={letters.length}>
         {fitTestFile(letters, slots)}
       </p>
-      {built !== null && <p data-testid="fit-test-built">{built}</p>}
+      {built !== null && (
+        <p class="card-warning" role="note" data-testid="fit-test-built">
+          {built}
+        </p>
+      )}
       <button type="button" class="button button-primary fit-button" data-testid="fit-test-download" disabled={coupons.busy} onClick={onDownload}>
         {coupons.busy ? FIT_TEST_BUILDING : FIT_TEST_DOWNLOAD}
       </button>
@@ -71,7 +75,8 @@ function FitTestDetailsDialog({
  * The fit test wherever it is offered: one sentence that says what it is, then one button, which opens the pop-up
  * with the details and the download. `what` false leaves the sentence out where the screen has just said it.
  * `opened`: the pop-up is open from the start (the Fit step's own button was the press that asked for it).
- * `built`: a line of the pop-up, by the download, on what the pieces are built for when it is not the usual (L4c1).
+ * `built`: a line of the pop-up, by the download, on what the pieces are built for when it is not the usual (L4c1),
+ * shown as a warning (L4c2).
  */
 export function FitTestOffer({
   board,

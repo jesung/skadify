@@ -48,6 +48,24 @@ export async function relaid(page: Page): Promise<void> {
   await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
 }
 
+/**
+ * Counts, from now on, how often the status line leaves READY: every search for layouts and every build passes
+ * through it. Returns the reader of that count.
+ */
+export async function layoutRuns(page: Page): Promise<() => Promise<number>> {
+  await expect(page.getByTestId('status-text')).toHaveText('READY');
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="status-text"]');
+    if (!el) throw new Error('no status line');
+    const w = window as unknown as { boardTRuns: number };
+    w.boardTRuns = 0;
+    new MutationObserver(() => {
+      if (el.textContent !== 'READY') w.boardTRuns++;
+    }).observe(el, { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { boardTRuns: number }).boardTRuns);
+}
+
 export type BoardId = 'skadis' | 'multiboard' | 'opengrid';
 
 /**

@@ -48,7 +48,8 @@ import '../styles/fitAdjust.css';
  * Fit (step 7; B4; combined spec §8): three words for how tight, with the one number behind them under Adjust, the
  * untested state in words, one sentence on what a fit test is, the lettered fit test, and Spacing (owner decision 19; ui/SpacingFit.tsx). The panel says
  * what is built (owner decision 20): the fit's number, the hooks narrowed for the print position (owner decision 32),
- * a Spacing and a board thickness that is not the usual (L4c1; ui/BoardThickness.tsx), each where it applies.
+ * a Spacing and, as a warning, a board thickness that is not the usual (L4c1, L4c2; ui/BoardThickness.tsx), each
+ * where it applies.
  *
  * The step waits for a press of its own (owner decision 17), and nothing here answers it but its buttons. Untested,
  * the panel's primary opens the fit test with its pop-up (the details and the download) by the same press; it answers
@@ -93,6 +94,7 @@ export function FitStep({
   spacing: number;
   /** The SKADIS board's thickness the user set, mm; null: the usual board. The hooks are built for it, and the panel says so. */
   boardT: number | null;
+  /** A thickness the user applied with the control's own button: put in use and remembered. */
   onBoardT: (mm: number) => void;
   place: PlaceState | null;
   coupons: CouponState;
@@ -148,7 +150,7 @@ export function FitStep({
       <Panel step="fit" shown={shown} question={fitQuestion(slots)} help={FIT_HELP} primary={null}>
         {/* The test pieces are built for the set board too (L4c1): said here and by the download in the pop-up. */}
         {thick !== null && (
-          <p class="step-note" data-testid="fit-board-t">
+          <p class="card-warning" role="note" data-testid="fit-board-t">
             {boardTBuilt(thick)}
           </p>
         )}
@@ -228,7 +230,7 @@ export function FitStep({
         </p>
       )}
       {thick !== null && (
-        <p class="step-note" data-testid="fit-board-t">
+        <p class="card-warning" role="note" data-testid="fit-board-t">
           {boardTBuiltBelow(thick)}
         </p>
       )}
@@ -243,7 +245,7 @@ export function FitStep({
       {/* Spacing (owner decision 19), behind its fold: the setting and its warning for the chosen layout. */}
       <SpacingFit place={place} slots={slots} />
       {/* The board's thickness (L4c1), behind its fold: Skadis only, the slot boards have none to set. */}
-      {!slots && <BoardThickness value={boardT} onCommit={onBoardT} />}
+      {!slots && <BoardThickness value={boardT} shown={shown} onApply={onBoardT} />}
       {/* What a fit test is, once, where it is offered (owner, 2026-12-17 evening); its details are in the test's pop-up. */}
       <p class="fit-test-what" data-testid="fit-test-what">
         {fitTestWhat(slots)}

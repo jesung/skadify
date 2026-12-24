@@ -233,8 +233,10 @@ describe('Skadis hook, virtual fit (§7.2.1, §11.2)', () => {
   }, 60_000);
 
   // L4c1: the thickness the user can set, 3.0 to 6.0, each hook built for its own board (the app sends the value the
-  // user measured), with the same wall behind. BOARDS above covers 4.8 to 5.25.
-  const SET = [3.0, 3.5, 4.0, 4.5, 5.5, 6.0];
+  // user measured), with the same wall behind. BOARDS above covers 4.8 to 5.25. L4c2: a typed value is built exactly,
+  // so values off the slider's 0.05 step are here too, and every 0.25 mm of the range: the pop-up's "sample sizes from
+  // 3 to 6 mm" are these.
+  const SET = [...Array.from({ length: 13 }, (_, i) => 3 + i * 0.25), 4.82, 4.83, 5.23];
 
   it.each(SET)('built for a %s mm board the user set, a wall rearSpace behind: manifold, installs clean, seats, holds', (boardT) => {
     const { params: q, clamped } = effectiveParams(SKADIS, HOOK, { boardT });
