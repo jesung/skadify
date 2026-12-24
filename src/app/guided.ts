@@ -17,13 +17,15 @@ export interface GuidedFlags {
   manual: boolean;
   /** The side is picked from Side's list, in its drawer (the keyboard's way: the view has no keyboard map). */
   list?: boolean;
+  /** The later steps could not be loaded, so no scan for old connectors will come (ui/LaterSteps.tsx writes it). */
+  unscanned?: boolean;
 }
 let flags: GuidedFlags = { fixing: false, manual: false };
 const listeners = new Set<() => void>();
 export const guidedFlags = (): GuidedFlags => flags;
 export function setGuidedFlags(patch: Partial<GuidedFlags>): void {
   const next = { ...flags, ...patch };
-  if (next.fixing === flags.fixing && next.manual === flags.manual && (next.list ?? false) === (flags.list ?? false)) return;
+  if (next.fixing === flags.fixing && next.manual === flags.manual && (next.list ?? false) === (flags.list ?? false) && (next.unscanned ?? false) === (flags.unscanned ?? false)) return;
   flags = next;
   for (const listener of [...listeners]) listener();
 }
@@ -47,7 +49,7 @@ export function autoPick(result: SuggestResult, use: Use | null): Suggestion | u
   return result.suggestions[autoLayout(result, use)];
 }
 
-export type GuidedScreen = 'board' | 'drop' | 'reading' | 'seat' | 'pick-side' | 'old-mount' | 'use' | 'hooks' | 'download' | 'after' | 'wait' | 'stopped' | 'drawer';
+export type GuidedScreen = 'board' | 'drop' | 'reading' | 'seat' | 'pick-side' | 'found' | 'old-mount' | 'use' | 'hooks' | 'download' | 'after' | 'wait' | 'stopped' | 'drawer';
 
 /**
  * The panel to show in the drawer, for what the guided cards do not ask themselves: the size question, a part with no
@@ -64,6 +66,15 @@ export function guidedDrawer(s: AppState, view: FlowView, f: GuidedFlags = flags
   return null;
 }
 
+/**
+ * The seat card waits for the scan for connectors the part already has (§8.4): in the ready phase, until `found` is the
+ * model's. The chunk writes `found` at every end of a scan, a failure too; when the chunk could not be loaded no scan
+ * will come, and nothing is waited for.
+ */
+export function scanHeld(s: AppState, f: GuidedFlags = flags): boolean {
+  return s.phase === 'ready' && !f.unscanned && s.found?.model !== s.model;
+}
+
 /** The card the guided flow shows for a state. */
 export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags): GuidedScreen {
   if (guidedDrawer(s, view, f) !== null) return 'drawer';
@@ -78,8 +89,16 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
   // No analysis and none under way (stopped, or failed): only this wait can end that way. Fit and Print, which
   // skadify answers itself a moment later, are a plain wait.
   if (shown === 'side' && s.back === null) return s.busy === null ? 'stopped' : 'wait';
-  if (shown === 'side') return selectedSide(s.back as NonNullable<typeof s.back>) ? 'seat' : 'pick-side';
-  if (shown === 'hangs') return 'seat';
+  const selected = shown === 'side' && selectedSide(s.back as NonNullable<typeof s.back>) !== null;
+  if (shown === 'side' && !selected) return 'pick-side';
+  if (selected || shown === 'hangs') {
+    // The wait card stays until the scan of the part shown has ended, so one card comes with its answer in hand.
+    if (scanHeld(s, f)) return 'wait';
+    // A sure find asks first, on a card of its own: until the user keeps the connectors, removes them, has confirmed
+    // the side or is on the detour. `found` is written only by the chunk, so this card never comes before it.
+    if (s.phase === 'ready' && !f.fixing && s.found?.model === s.model && s.found.mount?.tier === 'sure' && !s.found.kept && !s.model?.removed && s.back?.candidates.length && !s.back.confirmed) return 'found';
+    return 'seat';
+  }
   if (shown === 'use') return 'use';
   if (shown === 'hooks') return 'hooks';
   if (shown === 'review') return s.downloaded ? 'after' : 'download';
@@ -88,16 +107,18 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
 
 /**
  * Whether a click or a tap on the part in the view picks the side under it (the view's `sidePicking`): on Side; on
- * the seat card's detour, once the user said the seat is not right; and on the seat card when no hook fits the pose
+ * the seat card's detour, once the user said the seat is not right (not under the held wait card, which a detour begun
+ * under an error banner can meet); and on the seat card when no hook fits the pose
  * shown, whose title asks for the click. That last case holds only while the card on screen is the seat card in the
  * ready phase: not under the card that removes old connectors (there a click marks a surface), not in the error phase,
  * and not while the example is pending, failed or another pose's. No drawer opens over Hangs, so the screen test comes
- * to that; it is asked all the same, as the rule's one tie to the card on screen.
+ * to that; it is asked all the same, as the rule's one tie to the card on screen: the wait card that holds the seat card
+ * for the scan and the card a sure find brings are not the seat card, so no click picks a side under them.
  */
 export function takesSideClick(s: AppState, view: FlowView, f: GuidedFlags, example: HangsExample | null): boolean {
   if (view.shown === 'side') return true;
   if (view.shown !== 'hangs') return false;
-  if (f.fixing) return true;
+  if (f.fixing) return !scanHeld(s, f);
   return s.phase === 'ready' && guidedScreen(s, view, f) === 'seat' && noHookFits(s, example);
 }
 

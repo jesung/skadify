@@ -48,15 +48,20 @@ import {
 } from '../fixtures/gen';
 
 /** An op context whose check() throws `cancelled` from its `cancelFrom`-th call on (1-based). */
-function context(cancelFrom = Infinity): OpContext & { stages: StageName[]; checks: () => number; checksIn: (stage: StageName) => number } {
+function context(cancelFrom = Infinity): OpContext & { stages: StageName[]; fracs: (number | null)[]; checks: () => number; checksIn: (stage: StageName) => number } {
   let checks = 0;
   const stages: StageName[] = [];
+  const fracs: (number | null)[] = []; // the fraction of each report, by its place in `stages`
   const during = new Map<StageName | undefined, number>(); // checks by the stage last reported
   return {
     stages,
+    fracs,
     checks: () => checks,
     checksIn: (stage) => during.get(stage) ?? 0,
-    progress: (stage) => stages.push(stage),
+    progress: (stage, frac) => {
+      stages.push(stage);
+      fracs.push(frac);
+    },
     yield: async () => {},
     check: () => {
       during.set(stages.at(-1), (during.get(stages.at(-1)) ?? 0) + 1);
@@ -1175,7 +1180,15 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
     const before = session.state();
     const counting = context();
     const found = await session.mounts({}, counting);
-    expect(counting.stages).toEqual(['detect']);
+    // The stage is said first, with no fraction; then how far the scan is, at each tick of the pace (every pace point
+    // here), which never goes back and is under 1 to the end.
+    expect(new Set(counting.stages)).toEqual(new Set(['detect']));
+    expect(counting.fracs[0]).toBeNull();
+    const fracs = counting.fracs.slice(1) as number[];
+    expect(fracs.length).toBeGreaterThan(30);
+    expect(fracs.every((frac, k) => typeof frac === 'number' && frac >= (fracs[k - 1] ?? 0) && frac < 1)).toBe(true);
+    expect(fracs[0]).toBe(0);
+    expect(fracs.at(-1)).toBeGreaterThan(0.5);
     expect(found).toMatchObject({ tier: 'sure', confidence: 0.9, matched: 4, others: 0 });
     // The surface is the one a click on the hooked wall marks (−Y, d 10).
     const wall = await session.ray({ originM: [0, -100, 0], dirM: [0, 1, 0] }, context());

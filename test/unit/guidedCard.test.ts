@@ -33,4 +33,21 @@ describe('the guided card’s minimize button', () => {
     const plain = card({ help: 'A line.', legend: h('ul', null) });
     expect(plain.indexOf('A line.')).toBeGreaterThan(plain.indexOf('class="g-head-more"'));
   });
+
+  it('a wait card with a line that is still empty in its bar has nothing to fold: a title only', () => {
+    // The held wait (§8.4): the status line and the spinner are in the bar, not in the heading.
+    const html = card({ children: [h('p', { role: 'status' }), h('span', { class: 'g-spinner' })] });
+    expect(html).not.toContain('g-min');
+    expect(html).toContain('<div class="g-bar-mid"><p role="status"></p><span class="g-spinner"></span></div>');
+  });
+});
+
+// The card a sure find of old connectors brings (§8.4) says which find it is about on the card itself.
+describe('the guided card’s mark of a find', () => {
+  const card = (props: Record<string, unknown>): string => renderToString(h(Card, { title: 'Remove the old connectors first?', testId: 'g-t', ...props }));
+
+  it('is the card’s data-found where a tier is given, and absent on every other card', () => {
+    expect(card({ found: 'sure' })).toMatch(/^<section class="g-card" data-testid="g-t" data-found="sure" /);
+    expect(card({})).not.toContain('data-found');
+  });
 });

@@ -1,10 +1,11 @@
-// The scan for the connectors a part already has, as the seat card asks for it (DESIGN §8.1, §8.4): `FoundMounts` over
-// a client that records each call and leaves it pending, on a store alone and, for what the controller's own calls must
-// come before, on a real Controller. The line drawn from its answers is tested with the card's (oldMount.test).
+// The scan for the connectors a part already has, as the wait before the seat card asks for it (DESIGN §8.1, §8.4):
+// `FoundMounts` over a client that records each call and leaves it pending, on a store alone and, for what the
+// controller's own calls must come before, on a real Controller. The wait, the found card and the line drawn from its
+// answers are tested with the marking card's (oldMount.test).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { frameOf } from '../../src/analysis/mountFrame';
 import { Controller, type GeomClient } from '../../src/app/controller';
-import { FOUND_CHECKING, FOUND_MAYBE, FOUND_SHOW, FOUND_STILL, FOUND_SURE, OLD_MOUNT_FOUND } from '../../src/app/copy/oldMount';
+import { FOUND_CHECKING, FOUND_KEEP, FOUND_MAYBE, FOUND_SHOW, FOUND_STILL, FOUND_SURE, FOUND_TITLE, FOUND_WHY, OLD_MOUNT_FOUND } from '../../src/app/copy/oldMount';
 import * as NAMES from '../../src/app/copy/oldMountNames';
 import { reconcile } from '../../src/app/flow';
 import { CHECKING_AFTER_MS, foundMountOf, FoundMounts, foundOf } from '../../src/app/foundMount';
@@ -382,13 +383,13 @@ describe('app/foundMount: asked again for every new model object', () => {
     const { store, client, controller, scans, example, analysedAgain } = await onController();
     const original = store.get().model as ModelData;
     /** The seat card shown for the store's part: its example, then the scan, answered `mount`. */
-    const scanned = async (mount: FoundMount | null, count: number): Promise<void> => {
+    const scanned = async (mount: FoundMount | null, count: number, kept = false): Promise<void> => {
       await example();
       scans.want();
       expect(client.scans(), `scan ${count}`).toHaveLength(count);
       client.last('analyze.mounts').resolve(mount);
       await flush();
-      expect(store.get().found).toEqual({ model: store.get().model, mount });
+      expect(store.get().found).toEqual(kept ? { model: store.get().model, mount, kept: true } : { model: store.get().model, mount });
     };
     await scanned(SURE, 1);
 
@@ -440,7 +441,61 @@ describe('app/foundMount: asked again for every new model object', () => {
     expect(store.get().model).toBe(whole);
     expect(foundOf(store.get())).toBeUndefined();
     await analysedAgain();
-    await scanned(MAYBE, 5);
+    // Scanned again like any part; its answer says the user keeps the connectors, since they asked for them back.
+    await scanned(MAYBE, 5, true);
+  });
+
+  it('kept is the part’s: an answer for a kept model is written kept, keep rewrites an answer already there, and a new model is asked again', async () => {
+    // An answer already there is written again with the flag, once.
+    const { store, client, scans } = alone();
+    const part = store.get().model as ModelData;
+    scans.want();
+    client.calls[0]?.resolve(SURE);
+    await flush();
+    expect(store.get().found).toEqual({ model: part, mount: SURE });
+    let writes = 0;
+    store.subscribe(() => writes++);
+    scans.keep(part);
+    expect(store.get().found).toEqual({ model: part, mount: SURE, kept: true });
+    expect(store.get().found?.mount).toBe(SURE);
+    scans.keep(part);
+    expect(writes).toBe(1);
+    // The part stays the part through a turn or a board change: nothing is asked, and it stays kept.
+    scans.want();
+    expect(client.scans()).toHaveLength(1);
+
+    // A new model object (a unit change, a body switched off) is not kept: asked again, and written without the flag.
+    const next = model('Next');
+    store.set({ model: next });
+    expect(store.get().found).toBeNull();
+    scans.want();
+    expect(client.scans()).toHaveLength(2);
+    client.calls[1]?.resolve(SURE);
+    await flush();
+    expect(store.get().found).toEqual({ model: next, mount: SURE });
+
+    // Kept before its answer (the part "Put them back" restores; a scan still out): the answer is written kept,
+    // whatever it is, and keeping a part that is not on screen writes nothing.
+    writes = 0;
+    scans.keep(part);
+    expect(writes).toBe(0);
+    expect(store.get().found).toEqual({ model: next, mount: SURE });
+    store.set({ model: part });
+    scans.want();
+    expect(client.scans()).toHaveLength(3);
+    client.calls[2]?.resolve(SURE);
+    await flush();
+    expect(store.get().found).toEqual({ model: part, mount: SURE, kept: true });
+
+    const out = alone();
+    const waiting = out.store.get().model as ModelData;
+    out.scans.want();
+    out.scans.keep(waiting);
+    expect(out.store.get().found ?? null).toBeNull();
+    // A scan that could not finish is written kept too: the flag is the part's, not the find's.
+    out.client.calls[0]?.reject(new AppError('internal', 'Failed.'));
+    await flush();
+    expect(out.store.get().found).toEqual({ model: waiting, mount: null, kept: true });
   });
 
   it('after a cancelled load that left the worker ahead, the resync’s session.load is posted before the scan', async () => {
@@ -462,6 +517,80 @@ describe('app/foundMount: asked again for every new model object', () => {
     expect(store.get()).toMatchObject({ phase: 'ready', busy: null, model: good });
     expect(client.ops()).toEqual(['session.load', 'session.load', 'session.load', 'analyze.mounts']);
     expect((client.calls[2]?.args as { model: ModelData }).model).toBe(good);
+  });
+});
+
+describe('app/foundMount: how far the scan is', () => {
+  it('the scan says how far it is: the highest fraction of its own scan, nothing after the answer, nothing from a scan the store has left, and no busy', async () => {
+    const { store, client, scans } = alone();
+    let told = 0;
+    scans.watch(() => told++);
+    expect(scans.progress()).toBeNull();
+    scans.want();
+    const say = (call: number, frac: number | null): void => client.calls[call]?.options.onProgress?.({ stage: 'detect', frac });
+    expect(client.calls[0]?.options.onProgress).toBeTypeOf('function');
+    // The worker's first message has no fraction: nothing to show yet, and nobody is told.
+    say(0, null);
+    expect([scans.progress(), told]).toEqual([null, 0]);
+    say(0, 0);
+    expect([scans.progress(), told]).toEqual([0, 1]);
+    say(0, 0.25);
+    expect([scans.progress(), told]).toEqual([0.25, 2]);
+    // Never back, and the same value again tells nobody.
+    say(0, 0.1);
+    say(0, 0.25);
+    say(0, null);
+    expect([scans.progress(), told]).toEqual([0.25, 2]);
+    say(0, 0.6);
+    expect([scans.progress(), told]).toEqual([0.6, 3]);
+    // The scan sets no `busy`: the status strip reads Ready and has no Cancel.
+    expect(store.get().busy).toBeNull();
+
+    // Sent once more after a respawn: it starts at nothing again, which does not move the bar back.
+    client.calls[0]?.reject(cancelled());
+    await flush();
+    expect(client.scans()).toHaveLength(2);
+    expect(scans.progress()).toBe(0.6);
+    say(1, null);
+    say(1, 0);
+    say(1, 0.3);
+    expect([scans.progress(), told]).toEqual([0.6, 3]);
+    say(1, 0.7);
+    expect([scans.progress(), told]).toEqual([0.7, 4]);
+    // A late word of the first call, which was answered, is its scan's too; it cannot go back either.
+    say(0, 0.65);
+    expect(scans.progress()).toBe(0.7);
+    expect(store.get().busy).toBeNull();
+
+    // Nothing after the answer: the place is cleared with it, and the card is told.
+    client.calls[1]?.resolve(SURE);
+    await flush();
+    expect([scans.progress(), told]).toEqual([null, 5]);
+    expect(foundOf(store.get())).toBe(SURE);
+    say(1, 0.9);
+    expect([scans.progress(), told]).toEqual([null, 5]);
+    expect(store.get().busy).toBeNull();
+
+    // Nothing from a scan the store has left: the next part's bar starts at nothing and takes only its own fractions.
+    const left = alone();
+    left.scans.want();
+    const before = (frac: number): void => left.client.calls[0]?.options.onProgress?.({ stage: 'detect', frac });
+    before(0.4);
+    expect(left.scans.progress()).toBe(0.4);
+    left.store.set({ model: model('Next') });
+    expect(left.scans.progress()).toBeNull();
+    left.scans.want();
+    expect(left.client.scans()).toHaveLength(2);
+    before(0.8);
+    expect(left.scans.progress()).toBeNull();
+    left.client.calls[1]?.options.onProgress?.({ stage: 'detect', frac: 0.2 });
+    expect(left.scans.progress()).toBe(0.2);
+    // The answer of the scan that was left writes nothing and clears nothing.
+    left.client.calls[0]?.resolve(SURE);
+    await flush();
+    expect(left.scans.progress()).toBe(0.2);
+    expect(left.store.get().found ?? null).toBeNull();
+    expect(left.store.get().busy).toBeNull();
   });
 });
 
@@ -524,15 +653,19 @@ describe('app/foundMount: "Checking…" only for a scan that takes long', () => 
 });
 
 describe('app/foundMount: the words', () => {
-  it('says each of the six new strings to the letter, and “connectors”, never “hooks”', () => {
+  it('says each of the nine strings to the letter, and “connectors”, never “hooks”', () => {
     expect(FOUND_SURE).toBe('skadify found connectors this part already has.');
     expect(FOUND_MAYBE).toBe('This part may already have connectors.');
     expect(FOUND_STILL).toBe('This part may still have connectors.');
     expect(FOUND_CHECKING).toBe('Checking for connectors the part already has…');
     expect(FOUND_SHOW).toBe('Show what would come off');
     expect(OLD_MOUNT_FOUND).toBe('The surface skadify found');
+    // The card a sure find brings (R1b4): its title, its second sentence and its second button.
+    expect(FOUND_TITLE).toBe('Remove the old connectors first?');
+    expect(FOUND_WHY).toBe('The side that goes on the board is easier to find without them.');
+    expect(FOUND_KEEP).toBe('Keep them');
     // The link's name is the one the help page quotes.
     expect(NAMES.FOUND_SHOW).toBe(FOUND_SHOW);
-    for (const words of [FOUND_SURE, FOUND_MAYBE, FOUND_STILL, FOUND_CHECKING, FOUND_SHOW, OLD_MOUNT_FOUND]) expect(words).not.toMatch(/hooks?/i);
+    for (const words of [FOUND_SURE, FOUND_MAYBE, FOUND_STILL, FOUND_CHECKING, FOUND_SHOW, OLD_MOUNT_FOUND, FOUND_TITLE, FOUND_WHY, FOUND_KEEP]) expect(words).not.toMatch(/hooks?/i);
   });
 });

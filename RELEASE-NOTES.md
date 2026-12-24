@@ -2,10 +2,11 @@
 
 ## 1.1.0
 
-- **Replace the connectors a part came with.** skadify notices the SKÅDIS-style connectors a part already has and says
-  so when it shows how the part hangs. "Show what would come off" marks them in red, and nothing is removed until you
-  press "Remove them". The side they stood on then goes on the board, if new connectors fit there. For any other kind
-  of connector, point at the surface they stand on. Beta.
+- **Replace the connectors a part came with.** skadify notices the SKÅDIS-style connectors a part already has. When
+  it is sure of them it asks whether to take them off first; when it is not, it says so where it shows how the part
+  hangs. "Show what would come off" marks them in red, and nothing is removed until you press "Remove them". The side
+  they stood on then goes on the board, if new connectors fit there. For any other kind of connector, point at the
+  surface they stand on. Beta.
 
 ## 1.0.0
 

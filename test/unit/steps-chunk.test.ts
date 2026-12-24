@@ -43,7 +43,9 @@ const LATER = [
   'ui/GuidedTips.tsx',
   'app/copy/tips.ts',
   // The card that removes the connectors a part already has (§8.2): its logic, its words and its component; and the
-  // scan the seat card asks for, whose line that component draws (§8.4).
+  // scan the seat card waits for (§8.4), with what that component draws of it: the wait with its sentence and bar, the
+  // card a sure find brings, and the seat card's line. The fraction and the parts whose connectors are kept are the
+  // scan's own (app/foundMount.ts).
   'app/oldMount.ts',
   'app/foundMount.ts',
   'app/copy/oldMount.ts',

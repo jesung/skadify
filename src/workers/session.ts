@@ -475,7 +475,14 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const { lattice } = SKADIS;
       if (lattice.kind !== 'points') throw new AppError('internal', 'Skadis has no point lattice.');
       ctx.progress('detect', null);
-      const found = await detectMounts(mesh, includedTris(bodies), lattice, paceOf(tickOf(ctx)));
+      // How far the scan is, posted when the pace yields, not at each of its pace points.
+      let frac = 0;
+      const tick = tickOf(ctx);
+      const pace = paceOf(async () => {
+        ctx.progress('detect', frac);
+        await tick();
+      });
+      const found = await detectMounts(mesh, includedTris(bodies), lattice, pace, (to) => void (frac = to));
       ctx.check();
       return found;
     },

@@ -25,6 +25,7 @@ export function Card({
   notes,
   above,
   attention = false,
+  found,
   children,
 }: {
   title: string;
@@ -43,6 +44,8 @@ export function Card({
   above?: ComponentChildren;
   /** The help line says why the primary waits: it stays in sight when the card is minimized. */
   attention?: boolean;
+  /** The card's `data-found`: the tier of the find the card is about (the card a sure find brings). */
+  found?: string;
   children?: ComponentChildren;
 }) {
   // Minimized (owner decision 74: the card "covers up half my screen without any way to dismiss or minimize"): the
@@ -56,7 +59,7 @@ export function Card({
   const more = (Boolean(help) && !why) || Boolean(notes) || Boolean(legend);
   const isSmall = more && small;
   return (
-    <section class="g-card" data-testid={testId} aria-labelledby="g-title">
+    <section class="g-card" data-testid={testId} data-found={found} aria-labelledby="g-title">
       <header class={`g-head${more ? ' g-head-min' : ''}${isSmall ? ' g-head-small' : ''}`} onClick={isSmall ? () => setSmall(false) : undefined}>
         <h2 id="g-title" class="g-title" tabIndex={-1}>
           {title}

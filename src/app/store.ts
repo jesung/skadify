@@ -202,6 +202,8 @@ export interface FoundState {
   model: ModelData;
   /** What it found; null when nothing, or when the scan could not finish. */
   mount: FoundMount | null;
+  /** The user said to keep the connectors of this part ("Keep them", or "Put them back"): a sure find no longer asks first. */
+  kept?: true;
 }
 
 export interface AppState {

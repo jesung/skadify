@@ -45,10 +45,11 @@ export function HelpPage() {
           side. A part that opens to the front, like a cubby, has the same shape as a bin lying down: skadify then
           suggests a side that turns the opening up. To change it, press {q(G_NOT_RIGHT)}, then click the side that goes
           on the board; {q(G_ROTATE_CCW)}, {q(G_ROTATE_CW)} and {q(G_FLIP)} turn the part on it. For a cubby, click its
-          closed back panel. If your part already has SKÅDIS-style connectors, skadify says so when it shows how the
-          part hangs: press {q(FOUND_SHOW)}. For any other connectors you don’t want, press {q(G_NOT_RIGHT)}, then{' '}
-          {q(OLD_MOUNT_LINK)}, and click the surface they stand on. skadify shows in red what it will take off and
-          removes nothing until you press {q(OLD_MOUNT_GO)}. The side they stood on then goes on the board, if new
+          closed back panel. skadify notices the SKÅDIS-style connectors a part already has. When it is sure of them it
+          asks whether to take them off first; when it is not, it says so where it shows how the part hangs.{' '}
+          {q(FOUND_SHOW)} marks them in red, and nothing is removed until you press {q(OLD_MOUNT_GO)}. For any other
+          connectors you don’t want, press {q(G_NOT_RIGHT)}, then {q(OLD_MOUNT_LINK)}, and click the surface they
+          stand on: they are shown in red the same way. The side they stood on then goes on the board, if new
           connectors fit there. Both are marked Beta.
         </li>
         <li>

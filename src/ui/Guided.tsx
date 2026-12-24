@@ -5,7 +5,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Controller } from '../app/controller';
 import { slotBoard, type FlowView } from '../app/flow';
-import { autoStep, guidedFlags, guidedScreen, setGuidedFlags, watchGuided } from '../app/guided';
+import { autoStep, guidedFlags, guidedScreen, scanHeld, setGuidedFlags, watchGuided } from '../app/guided';
 import { requestSampleShapes, SAMPLE_IDS, type SampleShapes } from '../app/sample';
 import { exampleOf, noHookFits, seatIsOwn, sideReason } from '../app/side';
 import type { AppState, StepId } from '../app/store';
@@ -179,6 +179,35 @@ export function Guided({
     last.current = screen;
     card.current?.querySelector<HTMLElement>('#g-title')?.focus({ preventScroll: true });
   }, [screen]);
+  // The wait card's Cancel goes away with `busy`, and the card may stay (the analysis ended, the scan for old connectors
+  // is still out; §8.4). When Cancel had the focus, it goes to the card's title, not to the page. A focus the user took
+  // off Cancel while it was there (a click on the page, which gives it to nothing) is left where it is.
+  const cancel = useRef<HTMLButtonElement>(null);
+  const onCancel = useRef(false);
+  useEffect(() => {
+    const onFocus = (e: FocusEvent): void => {
+      onCancel.current = cancel.current !== null && e.target === cancel.current;
+    };
+    const onBlur = (e: FocusEvent): void => {
+      if (e.target === cancel.current && cancel.current?.isConnected) onCancel.current = false;
+    };
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('focusout', onBlur);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('focusout', onBlur);
+    };
+  }, []);
+  const idle = busy === null;
+  useLayoutEffect(() => {
+    if (!idle || !onCancel.current) return;
+    onCancel.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) card.current?.querySelector<HTMLElement>('#g-title')?.focus({ preventScroll: true });
+  }, [idle]);
+  // The wait card that holds the seat card for the scan of the part shown (app/guided.ts's `scanHeld`), told from any
+  // other wait by the same rule.
+  const held = screen === 'wait' && seat && back !== null && scanHeld(state, flags);
 
   let body: ComponentChildren = null;
   if (screen === 'board') {
@@ -235,20 +264,22 @@ export function Guided({
     body = <Stopped onRetry={() => void controller.retry()} />;
   } else if (screen === 'reading' || screen === 'wait') {
     // The work can be cancelled while it is under way (`busy`), as the status strip's Cancel does, which the bar
-    // covers.
+    // covers. While the seat card is held for the scan the chunk draws the wait in the spinner's place: the scan is the
+    // chunk's, and so are its clock, its sentence and its bar. The card stays this one from the analysis to the scan's
+    // answer, so the focus on its title is kept. Before the chunk has arrived the wait is plain.
     body = (
       <Card
         title={screen === 'reading' ? G.G_READING : G.G_WORKING}
         testId="g-wait"
         primary={
           busy !== null && (
-            <button type="button" class="button" data-testid="g-cancel" onClick={() => controller.cancel()}>
+            <button type="button" class="button" data-testid="g-cancel" ref={cancel} onClick={() => controller.cancel()}>
               {G.G_CANCEL}
             </button>
           )
         }
       >
-        <span class="g-spinner" aria-hidden="true" />
+        {held && later ? <later.ScanWait state={state} controller={controller} /> : <span class="g-spinner" aria-hidden="true" />}
       </Card>
     );
   } else if (screen === 'pick-side') {
@@ -260,9 +291,9 @@ export function Guided({
     );
   } else if (screen === 'seat') {
     const none = noHookFits(state, controller.example());
-    // "Looks good!" also waits until the scan for connectors the part already has has ended for the part shown (§8.4:
-    // the chunk writes `found` at every end, a failure too), so its line is on the card before a side is accepted. The
-    // chunk asks for the scan, so before it has arrived the button waits for it; a chunk that failed is not waited for.
+    // In the ready phase this card comes only with the scan for old connectors ended for the part shown (the wait card
+    // holds it until then, `scanHeld`), so its line is on the card before a side is accepted; the test of `found` here
+    // says the same once more. A chunk that failed to load is not waited for: no scan will come.
     const can = shown === 'hangs' && phase === 'ready' && busy === null && controller.canConfirmHangs() && (later ? state.found?.model === state.model : laterFailed);
     const fixing = flags.fixing || none;
     const suggested = back !== null && seatIsOwn(back, state.up);
@@ -317,7 +348,7 @@ export function Guided({
         {fixing && later && <later.OldMountLink state={state} controller={controller} />}
       </Card>
     );
-  } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after' || screen === 'old-mount') {
+  } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after' || screen === 'old-mount' || screen === 'found') {
     // These cards load with the later steps (DESIGN §3.4): in flight since the page was idle.
     // If it could not be loaded, a reload is what helps (Chromium keeps a failed module for the page's life), and the
     // earlier cards still work; the card is named as the old waiting panel was, by its step.

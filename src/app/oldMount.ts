@@ -22,6 +22,7 @@ import type { MarkedSurface, ModelData, Plane, Vec3 } from '../geom/types';
 import { AppError, type AppErrorJSON, type GeomOps, type OpArgs, type OpName, type OpResult } from '../rpc/protocol';
 import type { Controller, GeomClient, ModelHost } from './controller';
 import { toErrorJSON } from './errors';
+import { foundMountOf } from './foundMount';
 import type { RemovalState } from './store';
 
 /** A removal that was never sent ends as one the user cancelled does: only the user's Cancel stops it before it is sent. */
@@ -50,6 +51,8 @@ export class OldMount {
     private readonly host: ModelHost,
     private readonly geom: () => Pick<GeomClient, 'call'>,
     private readonly cancelAll: () => void,
+    /** The user keeps the connectors of a model (app/foundMount.ts's `keep`): what "Put them back" says of the part. */
+    private readonly keep: (model: ModelData) => void,
   ) {}
 
   /** The open card, while the store's is this object's last write on the model it was opened on. */
@@ -258,11 +261,17 @@ export class OldMount {
    * "Put them back": the part as it was before any removal, and the analysis again. The store takes the object main
    * kept, not the worker's copy of it. No effect with nothing to put back, while something is in flight, or with the
    * card open. A failure is the error phase, with the part to put back kept.
+   *
+   * It counts as "Keep them" for the part that comes back (§8.4): the user has just asked for its connectors, so the
+   * scan of it brings the seat card with its line, not the card that asks whether to remove them first. Said before the
+   * part is restored, so the answer of its scan is written kept; on a put-back that fails it marks a part that is not
+   * on screen, which changes nothing.
    */
   async putBack(): Promise<void> {
     const { restore, busy, removal, model } = this.host.store.get();
     if (!restore || busy !== null || removal) return;
     const out: { error: AppErrorJSON | null } = { error: null };
+    this.keep(restore);
     this.restoring = true;
     await this.host.replace(() => async (options) => {
       try {
@@ -299,7 +308,7 @@ const mounts = new WeakMap<Controller, OldMount>();
 export function oldMountOf(controller: Controller): OldMount {
   let mount = mounts.get(controller);
   if (!mount) {
-    mount = new OldMount(controller.modelHost(), () => controller.geom(), () => controller.cancel());
+    mount = new OldMount(controller.modelHost(), () => controller.geom(), () => controller.cancel(), (model) => foundMountOf(controller).keep(model));
     mounts.set(controller, mount);
   }
   return mount;

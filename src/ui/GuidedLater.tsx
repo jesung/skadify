@@ -18,7 +18,7 @@ import { DeviceNote } from './DeviceNote';
 import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
 import { GuidedTips } from './GuidedTips';
 import { LockNotes } from './steps/LockNotes';
-import { OldMountCard } from './steps/OldMount';
+import { FoundCard, OldMountCard } from './steps/OldMount';
 import './styles/guidedLater.css';
 
 /** A layout's small picture: the side against the board, with its hooks (and feet, paler). */
@@ -62,6 +62,8 @@ export function GuidedLater({
   let body: ComponentChildren = null;
   if (screen === 'old-mount') {
     if (state.removal) body = <OldMountCard removal={state.removal} found={foundOf(state)} controller={controller} />;
+  } else if (screen === 'found') {
+    body = <FoundCard state={state} controller={controller} />;
   } else if (screen === 'use') {
     const pick = (answer: Use): void => {
       // Another answer than the one the hooks were picked for: they are picked again for it.

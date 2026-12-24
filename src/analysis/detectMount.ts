@@ -476,6 +476,41 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
 }
 
 /**
+ * How far the scan is (§8.1), as the shares of its time that its stretches take: the passes over the triangles,
+ * measuring the walls, the lattice fit, and the three stretches of the fit of the wall found (`surfaceAt`: up to the
+ * vertex stars, the edge neighbours, the wall itself). Each share advances by its own known bound, so the fraction is
+ * in [0, 1), never goes back, and jumps forward where a share ends early or is not run: a part with no find ends at
+ * the lattice fit.
+ *
+ * The weights are a timing in Node of the two parts of 1 000 000 triangles, the median of five runs each. On
+ * `bigWithPegs(1_000_000)`, found on four pegs, of 1 050 ms: the passes 505 (the normals 42, the binning and the
+ * levelling 214, the offsets 41, the standing pass 208), measuring its 40 standing triangles 0.4, the lattice fit 2,
+ * and the wall found 543 (up to the vertex stars 116, the edge neighbours 319, the wall 108): 0.48, 0.00, 0.00, 0.11,
+ * 0.30 and 0.10 of the whole. `big(1_000_000)`, with no find, is the passes alone, 584 ms the same way. Measuring
+ * and the lattice fit are given 0.02 and 0.01, off the neighbours, so that they show on a part with more standing on
+ * its walls than four pegs: measuring costs about 1.4 ms per 1 000 standing triangles (DETECT_MAX_WORK). The wall
+ * itself is given the hundredth the rounding leaves, so that the six are 1 together.
+ */
+const SCAN_SHARE = { passes: 0.48, walls: 0.02, fit: 0.01, stars: 0.11, neighbours: 0.27, wall: 0.11 } as const;
+
+/** `pace`, telling `at` first how many times it was called before: the fraction is counted at the pace points the
+ *  loops already have, with no pass and no pace of its own. */
+function counting(pace: Pace, at: (calls: number) => void): Pace {
+  let calls = 0;
+  return async () => {
+    at(calls++);
+    await pace();
+  };
+}
+
+/** The items visited before the pace point that `calls` came before, in `passes` loops over `length` items one after
+ *  the other, each pacing once per PACE_EVERY items; all of them at any pace point after the loops. */
+function visited(calls: number, length: number, passes = 1): number {
+  const per = Math.ceil(length / PACE_EVERY);
+  return calls >= passes * per ? passes * length : Math.floor(calls / per) * length + (calls % per) * PACE_EVERY;
+}
+
+/**
  * §8.1 steps 1 to 4: the candidate walls of the included triangles `tris`, each with the pieces standing on it.
  *
  * 1. The walls are the list's levels (`wallLevels`: the two heaviest levels of each of the heaviest normal cells) of
@@ -488,11 +523,19 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
  *    walls left, the ones with the fewest standing triangles are measured first, and a wall that would take the
  *    running total past DETECT_MAX_WORK is not measured, nor any after it (ties by the walls' own order).
  * 3. and 4. `piecesOf`, for the walls measured, in the walls' own order.
+ *
+ * `progress`, when given, is told how far the scan is at its pace points: the passes' and the walls' shares of
+ * SCAN_SHARE. It changes no answer.
  */
-export async function scanWalls(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<{ wall: Wall; pieces: Piece[] }[]> {
+export async function scanWalls(mesh: Soup, tris: Uint32Array, pace: Pace, progress?: (frac: number) => void): Promise<{ wall: Wall; pieces: Piece[] }[]> {
   const { positions: P, indices: I } = mesh;
-  const N = await triData(mesh, pace);
-  const { levels, levelOfTri, total } = await wallLevels(mesh, tris, N, pace);
+  // The passes' share: the triangles visited over the mesh's (the normals) and four times the included ones (the
+  // binning and the levelling, the walls' offsets, the standing pass). `before` is what the earlier passes visited.
+  const [all, own] = [I.length / 3, tris.length];
+  const pass = (before: number, length: number, passes = 1): Pace =>
+    progress ? counting(pace, (calls) => progress((SCAN_SHARE.passes * (before + visited(calls, length, passes))) / (all + 4 * own))) : pace;
+  const N = await triData(mesh, pass(0, all));
+  const { levels, levelOfTri, total } = await wallLevels(mesh, tris, N, pass(all, own, 2));
 
   const walls: Wall[] = [];
   const wallOfLevel = new Map<number, number>();
@@ -504,8 +547,9 @@ export async function scanWalls(mesh: Soup, tris: Uint32Array, pace: Pace): Prom
     walls.push({ n: [level.normal[0] / len + 0, level.normal[1] / len + 0, level.normal[2] / len + 0], d: -Infinity, tri: level.tri, area: level.area });
   }
   if (walls.length === 0) return [];
+  const offsets = pass(all + 2 * own, own);
   for (let k = 0; k < tris.length; k++) {
-    if ((k & (PACE_EVERY - 1)) === 0) await pace();
+    if ((k & (PACE_EVERY - 1)) === 0) await offsets();
     const wall = walls[wallOfLevel.get(levelOfTri[k] ?? -1) ?? -1];
     if (!wall) continue;
     const t = tris[k] ?? 0;
@@ -526,8 +570,9 @@ export async function scanWalls(mesh: Soup, tris: Uint32Array, pace: Pace): Prom
   const liveW = Int32Array.from({ length: W }, (_, w) => w);
   const half = MAX_BEYOND * total;
   let live = W;
+  const stand = pass(all + 3 * own, own);
   for (let k = 0; k < tris.length && live > 0; k++) {
-    if ((k & (PACE_EVERY - 1)) === 0) await pace();
+    if ((k & (PACE_EVERY - 1)) === 0) await stand();
     const t = tris[k] as number;
     const a = 3 * (I[3 * t] as number);
     const b = 3 * (I[3 * t + 1] as number);
@@ -573,12 +618,24 @@ export async function scanWalls(mesh: Soup, tris: Uint32Array, pace: Pace): Prom
     measured[w] = 1;
   }
 
+  // The walls' share: the standing triangles visited over three times those of the walls measured, known now. Three
+  // is `piecesOf`'s passes over a wall's whole list, which pace on one counter: once per PACE_EVERY triangles of the
+  // three together. Its passes over single pieces are run or not by what the pieces are; at their pace points the
+  // wall's list counts as visited in full, so the first of them moves the share to the wall's end and the rest move
+  // nothing.
+  const lists = walls.map((_, w) => (measured[w] ? (standing[w] as number[]).length : 0));
+  const sum = 3 * lists.reduce((a, b) => a + b, 0);
+  let before = 0;
+
   const out: { wall: Wall; pieces: Piece[] }[] = [];
   const local = new Int32Array(P.length / 3).fill(-1);
   for (const [w, wall] of walls.entries()) {
     await pace();
     if (!measured[w]) continue;
-    out.push({ wall, pieces: await piecesOf(mesh, N, wall, standing[w] as number[], local, pace) });
+    const [from, length] = [before, lists[w] as number];
+    const wallPace = progress ? counting(pace, (calls) => progress(SCAN_SHARE.passes + (SCAN_SHARE.walls * (from + Math.min(calls * PACE_EVERY, 3 * length))) / sum)) : pace;
+    out.push({ wall, pieces: await piecesOf(mesh, N, wall, standing[w] as number[], local, wallPace) });
+    before += 3 * length;
   }
   return out;
 }
@@ -599,14 +656,22 @@ export function ahead(a: Ranked, b: Ranked): boolean {
  * standing on that wall. A wall with more than DETECT_MAX_PIECES slot-like pieces is not fitted: the fit is quadratic. The wall chosen is the one `ahead` of the others; it is then fitted exactly as a click on it
  * would be (`surfaceAt`), and when that gives no surface the answer is null: no other wall is tried. `matched` and
  * `others` are what the scan saw on the level's own plane: the cut's count is the preview's (build.removal).
+ *
+ * `progress`, when given, is told how far the scan is at its pace points, by SCAN_SHARE: a fraction in [0, 1) that
+ * never goes back. The answer is the end; it is the same with and without.
  */
-export async function detectMounts(mesh: Soup, tris: Uint32Array, lattice: Points, pace: Pace): Promise<FoundMount | null> {
+export async function detectMounts(mesh: Soup, tris: Uint32Array, lattice: Points, pace: Pace, progress?: (frac: number) => void): Promise<FoundMount | null> {
   let best: (Omit<FoundMount, 'surface'> & { wall: Wall }) | null = null;
-  for (const { wall, pieces } of await scanWalls(mesh, tris, pace)) {
+  const scan = await scanWalls(mesh, tris, pace, progress);
+  const scanned = SCAN_SHARE.passes + SCAN_SHARE.walls;
+  for (const [k, { wall, pieces }] of scan.entries()) {
     await pace();
     const seats = pieces.filter(slotLike).map(({ measures }): Seat => ({ axis: (measures as Measures).axis, at: (measures as Measures).at, lip: hasLip(measures as Measures) }));
     if (seats.length > DETECT_MAX_PIECES) continue;
-    const fit = await latticeFit(seats, lattice, pace);
+    // The fit's share: the walls fitted and, of this one, the pairs of seats tried over all its pairs.
+    const pairs = seats.length * seats.length;
+    const fitPace = progress ? counting(pace, (calls) => progress(scanned + (SCAN_SHARE.fit * (k + visited(calls, pairs) / pairs)) / scan.length)) : pace;
+    const fit = await latticeFit(seats, lattice, fitPace);
     const rated = fit && confidenceOf(fit.members.length, fit.lip, fit.spread);
     if (!fit || !rated) continue;
     const found = { ...rated, matched: fit.members.length, others: pieces.length - fit.members.length, wall };
@@ -614,6 +679,19 @@ export async function detectMounts(mesh: Soup, tris: Uint32Array, lattice: Point
   }
   if (!best) return null;
   const { wall, ...rest } = best;
-  const surface = await surfaceAt(mesh, tris, wall.tri, pace);
+  // The surface's three shares, by pace points, in `surfaceAt`'s order: it paces once per PACE_EVERY of the mesh's
+  // triangles three times and of its vertices once (the normals and the vertex stars), of the mesh's triangles once
+  // more (the edge neighbours), and of the included triangles twice (the wall). Its walk over the wall and its pass
+  // over the wall's own triangles are as long as the wall is large: what they add is held at the bound. A pace point
+  // has work after it, so the last share is never whole.
+  const per = (length: number): number => Math.ceil(length / PACE_EVERY);
+  const [all, points, own] = [per(mesh.indices.length / 3), per(mesh.positions.length / 3), per(tris.length)];
+  const surfacePace = !progress
+    ? pace
+    : counting(pace, (calls) => {
+        const [stars, neighbours, wall] = [Math.min(calls, 3 * all + points), Math.min(Math.max(calls - 3 * all - points, 0), all), Math.min(Math.max(calls - 4 * all - points, 0), 2 * own - 1)];
+        progress(scanned + SCAN_SHARE.fit + (SCAN_SHARE.stars * stars) / (3 * all + points) + (SCAN_SHARE.neighbours * neighbours) / all + (SCAN_SHARE.wall * wall) / (2 * own));
+      });
+  const surface = await surfaceAt(mesh, tris, wall.tri, surfacePace);
   return surface && { surface, ...rest };
 }

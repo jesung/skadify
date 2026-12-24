@@ -1174,6 +1174,32 @@ describe('analysis/detectMount: the connectors a part already has (§8.1)', () =
     }
   });
 
+  it('25. the scan says how far it is: from 0 to under 1, never back, and the same answer with and without', async () => {
+    // Told at the pace points the scan has anyway (test 15 counts those): the large part's passes each run past
+    // PACE_EVERY, so its fraction moves within the passes' share; a small part's moves from share to share.
+    const parts: [name: string, source: Source, tier: FoundMount['tier'] | null, large: boolean][] = [
+      ['bigWithPegs(20_000)', await bigWithPegs(20_000), 'sure', true],
+      ['withOldHooks', await withOldHooks(), 'sure', false],
+      ['slab', await slab(), null, false],
+    ];
+    for (const [name, source, tier, large] of parts) {
+      const { model } = await loaded(source);
+      const told: number[] = [];
+      const answer = await detectMounts(model.mesh, included(model), LATTICE, NO_PACE, (frac) => void told.push(frac));
+      expect(answer, name).toEqual(await find(model));
+      expect(answer?.tier ?? null, name).toBe(tier);
+      expect(told.length, name).toBeGreaterThan(0);
+      expect(told[0], name).toBe(0);
+      expect(told.every((frac) => frac >= 0 && frac < 1), name).toBe(true);
+      expect(told.every((frac, k) => k === 0 || frac >= (told[k - 1] ?? 0)), name).toBe(true);
+      if (large) expect(new Set(told).size, name).toBeGreaterThan(2);
+      // The walls alone say the same, as far as they go: the scan's first fractions.
+      const walls: number[] = [];
+      expect(await scanWalls(model.mesh, included(model), NO_PACE, (frac) => void walls.push(frac)), name).toEqual(await scanWalls(model.mesh, included(model), NO_PACE));
+      expect(walls, name).toEqual(told.slice(0, walls.length));
+    }
+  });
+
   it('a wall flat only to tolerance is found; of a rougher one neither the wall nor a facet of it [by hand]', async () => {
     // ± 0.04 mm: within what analyze.surfaceAt takes for one flat wall (WALL_DIST about its mean plane, §8.3).
     const fine = (await loaded(withOldHooksRough(0.04))).model;

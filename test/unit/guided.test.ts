@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { answer, flowView } from '../../src/app/flow';
-import { autoLayout, autoPick, autoStep, guidedDrawer, guidedScreen, takesSideClick } from '../../src/app/guided';
+import { autoLayout, autoPick, autoStep, guidedDrawer, guidedFlags, guidedScreen, scanHeld, setGuidedFlags, takesSideClick, watchGuided } from '../../src/app/guided';
 import { autoReason } from '../../src/app/guidedLater';
 import { exampleKey, type HangsExample } from '../../src/app/side';
 import { initialState, type AppState, type BackState, type PlaceState, type RemovalState, type UpState } from '../../src/app/store';
 import type { BackCandidate, ModelData, MountContext } from '../../src/geom/types';
+import type { FoundMount } from '../../src/rpc/protocol';
 import type { Suggestion } from '../../src/systems/types';
 
 const mesh = { positions: new Float32Array(), indices: new Uint32Array() };
@@ -31,6 +32,10 @@ const place = (...styles: string[]): PlaceState => ({
 const with_ = (s: AppState, patch: Partial<AppState>): AppState => ({ ...s, ...patch });
 const answered = (s: AppState, ...ids: Parameters<typeof answer>[1][]): AppState => ids.reduce((acc, id) => with_(acc, answer(acc, id)), s);
 const flags = { fixing: false, manual: false };
+/** A find of the scan for old connectors, as the chunk writes it. */
+const find = (tier: FoundMount['tier']): FoundMount => ({ tier, surface: { plane: { n: [0, -1, 0], d: 0 } } }) as unknown as FoundMount;
+/** The state with the scan of its model ended (nothing found, unless a find is given): the seat card waits for that. */
+const scanned = (s: AppState, mount: FoundMount | null = null): AppState => with_(s, { found: { model: s.model as ModelData, mount } });
 const screen = (s: AppState): string => guidedScreen(s, flowView(s), flags);
 const auto = (s: AppState) => autoStep(s, flowView(s), flags);
 
@@ -82,7 +87,7 @@ describe('app/guided', () => {
     const gaps = with_(read, { model: { ...model, bodies: [{ name: 'a', triCount: 12, solid: false, included: true }] } as unknown as ModelData });
     expect(auto(gaps)).toBeNull();
     expect(guidedDrawer(gaps, flowView(gaps), flags)).toBe('model');
-    const analysed = answered(with_(read, { back: back(), up, mount }), 'model');
+    const analysed = scanned(answered(with_(read, { back: back(), up, mount }), 'model'));
     expect(screen(analysed)).toBe('seat');
     expect(auto(analysed)).toEqual({ do: 'side' });
     // The seat card is the one press for side and way up: nothing answers Hangs but the user.
@@ -104,9 +109,117 @@ describe('app/guided', () => {
     expect(screen(none)).toBe('drawer');
   });
 
-  it('the card that removes old connectors covers Side and Hangs while `removal` is set, and no other screen (§8.2)', () => {
+  it('the seat waits for the scan: the wait card in the ready phase until found is the model’s; not in the error phase, not when the chunk failed', () => {
+    const atSide = answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board', 'model');
+    const atHangs = answered(atSide, 'side');
+    const other = { ...model } as ModelData;
+    const failed = { fixing: false, manual: false, unscanned: true };
+    for (const base of [atSide, atHangs]) {
+      // No answer yet, and an answer of another part: the wait card stays.
+      for (const s of [base, with_(base, { found: null }), with_(base, { found: { model: other, mount: null } }), with_(base, { found: { model: other, mount: find('sure') } })]) {
+        expect(scanHeld(s, flags)).toBe(true);
+        expect(screen(s)).toBe('wait');
+        // Only in the ready phase: a seat card under the error banner is not held.
+        expect(screen(with_(s, { phase: 'error' }))).toBe('seat');
+        // The later steps could not be loaded: no scan will come, and nothing is waited for.
+        expect(scanHeld(s, failed)).toBe(false);
+        expect(guidedScreen(s, flowView(s), failed)).toBe('seat');
+      }
+      // The answer of the part on screen, whatever it is, ends the wait.
+      expect(scanHeld(scanned(base), flags)).toBe(false);
+      expect(screen(scanned(base))).toBe('seat');
+      expect(screen(scanned(base, find('maybe')))).toBe('seat');
+      // The detour does not skip it: the part is still to be scanned.
+      expect(guidedScreen(base, flowView(base), { fixing: true, manual: false })).toBe('wait');
+    }
+    // A confirmed pose opened again whose scan is out (the part was left before its answer) waits as well.
+    const again = with_(atHangs, { back: back({ confirmed: true }), flow: { ...atHangs.flow, open: 'hangs' } });
+    expect(flowView(again).shown).toBe('hangs');
+    expect(screen(again)).toBe('wait');
+    expect(screen(scanned(again))).toBe('seat');
+    // The flow goes on under the wait: Side is answered, so Hangs shows and its example can be asked.
+    expect(auto(atSide)).toEqual({ do: 'side' });
+
+    // The other cards are as before, with no answer of the scan. The pick-side card asks for no scan and waits for none.
+    const removal: RemovalState = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null };
+    const unpicked = with_(atSide, { back: back({ chosen: 'picked', picked: null }) });
+    expect(screen(unpicked)).toBe('pick-side');
+    expect(screen(with_(atSide, { removal }))).toBe('old-mount');
+    expect(screen(with_(atHangs, { removal }))).toBe('old-mount');
+    const unanalysed = answered(with_(initialState, { phase: 'ready', model }), 'board', 'model');
+    expect(screen(unanalysed)).toBe('stopped');
+    expect(screen(with_(unanalysed, { busy: { stage: 'candidates' } as AppState['busy'] }))).toBe('wait');
+    const noSide = with_(atSide, { back: back({ candidates: [] }) });
+    expect(screen(noSide)).toBe('drawer');
+    expect(guidedScreen(atSide, flowView(atSide), { fixing: false, manual: false, list: true })).toBe('drawer');
+    expect(screen(with_(atHangs, { phase: 'loading' }))).toBe('reading');
+  });
+
+  it('the flag that says no scan will come is one of the view flags: a change of it is told, the same value is not', () => {
+    let told = 0;
+    const stop = watchGuided(() => told++);
+    try {
+      expect(guidedFlags().unscanned ?? false).toBe(false);
+      setGuidedFlags({ unscanned: false });
+      expect(told).toBe(0);
+      setGuidedFlags({ unscanned: true });
+      expect([guidedFlags().unscanned, told]).toEqual([true, 1]);
+      setGuidedFlags({ unscanned: true });
+      expect(told).toBe(1);
+      // The default argument of the screen's rules reads it.
+      const atHangs = answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board', 'model', 'side');
+      expect(scanHeld(atHangs)).toBe(false);
+      expect(guidedScreen(atHangs, flowView(atHangs))).toBe('seat');
+      setGuidedFlags({ unscanned: false });
+      expect([guidedFlags().unscanned, told]).toEqual([false, 2]);
+      expect(guidedScreen(atHangs, flowView(atHangs))).toBe('wait');
+    } finally {
+      setGuidedFlags({ unscanned: false });
+      stop();
+    }
+  });
+
+  it('a sure find leads: the found card covers Side and Hangs until it is kept, removed, confirmed or the detour is taken', () => {
     const removal: RemovalState = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null };
     const atSide = answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board', 'model');
+    const atHangs = answered(atSide, 'side');
+    for (const base of [atSide, atHangs]) {
+      const sure = scanned(base, find('sure'));
+      expect(screen(sure)).toBe('found');
+      // A maybe is a line on the seat card, as it was; so is nothing found.
+      expect(screen(scanned(base, find('maybe')))).toBe('seat');
+      expect(screen(scanned(base))).toBe('seat');
+      // "Keep them": the seat card, for this part.
+      expect(screen(with_(sure, { found: { model, mount: find('sure'), kept: true } }))).toBe('seat');
+      // After a removal what is still found is a line: the part has `removed`.
+      const cut = { ...model, removed: { bodies: [0], plane: { n: [0, -1, 0], d: 0 } } } as unknown as ModelData;
+      expect(screen(with_(sure, { model: cut, found: { model: cut, mount: find('sure') } }))).toBe('seat');
+      // On the detour the line and its link are on the card.
+      expect(guidedScreen(sure, flowView(sure), { fixing: true, manual: false })).toBe('seat');
+      // Not in the error phase.
+      expect(screen(with_(sure, { phase: 'error' }))).toBe('seat');
+      // The marking card covers it while `removal` is set; its Back clears that, and the found card is there again.
+      const marking = with_(sure, { removal });
+      expect(screen(marking)).toBe('old-mount');
+      expect(screen(with_(marking, { removal: null }))).toBe('found');
+      // An answer of another part is no answer: the wait.
+      expect(screen(with_(sure, { found: { model: { ...model } as ModelData, mount: find('sure') } }))).toBe('wait');
+    }
+    // A side that was confirmed and is opened again: the seat card, with the line.
+    const again = scanned(with_(atHangs, { back: back({ confirmed: true }), flow: { ...atHangs.flow, open: 'hangs' } }), find('sure'));
+    expect(flowView(again).shown).toBe('hangs');
+    expect(screen(again)).toBe('seat');
+    // The pick-side card is not covered: no scan is asked there, and an answer in hand changes nothing on it.
+    expect(screen(scanned(with_(atSide, { back: back({ chosen: 'picked', picked: null }) }), find('sure')))).toBe('pick-side');
+    // The flow still answers Side under the card, which is then on Hangs.
+    expect(auto(scanned(atSide, find('sure')))).toEqual({ do: 'side' });
+    // Nothing answers Hangs for the user: the card is passed by one of its buttons only.
+    expect(auto(scanned(atHangs, find('sure')))).toBeNull();
+  });
+
+  it('the card that removes old connectors covers Side and Hangs while `removal` is set, and no other screen (§8.2)', () => {
+    const removal: RemovalState = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null };
+    const atSide = scanned(answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board', 'model'));
     const atHangs = answered(atSide, 'side');
     for (const base of [atSide, atHangs]) {
       const open = with_(base, { removal });
@@ -126,7 +239,7 @@ describe('app/guided', () => {
     expect(screen(with_(unpicked, { removal: null }))).toBe('pick-side');
     expect(guidedDrawer(with_(unpicked, { removal: null }), flowView(unpicked), { fixing: false, manual: false, list: true })).toBe('side');
     // Not on Model: a model replaced under the card passes its drawer or its wait.
-    const atModel = with_(answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board'), { removal });
+    const atModel = with_(scanned(answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board')), { removal });
     expect(screen(atModel)).toBe('wait');
     // The flow still answers a Side with a selected side under the open card; the card is then on Hangs.
     const open = with_(atSide, { removal });
@@ -136,7 +249,7 @@ describe('app/guided', () => {
 
   it('the view takes a side’s click on Side, on the detour, and on the seat card when no hook fits it; not under another card', () => {
     const removal: RemovalState = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null };
-    const atSide = answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board', 'model');
+    const atSide = scanned(answered(with_(initialState, { phase: 'ready', model, back: back(), up, mount }), 'board', 'model'));
     const atHangs = answered(atSide, 'side');
     expect([flowView(atSide).shown, flowView(atHangs).shown]).toEqual(['side', 'hangs']);
     const example = (over: Partial<HangsExample> = {}): HangsExample => ({ mount, key: exampleKey(atHangs.choice), status: 'ready', place: { ...place(), result: { ...place().result, failure: { reason: 'too-small', detail: { contactW: 4, contactH: 4, needW: 20, needH: 30 }, try: null } } }, ...over });
@@ -171,6 +284,22 @@ describe('app/guided', () => {
     const failed = with_(atHangs, { phase: 'error' });
     expect(screen(failed)).toBe('seat');
     expect(takes(failed)).toBe(false);
+    // Not under the wait card that holds the seat card for the scan, though no hook fits the pose behind it.
+    const held = with_(atHangs, { found: null });
+    expect(screen(held)).toBe('wait');
+    expect(takes(held)).toBe(false);
+    // Nor on the detour: said under an error banner, where the seat card shows unheld and takes the click, it can
+    // outlast the banner with the scan still out.
+    expect(guidedScreen(held, flowView(held), fixing)).toBe('wait');
+    expect(takes(held, fixing)).toBe(false);
+    expect(takes(with_(held, { phase: 'error' }), fixing)).toBe(true);
+    // Not under the card a sure find brings; once the connectors are kept the seat card asks for the click again.
+    const sure = scanned(atHangs, find('sure'));
+    expect(screen(sure)).toBe('found');
+    expect(takes(sure)).toBe(false);
+    const kept = with_(sure, { found: { model, mount: find('sure'), kept: true } });
+    expect(screen(kept)).toBe('seat');
+    expect(takes(kept)).toBe(true);
     // And on no other step.
     const later = with_(atHangs, { back: back({ confirmed: true }) });
     expect(flowView(later).shown).toBe('use');

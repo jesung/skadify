@@ -1,6 +1,7 @@
-// The card that removes the connectors a part already has (DESIGN §8.2), its link, and the seat card's lines (§8.4):
-// what skadify removed, and what its scan found. In the `steps` chunk. What the card does is app/oldMount.ts, what the
-// scan does app/foundMount.ts; their words are app/copy/oldMount.ts.
+// The card that removes the connectors a part already has (DESIGN §8.2) and its link; and what the scan for them shows
+// (§8.4): the wait for it, the card a sure find brings before the seat card, and the seat card's lines (what skadify
+// removed, what its scan found). In the `steps` chunk. What the card does is app/oldMount.ts, what the scan does
+// app/foundMount.ts; their words are app/copy/oldMount.ts.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Controller } from '../../app/controller';
 import { BOARD_BETA } from '../../app/copy/board';
@@ -143,32 +144,96 @@ export function RemovedNote({ state, controller }: { state: AppState; controller
 }
 
 /**
- * The seat card's notes (§8.4): the line after a removal, and what the scan found on the part shown (app/foundMount.ts),
- * with the link that opens the marking card on it. This component asks for the scan, once per part, and "Looks good!"
- * waits for its end.
+ * The wait for the scan (§8.4), in the bar of the first load's wait card while the seat card is held for it
+ * (app/guided.ts's `scanHeld`). This component asks for the scan, once per part, at each of its renders.
  *
- * The found line is one inline element, there from the first render and empty until there is something to say, so it
- * adds no height before. It looks like the help line and is not one (`.g-help` stays the card's one help line). Its
- * sentence: by the find's tier; after a removal that left connectors one sentence for either tier ("found … already
- * has" under "removed the old connectors" would read as a contradiction); while a scan takes long, that skadify is
- * checking. The find carries the Beta mark, as the marking card does: after a space, so the sentence wraps whole and
- * reads apart from it, and inside the sentence's element, so it is announced with it. That element is a live region
- * only on a note first drawn before the scan ended, so its arrival is announced; one drawn with the answer in hand is
- * read with the card, as the removed line is. A find's sentence always has its link, on the detour and when no hook
- * fits too, where the bar has the link that opens the same card: the line without it sat under a title that asks for
- * another side, and a minimized card, whose notes are folded away, keeps the bar's. On a part with no listed side the
- * card cannot open, so neither the sentence nor the link is drawn there.
+ * A scan that ends within 300 ms shows the spinner, as any wait. One that has been out longer says what it checks and
+ * shows how far it is. The sentence's line is a live region that is on the card before its text arrives, so the
+ * sentence is announced when it comes: a region mounted together with its text is not announced reliably, and a title
+ * that changes under the focus is not announced at all. A wait come back to with the scan already past the 300 ms (Model
+ * opened from the step strip and closed again) would mount the two together, so that mount's first commit leaves the
+ * line empty and the sentence comes with the next. The bar is named by the sentence. It has no value until the worker's
+ * first fraction arrives, and its value never goes back (app/foundMount.ts keeps the highest).
  */
-export function SeatNote({ state, controller }: { state: AppState; controller: Controller }) {
+export function ScanWait({ controller }: { state: AppState; controller: Controller }) {
   const scans = foundMountOf(controller);
-  // "Checking…" comes and goes by the scan's own clock, not by the store. Watched from before the scan is asked for,
-  // in the same commit: a page too busy to run a later effect within the scan's first 300 ms still draws it.
+  // The sentence and the bar go by the scan's own clock and fractions, not by the store. Watched from before the scan
+  // is asked for, in the same commit: a page too busy to run a later effect within the scan's first 300 ms still draws
+  // them.
   const [, draw] = useState(0);
   useLayoutEffect(() => scans.watch(() => draw((n) => n + 1)), []);
   useLayoutEffect(() => scans.want());
+  const checking = scans.checking();
+  // Mounted with the sentence already due: the line goes first, empty, and its text after this commit.
+  const [late, setLate] = useState(checking);
+  useEffect(() => setLate(false), []);
+  return <ScanShown checking={checking} said={checking && !late} value={scans.progress()} />;
+}
+
+/** What `ScanWait` draws: the live line, with the sentence once it is `said`, and the bar or the spinner. */
+export function ScanShown({ checking, said, value }: { checking: boolean; said: boolean; value: number | null }) {
+  return (
+    <>
+      <p class="g-status g-scan" role="status" data-testid="g-scan">
+        {said ? C.FOUND_CHECKING : ''}
+      </p>
+      {checking ? (
+        <progress class="g-scan-bar" data-testid="g-scan-bar" max={1} value={value ?? undefined} aria-label={C.FOUND_CHECKING} />
+      ) : (
+        <span class="g-spinner" aria-hidden="true" />
+      )}
+    </>
+  );
+}
+
+/**
+ * The card a sure find brings before the seat card (§8.4; owner, 2026-12-24): it asks whether the old connectors come
+ * off first, since the side that goes on the board is easier to find without them. Its primary opens the marking card
+ * on the found surface, with the red preview; nothing is removed before "Remove them", so the button has no check mark,
+ * as that card's has none. "Keep them" leads to the seat card, with the found line and its link, and lasts for the
+ * part as it stands (app/foundMount.ts's `keep`). Back is the file, as the seat card's. Both buttons wait while
+ * something is under way. The Beta mark is in the notes, as on the marking card.
+ */
+export function FoundCard({ state, controller }: { state: AppState; controller: Controller }) {
   const found = foundOf(state);
-  const live = useRef(false);
-  if (found === undefined) live.current = true;
+  const { model } = state;
+  if (!found || !model) return null;
+  const busy = state.busy !== null;
+  return (
+    <Card
+      title={C.FOUND_TITLE}
+      help={`${C.FOUND_SURE} ${C.FOUND_WHY}`}
+      notes={<span class="g-beta">{BOARD_BETA}</span>}
+      testId="g-found-card"
+      found={found.tier}
+      back={() => controller.openStep('model')}
+      primary={<Go testId="g-found-go" label={C.FOUND_SHOW} icon={false} disabled={busy} onClick={() => oldMountOf(controller).start(found.surface)} />}
+    >
+      <button type="button" class="button g-decline" data-testid="g-found-keep" disabled={busy} onClick={() => foundMountOf(controller).keep(model)}>
+        {C.FOUND_KEEP}
+      </button>
+    </Card>
+  );
+}
+
+/**
+ * The seat card's notes (§8.4): the line after a removal, and what the scan found on the part shown (app/foundMount.ts),
+ * with the link that opens the marking card on it. The seat card is drawn with the scan's answer in hand (the wait
+ * card stays until then, `ScanWait`), so the found line is read with the card, as the removed line is: it is no live
+ * region and asks for nothing.
+ *
+ * The found line is one inline element. It looks like the help line and is not one (`.g-help` stays the card's one help
+ * line). Its sentence: by the find's tier; after a removal that left connectors one sentence for either tier ("found …
+ * already has" under "removed the old connectors" would read as a contradiction). The find carries the Beta mark, as
+ * the marking card does: after a space, so the sentence wraps whole and reads apart from it, and inside the sentence's
+ * element. A find's sentence always has its link, on the detour and when no hook fits too, where the bar has the link
+ * that opens the same card: the line without it sat under a title that asks for another side, and a minimized card,
+ * whose notes are folded away, keeps the bar's. On a part with no listed side the card cannot open, so neither the
+ * sentence nor the link is drawn there. Where no scan has ended (a seat card shown in the error phase) the line is
+ * empty.
+ */
+export function SeatNote({ state, controller }: { state: AppState; controller: Controller }) {
+  const found = foundOf(state);
   const removed = Boolean(state.model?.removed);
   // What is said of a find: nothing where the link could not open the card (no listed side).
   const said = found && state.back?.candidates.length ? found : null;
@@ -176,8 +241,8 @@ export function SeatNote({ state, controller }: { state: AppState; controller: C
     <>
       {removed && <RemovedNote state={state} controller={controller} />}
       <span class="g-note g-found" data-testid="g-found" data-found={found === undefined ? undefined : (found?.tier ?? 'none')}>
-        <span role={live.current ? 'status' : undefined}>
-          {said ? (removed ? C.FOUND_STILL : said.tier === 'sure' ? C.FOUND_SURE : C.FOUND_MAYBE) : found === undefined && scans.checking() ? C.FOUND_CHECKING : ''}
+        <span>
+          {said ? (removed ? C.FOUND_STILL : said.tier === 'sure' ? C.FOUND_SURE : C.FOUND_MAYBE) : ''}
           {said && (
             <>
               {' '}

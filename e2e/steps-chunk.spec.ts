@@ -1,8 +1,9 @@
 // The later steps' chunk (DESIGN §3.4): the cards of Use, Hooks, Download and after it (ui/GuidedLater.tsx), and the
 // Fit and hand-placed Hooks drawers, load on demand. The built first load does not hold them, and the chunk is asked
-// for once, on idle, before any model. The seat card's "Looks good!" waits for the chunk, which holds the scan for
-// connectors the part already has and the line that says what it found (§8.4). (A late chunk's card is `test.fixme`
-// below: the card that arrives late does not take the focus, TODO GF22.)
+// for once, on idle, before any model. The seat card waits for the chunk, which holds the scan for connectors the part
+// already has, the wait's sentence and bar, and the card a sure find brings (§8.4): until the chunk has brought the
+// scan's answer the wait card stays. (A late chunk's card is `test.fixme` below: the card that arrives late does not
+// take the focus, TODO GF22.)
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { G_WORKING } from '../src/app/copy/guided.ts';
@@ -10,10 +11,13 @@ import { G_AFTER_HELP, G_USE_HELP } from '../src/app/copy/guidedLater.ts';
 import { USE_QUESTION } from '../src/app/copy/use.ts';
 import { binaryStl, binOnPlate, withOldHooks } from '../test/fixtures/gen.ts';
 import { entryScript, evaluationOrder, resolveIn } from '../tools/dist-graph.ts';
-import { dropFile, dropTo, found, holdableWorker, openGuided, pickBoardCard, seated, toDownload } from './helpers.ts';
+import { dropFile, dropTo, found, foundCard, holdableWorker, openGuided, pickBoardCard, toDownload } from './helpers.ts';
 
 const DIST = new URL('../dist/', import.meta.url);
 const STEPS_CHUNK = /^\/assets\/steps-[\w-]+\.js$/;
+/** The found card's title and the wait's sentence (copy/oldMount.ts, whose imports need the build's constants). */
+const FOUND_TITLE = 'Remove the old connectors first?';
+const FOUND_CHECKING = 'Checking for connectors the part already has…';
 
 test('the built first load holds none of the later steps', () => {
   const read = (file: string): string => readFileSync(new URL(file, DIST), 'utf8');
@@ -28,11 +32,12 @@ test('the built first load holds none of the later steps', () => {
   expect(first).not.toContain(steps);
   // No hint in the page names it either: the app's `import()` is the only thing that asks for it.
   expect(html).not.toContain(chunks[0]);
-  // The later cards' own words (Use's, and the after card's) are in the chunk's graph and in no file of the first load.
-  // They sit in a module the chunk shares with the help page (copy/guidedLater.ts), so in a file the chunk imports.
+  // The later cards' own words (Use's, the after card's, and the title of the card a sure find of old connectors
+  // brings) are in the chunk's graph and in no file of the first load. Use's and the after card's sit in a module the
+  // chunk shares with the help page (copy/guidedLater.ts), so in a file the chunk imports.
   const later = evaluationOrder(steps, read).filter((file) => !first.includes(file));
   expect(later).toContain(steps);
-  for (const words of [G_USE_HELP, G_AFTER_HELP]) {
+  for (const words of [G_USE_HELP, G_AFTER_HELP, FOUND_TITLE]) {
     expect(later.filter((file) => read(file).includes(words)), words).not.toEqual([]);
     expect(first.filter((file) => read(file).includes(words)), words).toEqual([]);
   }
@@ -54,7 +59,7 @@ test('the chunk is asked for once, before any model, by nothing but the app’s 
   expect(asked).toEqual(['GET script']);
 });
 
-test('a late chunk: the seat card shows its example and Looks good! waits; the chunk brings the line about old connectors, then the button', async ({ page }) => {
+test('a late chunk: the wait card stays, plain, until the chunk has brought the scan’s answer; then the found card', async ({ page }) => {
   // The chunk's response is held: a slow connection, deterministically.
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -67,29 +72,34 @@ test('a late chunk: the seat card shows its example and Looks good! waits; the c
   await openGuided(page);
   await pickBoardCard(page);
   await dropFile(page, 'hooked.stl', binaryStl(await withOldHooks()));
-  // The seat card and its example need nothing of the chunk.
-  const seat = page.getByTestId('g-seat');
-  await expect(seat).toBeVisible({ timeout: 30_000 });
+  // The example needs nothing of the chunk: it is drawn, and nothing is under way.
   await expect(page.getByTestId('viewer-canvas')).not.toHaveAttribute('data-example-triangles', '0', { timeout: 30_000 });
   await expect(page.getByTestId('status-text')).toHaveText('READY');
-  // Nothing has looked for old connectors yet, so the pose cannot be accepted: no line, and the button waits.
-  await expect(page.getByTestId('g-found')).toHaveCount(0);
-  await expect(page.getByTestId('g-seat-good')).toBeDisabled();
-  await expect(seat.locator('#g-title')).toBeFocused();
+  // Nothing has looked for old connectors yet, so no card can say what was found: the wait card stays, as it is in
+  // the first load, with its spinner. The scan's clock, its sentence and its bar are the chunk's.
+  const wait = page.getByTestId('g-wait');
+  await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'wait');
+  await expect(wait.locator('#g-title')).toHaveText(G_WORKING);
+  await expect(wait.locator('#g-title')).toBeFocused();
+  await expect(wait.locator('.g-spinner')).toHaveCount(1);
+  for (const id of ['g-scan', 'g-scan-bar', 'g-cancel', 'g-seat', 'g-seat-good', 'g-found', 'g-found-card']) await expect(page.getByTestId(id), id).toHaveCount(0);
+  await expect(page.getByTestId('load-error')).toHaveCount(0);
   release();
+  // The chunk asks for the scan, and its answer brings the card, with the focus on its title.
+  await foundCard(page);
   await found(page, 'sure');
-  await expect(page.getByTestId('g-found')).toContainText('skadify found connectors this part already has.');
-  await expect(page.getByTestId('g-found-show')).toBeVisible();
-  // The line took no focus, and the button is there once the scan has answered.
-  await expect(seat.locator('#g-title')).toBeFocused();
-  await seated(page);
+  const card = page.getByTestId('g-found-card');
+  await expect(card.locator('#g-title')).toHaveText(FOUND_TITLE);
+  await expect(card.locator('.g-help')).toContainText('skadify found connectors this part already has.');
+  await expect(card.locator('#g-title')).toBeFocused();
+  await expect(page.getByTestId('g-seat')).toHaveCount(0);
   expect(requests).toBe(1);
 });
 
 test('a late chunk on a busy page: the card still says it is checking for old connectors', async ({ page }) => {
   // The scan's answer is held, and the page is kept busy for 400 ms from the moment it posts the scan: longer than the
-  // 300 ms after which the card says it is checking. With a late chunk the scan is posted in the very commit that first
-  // draws the line, so the line must be listening for the scan's clock by then, not from a later effect.
+  // 300 ms after which the wait card says it is checking. With a late chunk the scan is posted in the very commit that
+  // first draws the wait's line, so the line must be listening for the scan's clock by then, not from a later effect.
   const worker = await holdableWorker(page);
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage;
@@ -112,23 +122,28 @@ test('a late chunk on a busy page: the card still says it is checking for old co
   await dropFile(page, 'hooked.stl', binaryStl(await withOldHooks()));
   await expect(page.getByTestId('viewer-canvas')).not.toHaveAttribute('data-example-triangles', '0', { timeout: 30_000 });
   await expect(page.getByTestId('status-text')).toHaveText('READY');
-  await expect(page.getByTestId('g-found')).toHaveCount(0);
+  const wait = page.getByTestId('g-wait');
+  await expect(wait.locator('#g-title')).toHaveText(G_WORKING);
+  await expect(page.getByTestId('g-scan')).toHaveCount(0);
   await worker.hold();
   release();
   await expect.poll(() => page.evaluate(() => (window as unknown as { scanPosted?: boolean }).scanPosted === true), { timeout: 30_000 }).toBe(true);
-  const line = page.getByTestId('g-found');
-  await expect(line).toHaveText('Checking for connectors the part already has…');
-  await expect(line).not.toHaveAttribute('data-found');
-  await expect(page.getByTestId('g-seat-good')).toBeDisabled();
+  // The sentence and its bar, on the wait card, which is still the card.
+  await expect(wait.getByTestId('g-scan')).toHaveText(FOUND_CHECKING);
+  await expect(wait.getByTestId('g-scan-bar')).toBeVisible();
+  await expect(wait.locator('#g-title')).toHaveText(G_WORKING);
+  await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'wait');
+  for (const id of ['g-seat', 'g-found-card']) await expect(page.getByTestId(id), id).toHaveCount(0);
   await worker.release();
+  await foundCard(page);
   await found(page, 'sure');
-  await expect(line).toContainText('skadify found connectors this part already has.');
-  await seated(page);
+  await expect(page.getByTestId('g-found-card').locator('.g-help')).toContainText('skadify found connectors this part already has.');
+  await expect(page.getByTestId('g-scan')).toHaveCount(0);
 });
 
-// Fails on TODO GF22 at `/`: restore with its fix (test.fixme until then; GF1 L2). Since the seat card's "Looks good!"
-// waits for the chunk (§8.4) the press below is no longer possible with the chunk held: GF22's state is reached from
-// a later card only, and the test is rewritten for that card with its fix.
+// Fails on TODO GF22 at `/`: restore with its fix (test.fixme until then; GF1 L2). Since the seat card waits for the
+// chunk (§8.4) the press below is no longer possible with the chunk held: GF22's state is reached from a later card
+// only, and the test is rewritten for that card with its fix.
 test.fixme('a late chunk: the working card, then the card with the focus on its title, and on to the download', async ({ page }) => {
   test.setTimeout(90_000);
   // The chunk's response is held: a slow connection, deterministically.
