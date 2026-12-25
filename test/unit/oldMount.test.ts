@@ -1544,7 +1544,7 @@ describe('a slotted plate leads: the cards read the find that is said (§8.4)', 
     expect(chips()).toEqual(['Surface A', COPY.OLD_MOUNT_PICKED]);
   });
 
-  it('Remove them on a plate sends the plane alone', async () => {
+  it('Remove them on a plate sends the plane, and the way its slots hung where they say one', async () => {
     const part = model();
     /** What "Remove them" sends with `found` in the store and the card opened on `on`; the list is `[A, B]`. */
     const sent = async (found: AppState['found'], on: MarkedSurface | undefined): Promise<unknown> => {
@@ -1559,9 +1559,15 @@ describe('a slotted plate leads: the cards read the find that is said (§8.4)', 
       await flush();
       return s.client.last('session.removeMount').args;
     };
-    // A plate leads: the card on its back, and the cut carries no lips, not even a key.
+    // A plate whose slots say no way leads: the card on its back, and the cut carries no key.
     const plate = foundState(part, both(null, PLATE));
     expect(await sent(plate, plate.lead?.surface)).toStrictEqual({ plane: BACK.plane });
+    // A plate whose slots say a way: a cut at its back carries it, a cut elsewhere does not.
+    const slot = { at: [0, 30, 0], axis: [0, 0, 1], up: true, scale: 1, length: 30, open: true } satisfies FoundRecess['slots'][number];
+    const hung = foundState(part, both(null, { ...PLATE, slots: [slot, { ...slot, at: [25, 30, 0] }] }));
+    expect(hung.lead).toMatchObject({ kind: 'recess', down: [0, 0, -1] });
+    expect(await sent(hung, hung.lead?.surface)).toStrictEqual({ plane: BACK.plane, down: [0, 0, -1] });
+    expect(await sent(hung, B)).toStrictEqual({ plane: B.plane });
     // Hedged hooks under a plate: a set on the lattice has no way down to lose, and hooks by themselves (§8.1 step 7b)
     // have one, which a cut at the plate's back does not carry: their lips did not stand there.
     const hedged = foundState(part, both({ ...hooks(), tier: 'maybe', confidence: 0.6 }, PLATE));

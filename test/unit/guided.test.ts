@@ -38,7 +38,7 @@ const find = (tier: FoundMount['tier']): FoundMount => ({ tier, surface: { plane
 /** The scan's answer with a hook find and, where given, a recess find. */
 const said = (mount: FoundMount | null, recess: FoundRecess | null = null): FoundExisting => ({ mount, recess });
 /** A recess find with nothing the cut can take off, and one with the surface its plate stands on. */
-const SLOTS = { kind: 'slot', surface: { plane: { n: [0, -1, 0], d: 6.5 } }, tier: 'sure', standsOn: null } as unknown as FoundRecess;
+const SLOTS = { kind: 'slot', surface: { plane: { n: [0, -1, 0], d: 6.5 } }, tier: 'sure', slots: [], standsOn: null } as unknown as FoundRecess;
 const PLATE = { ...SLOTS, standsOn: { plane: { n: [0, -1, 0], d: 0 }, area: 4000, depth: 6.5 } } as FoundRecess;
 /** The state with the scan of its model ended (nothing found, unless a find is given): the seat card waits for that. */
 const scanned = (s: AppState, mount: FoundMount | null = null): AppState => with_(s, { found: foundState(s.model as ModelData, said(mount)) });

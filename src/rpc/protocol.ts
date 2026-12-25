@@ -141,7 +141,7 @@ export interface FoundMount {
 export interface RecessSlot {
   /** On the wall plane: the round top's centre (the seat) when `up`, else the floor's centre. M, mm. */
   at: Vec3;
-  /** Unit, in the wall plane, along the slot; towards the round top when `up`. */
+  /** Unit, in the wall plane, along the slot; towards the round top when `up`. The way up of the part as it hung, when `up`. */
   axis: Vec3;
   /** One end is the round top and the other is not: the slot has a way up. */
   up: boolean;

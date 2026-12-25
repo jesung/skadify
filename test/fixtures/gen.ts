@@ -1304,6 +1304,25 @@ export function binaryStl(mesh: TriMesh, header = 'skadify test fixture'): Uint8
   return bytes;
 }
 
+/**
+ * A binary STL's bytes with every normal and vertex turned by R (rows): the 84-byte head as it is, 50 bytes a triangle,
+ * float32 in and float32 out. For a file whose bytes are at hand and whose mesh is not (a committed part in a browser
+ * journey).
+ */
+export function stlTurned(bytes: Uint8Array, R: readonly (readonly number[])[]): Uint8Array {
+  const out = bytes.slice();
+  const view = new DataView(out.buffer);
+  const n = view.getUint32(80, true);
+  for (let t = 0; t < n; t++) {
+    for (let k = 0; k < 4; k++) {
+      const at = 84 + 50 * t + 12 * k;
+      const p = [view.getFloat32(at, true), view.getFloat32(at + 4, true), view.getFloat32(at + 8, true)];
+      for (let c = 0; c < 3; c++) view.setFloat32(at + 4 * c, R[c]![0]! * p[0]! + R[c]![1]! * p[1]! + R[c]![2]! * p[2]!, true);
+    }
+  }
+  return out;
+}
+
 /** ASCII STL. String() of a float32 value reads back as the same float32. */
 export function asciiStl(mesh: TriMesh, name = 'fixture'): Uint8Array {
   const values = flatCorners(mesh);

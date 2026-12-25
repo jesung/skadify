@@ -57,6 +57,7 @@ import {
   slotWithPeg,
   solidOf,
   soup,
+  stlTurned,
   T_SLOT_HALF,
   topHeavy,
   tray,
@@ -111,7 +112,7 @@ import {
   withSkadisHooks,
   withSkadisSpread,
 } from './mountFixtures';
-import { holdOutParts, zooParts } from '../fixtures/zoo';
+import { holdOutParts, posed, POSES, zooParts } from '../fixtures/zoo';
 
 /** Edges used other than exactly once in each direction: none for a closed, consistently wound mesh. */
 function unpairedEdges({ indices }: TriMesh): string[] {
@@ -697,6 +698,36 @@ describe('test fixtures (DESIGN §11.1)', () => {
     expect(mesh.indices.length / 3).toBe(n);
     expect(boundsOf(mesh)).toEqual(boundsOf(await binOnPlate()));
     expect(unpairedEdges(mesh)).toEqual([]);
+  });
+
+  it('stlTurned: a binary STL’s bytes turned are the turned mesh’s bytes', async () => {
+    const part = await slab();
+    const bytes = binaryStl(part);
+    expect(bytes).toHaveLength(84 + 50 * 12);
+    // The identity returns equal bytes, in a new array.
+    const same = stlTurned(bytes, [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    expect(same).not.toBe(bytes);
+    expect(Buffer.from(same).equals(Buffer.from(bytes))).toBe(true);
+    // Each file pose: the same unwelded triangles in the same order, float32, normals 0 0 0.
+    for (const { name, R } of POSES) {
+      expect(Buffer.from(stlTurned(bytes, R)).equals(Buffer.from(binaryStl(posed(part, R, [0, 0, 0])))), name).toBe(true);
+    }
+    expect(Buffer.from(stlTurned(bytes, POSES[3]?.R ?? [])).equals(Buffer.from(bytes))).toBe(false);
+    // A quarter turn about Y, four times: the bytes it began with.
+    const quarter = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]];
+    let round = bytes;
+    for (let k = 0; k < 4; k++) round = stlTurned(round, quarter);
+    expect(Buffer.from(round).equals(Buffer.from(bytes))).toBe(true);
+    // The normals turn with the vertices: `binaryStl` writes them 0 0 0, so two are set here.
+    const withNormals = bytes.slice();
+    const view = new DataView(withNormals.buffer);
+    view.setFloat32(84 + 8, 1, true);
+    view.setFloat32(84 + 50 * 11, 1, true);
+    const out = new DataView(stlTurned(withNormals, quarter).buffer);
+    const normalOf = (t: number): number[] => [0, 4, 8].map((k) => out.getFloat32(84 + 50 * t + k, true) + 0);
+    expect(normalOf(0)).toEqual([1, 0, 0]);
+    expect(normalOf(11)).toEqual([0, 0, -1]);
+    expect(normalOf(5)).toEqual([0, 0, 0]);
   });
 
   it('writes big(n) as a binary STL of 84 + 50n bytes that loads as one solid body', async () => {

@@ -8,13 +8,13 @@ import { Controller, type GeomClient } from '../../src/app/controller';
 import { FOUND_CHECKING, FOUND_KEEP, FOUND_MAYBE, FOUND_SHOW, FOUND_STILL, FOUND_SURE, FOUND_TITLE, FOUND_WHY, OLD_MOUNT_FOUND } from '../../src/app/copy/oldMount';
 import * as NAMES from '../../src/app/copy/oldMountNames';
 import { reconcile } from '../../src/app/flow';
-import { CHECKING_AFTER_MS, foundMountOf, FoundMounts, foundOf, foundState, leadOf } from '../../src/app/foundMount';
+import { CHECKING_AFTER_MS, foundMountOf, FoundMounts, foundOf, foundState, leadOf, slotsDown } from '../../src/app/foundMount';
 import { oldMountOf } from '../../src/app/oldMount';
 import { exampleKey, type HangsExample } from '../../src/app/side';
 import { createStore, initialState, type AppState } from '../../src/app/store';
-import type { BackCandidate, MarkedSurface, ModelData, MountContext } from '../../src/geom/types';
+import type { BackCandidate, MarkedSurface, ModelData, MountContext, Vec3 } from '../../src/geom/types';
 import type { CallOptions, ReplayCall } from '../../src/rpc/client';
-import { AppError, type FoundExisting, type FoundMount, type FoundRecess, type GeomOps, type OpArgs, type OpName, type OpResult } from '../../src/rpc/protocol';
+import { AppError, type FoundExisting, type FoundMount, type FoundRecess, type GeomOps, type OpArgs, type OpName, type OpResult, type RecessSlot } from '../../src/rpc/protocol';
 import type { SuggestResult } from '../../src/systems/types';
 
 interface Call {
@@ -112,6 +112,10 @@ const ALONE_HOOK: FoundMount = { surface: WALL, tier: 'maybe', confidence: 0.7, 
 const BACK: MarkedSurface = { plane: { n: [0, -1, 0], d: 10 }, area: 4042.9, depth: 6.5 };
 const SLOTS: FoundRecess = { kind: 'slot', surface: { plane: { n: [0, -1, 0], d: 16.5 }, area: 1900, depth: 0 }, tier: 'sure', confidence: 0.9, slots: [], pitch: null, others: 0, standsOn: null };
 const PLATE: FoundRecess = { ...SLOTS, standsOn: BACK };
+/** A made-up slot along `axis`: with a way up unless told, closed unless told. */
+const slot = (axis: Vec3, up = true, open = false): RecessSlot => ({ at: [0, 0, 0], axis, up, scale: 1, length: 30, open });
+/** A unit axis in the XZ plane, `deg` off +Z towards +X. */
+const off = (deg: number): Vec3 => [Math.sin((deg * Math.PI) / 180), 0, Math.cos((deg * Math.PI) / 180)];
 const NO_LAYOUT = { connectorId: 'skadis.hook', attach: 'fused', suggestions: [], failure: null } as unknown as SuggestResult;
 
 /** `FoundMounts` on a store alone. `example`: what the controller would hold as the seat card's example. */
@@ -323,6 +327,37 @@ describe('app/foundMount: interrupted and failed scans', () => {
 });
 
 describe('app/foundMount: both finds in one answer', () => {
+  it('slotsDown: against the slots’ way up, every slot or none', () => {
+    const Z: Vec3 = [0, 0, 1];
+    expect(slotsDown([])).toBeNull();
+    // One slot with a way up: against it, with no minus zero.
+    const one = slotsDown([slot(Z)]);
+    expect(one).toEqual([0, 0, -1]);
+    expect(Object.is(one?.[0], 0)).toBe(true);
+    expect(Object.is(one?.[1], 0)).toBe(true);
+    // Whether the other end runs out of the part is not asked.
+    const open = slotsDown([slot(Z), slot(Z, true, true)]);
+    expect(open).toEqual([0, 0, -1]);
+    expect(Object.is(open?.[0], 0)).toBe(true);
+    // A slot with two round ends has no way up, and its axis is the frame's choice.
+    expect(slotsDown([slot(Z, false)])).toBeNull();
+    // One slot with a way up among slots with none says nothing, wherever it stands in the list.
+    expect(slotsDown([slot([1, 0, 0], false), slot(Z)])).toBeNull();
+    expect(slotsDown([slot(Z), slot(Z, false)])).toBeNull();
+    expect(slotsDown([slot(Z), slot(Z), slot(Z, false)])).toBeNull();
+    // Slots that could not go onto one board together say nothing.
+    expect(slotsDown([slot(Z), slot([0, 0, -1])])).toBeNull();
+    expect(slotsDown([slot(Z), slot([1, 0, 0])])).toBeNull();
+    expect(slotsDown([slot(Z), slot(Z), slot(Z), slot([0, 0, -1])])).toBeNull();
+    expect(slotsDown([slot(off(0)), slot(off(2.1))])).toBeNull();
+    // Within DETECT_PARALLEL_DEG: the unit mean, against it.
+    const near = slotsDown([slot(off(0)), slot(off(1.8))]) as Vec3;
+    expect(near[0]).toBeCloseTo(-Math.sin((0.9 * Math.PI) / 180), 9);
+    expect(near[1]).toBe(0);
+    expect(near[2]).toBeCloseTo(-Math.cos((0.9 * Math.PI) / 180), 9);
+    expect(Math.abs(Math.hypot(...near) - 1)).toBeLessThan(1e-12);
+  });
+
   it('leadOf: sure hooks, then a plate the cut can take off, then hedged hooks', () => {
     const down: FoundMount = { ...SURE, down: [0, 0, -1] };
     // Sure hooks lead, whatever the recess find.
@@ -354,6 +389,20 @@ describe('app/foundMount: both finds in one answer', () => {
     expect(overPlate).toEqual({ kind: 'recess', surface: BACK, tier: 'sure', down: null });
     expect(overPlate?.surface).toBe(PLATE.standsOn);
     expect(leadOf(ALONE_HOOK, SLOTS)).toEqual({ kind: 'mount', surface: WALL, tier: 'maybe', down: [0, 0, -1] });
+    // A plate whose slots have a way up says it: down is against the slots' axis, by the find's own surface.
+    const hung: FoundRecess = { ...PLATE, slots: [slot([0, 0, 1], true, true), slot([0, 0, 1], true, true)] };
+    const plate = leadOf(null, hung);
+    expect(plate).toEqual({ kind: 'recess', surface: BACK, tier: 'sure', down: [0, 0, -1] });
+    expect(plate?.surface).toBe(hung.standsOn);
+    // Over a hedged hook with a way of its own, the way down is the plate's.
+    const sideways = leadOf({ ...ALONE_HOOK, down: [1, 0, 0] }, hung);
+    expect(sideways).toEqual({ kind: 'recess', surface: BACK, tier: 'sure', down: [0, 0, -1] });
+    expect(sideways?.surface).toBe(hung.standsOn);
+    // Sure hooks still lead with their own way, and with none where their lips say none: the slots are not asked.
+    expect(leadOf({ ...SURE, down: [1, 0, 0] }, hung)).toEqual({ kind: 'mount', surface: WALL, tier: 'sure', down: [1, 0, 0] });
+    expect(leadOf(SURE, hung)).toEqual({ kind: 'mount', surface: WALL, tier: 'sure', down: null });
+    // The same slots with nothing the cut can take off lead nothing.
+    expect(leadOf(null, { ...hung, standsOn: null })).toBeNull();
   });
 
   it('foundState: the answer as given with its lead, and `kept` only when kept', () => {

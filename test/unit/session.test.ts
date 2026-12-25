@@ -17,7 +17,7 @@ import { leadOf } from '../../src/app/foundMount';
 import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
-import { hooksAcrossPlate, hooksBesidePlate, hooksOnTwoWalls, loneHookAcrossPlate, plateAsBody, withMulticonnectBacker, withMulticonnectSlots, withSkadisHook } from './mountFixtures';
+import { hooksAcrossPlate, hooksBesidePlate, hooksOnTwoWalls, loneHookAcrossPlate, plateAsBody, plated, withMulticonnectBacker, withMulticonnectSlots, withSkadisHook } from './mountFixtures';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
 import { intersect } from '../../src/geom/bvh';
@@ -1570,7 +1570,7 @@ describe('workers/session: analyze.existing (§8.1)', () => {
     expect(plane).toEqual(BACK);
     expect(await session.removal({ plane }, context())).toMatchObject({ blocked: null, pieces: 1, depth: 6.5 });
     const cleaned = await session.removeMount({ plane }, context());
-    // A slotted plate has no lips: the cut carries no way down.
+    // This cut is sent without a way down, so it carries none.
     expect(cleaned.removed).toStrictEqual({ bodies: [0], plane });
     expect(cleaned.mesh.indices.length / 3).toBe(12);
     expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
@@ -1590,7 +1590,8 @@ describe('workers/session: analyze.existing (§8.1)', () => {
     expect(second.mount).toBeNull();
     expect(second.recess?.standsOn?.plane).toEqual(FRONT);
     expect(await session.removal({ plane: FRONT }, context())).toMatchObject({ blocked: null, pieces: 1, depth: 6.5 });
-    // The last cut decides: its plane, and no lips (test 20's rule).
+    // The last cut decides. It is sent bare here on purpose: its plane, and no way down (test 20's rule); the page sends
+    // a plate's slots' way with it (`foundMount.test`, `oldMount.test`).
     const plateOff = await session.removeMount({ plane: FRONT }, context());
     expect(plateOff.removed).toStrictEqual({ bodies: [0], plane: FRONT });
     expect(plateOff.mesh.indices.length / 3).toBe(32);
@@ -1645,7 +1646,7 @@ describe('workers/session: analyze.existing (§8.1)', () => {
     expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
   });
 
-  it('24. the whole way round: a part with one own hook is re-made for Multiboard, and that plate is found and comes off', async () => {
+  it('24. the whole way round: a part with one own hook is re-made for Multiboard, and that plate is found and comes off, written on its side too', async () => {
     const session = await loadedStl(await withSkadisHook());
     const first = await session.existing({}, context());
     const lead = leadOf(first.mount, first.recess);
@@ -1674,13 +1675,44 @@ describe('workers/session: analyze.existing (§8.1)', () => {
     expect(second.recess).toMatchObject({ tier: 'sure', standsOn: { plane: { n: [0, -1, 0], d: 10 } } });
     expect(second.recess?.slots).toHaveLength(1);
     const plate = leadOf(second.mount, second.recess);
-    expect(plate).toMatchObject({ kind: 'recess', tier: 'sure', down: null });
+    expect(plate).toMatchObject({ kind: 'recess', tier: 'sure', down: [0, 0, -1] });
     expect(plate?.surface).toBe(second.recess?.standsOn);
-    if (!plate) throw new Error('no lead');
-    const bare = await again.removeMount({ plane: plate.surface.plane }, context());
+    if (!plate?.down) throw new Error('no lead with a way down');
+    // What the page sends: the plane, and the way the plate's slots hung.
+    const bare = await again.removeMount({ plane: plate.surface.plane, down: plate.down }, context());
+    expect(bare.removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 10 }, down: [0, 0, -1] });
     expect(bare.mesh.indices.length / 3).toBe(12);
     expect(bare.volume).toBeCloseTo(36_000, 1);
     expect(await again.existing({}, context())).toEqual({ mount: null, recess: null });
+
+    // The same build written on its side, dropped again: the file's +Z is not the part's top, and the slots say so.
+    const laid = await session.encode({ frame, build: { placement: card.placement, removal: null, pad: null, margin: 0, orientation: 'on-side' }, format: 'stl', orientation: 'on-side', baseName: 'p.stl' }, context());
+    const side = createSession();
+    expect((await side.load({ file: fileOf(laid.bytes), name: laid.fileName }, context())).mesh.indices.length / 3).toBe(436);
+    const third = await side.existing({}, context());
+    expect(third.mount).toBeNull();
+    expect(third.recess?.slots).toHaveLength(1);
+    expect(round4(third.recess?.standsOn?.plane.n)).toEqual([0, 1, 0]);
+    expect(third.recess?.standsOn?.plane.d).toBeCloseTo(0, 4);
+    const onSide = leadOf(third.mount, third.recess);
+    expect(onSide).toMatchObject({ kind: 'recess', tier: 'sure' });
+    expect(round4(onSide?.down)).toEqual([-1, 0, 0]);
+    if (!onSide?.down) throw new Error('no lead with a way down');
+    const cut = await side.removeMount({ plane: onSide.surface.plane, down: onSide.down }, context());
+    expect(cut.mesh.indices.length / 3).toBe(12);
+    expect(round4(cut.removed?.down)).toEqual([-1, 0, 0]);
+    const cutSide = (await side.back({}, context())).candidates[0];
+    if (!cutSide) throw new Error('no side');
+    expect(round4(cutSide.plane.n)).toEqual(round4(onSide.surface.plane.n));
+    expect(cutSide.plane.d).toBeCloseTo(onSide.surface.plane.d, 4);
+    expect(round4((await side.up({ plane: cutSide.plane }, context())).candidates[0]?.u)).toEqual([1, 0, 0]);
+    // The same bytes cut with no way down: the file's +Z, which is not the part's top. The reason for the slots' way.
+    const fourth = createSession();
+    await fourth.load({ file: fileOf(laid.bytes), name: laid.fileName }, context());
+    await fourth.removeMount({ plane: onSide.surface.plane }, context());
+    const bareSide = (await fourth.back({}, context())).candidates[0];
+    if (!bareSide) throw new Error('no side');
+    expect(round4((await fourth.up({ plane: bareSide.plane }, context())).candidates[0]?.u)).toEqual([0, 0, 1]);
   });
 
   it('25. hooks alone never come before a plate, and hooks alone on two walls are not answered', async () => {
@@ -1691,7 +1723,7 @@ describe('workers/session: analyze.existing (§8.1)', () => {
       expect(round4(mount?.surface.plane.n), sys).toEqual([0, -1, 0]);
       expect(recess?.standsOn ?? null, sys).not.toBeNull();
       const lead = leadOf(mount, recess);
-      expect(lead, sys).toMatchObject({ kind: 'recess', tier: 'sure', down: null });
+      expect(lead, sys).toMatchObject({ kind: 'recess', tier: 'sure', down: [0, 0, -1] });
       expect(lead?.surface, sys).toBe(recess?.standsOn);
       expect(round4(lead?.surface.plane.n), sys).toEqual([0, 1, 0]);
       if (!lead) throw new Error('no lead');
@@ -1703,5 +1735,124 @@ describe('workers/session: analyze.existing (§8.1)', () => {
     }
     const both = await loadedStl(await hooksOnTwoWalls());
     expect(await both.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('26. the plate’s slots say the way up: skadify’s own plate in every pose of its file', async () => {
+    const dot3 = (a: readonly number[], b: readonly number[]): number => (a[0] ?? 0) * (b[0] ?? 0) + (a[1] ?? 0) * (b[1] ?? 0) + (a[2] ?? 0) * (b[2] ?? 0);
+    const degOff = (a: readonly number[], b: readonly number[]): number => (Math.acos(Math.max(-1, Math.min(1, dot3(a, b)))) * 180) / Math.PI;
+    /** The part's top in the file: R·(0, 0, 1). */
+    const topOf = (R: readonly (readonly number[])[]): Vec3 => [R[0]?.[2] ?? 0, R[1]?.[2] ?? 0, R[2]?.[2] ?? 0];
+    const near = (got: readonly number[] | null | undefined, want: readonly number[], eps: number, label: string): void => {
+      if (!got) throw new Error(`${label}: nothing`);
+      for (let k = 0; k < 3; k++) expect(Math.abs((got[k] ?? NaN) - (want[k] ?? NaN)), label).toBeLessThan(eps);
+    };
+    /** The file loaded, scanned and cut at its lead, with the lead's way down or bare; then the cut side's ways up. */
+    const cutOf = async (mesh: ModelData['mesh'], withDown: boolean) => {
+      const session = await loadedStl(mesh);
+      const { mount, recess } = await session.existing({}, context());
+      const lead = leadOf(mount, recess);
+      if (!lead?.down) throw new Error('no lead with a way down');
+      const { plane } = lead.surface;
+      const cleaned = await session.removeMount(withDown ? { plane, down: lead.down } : { plane }, context());
+      const back = await session.back({}, context());
+      const first = back.candidates[0];
+      if (!first) throw new Error('no side');
+      const ups = [];
+      for (const { plane: side } of back.candidates) ups.push(await session.up({ plane: side }, context()));
+      const up = ups[0];
+      if (!up) throw new Error('no way up');
+      return { lead, plane, cleaned, back, first, ups, up };
+    };
+    for (const sys of ['multiboard', 'opengrid'] as const) {
+      const base = await withMulticonnectBacker(sys, 'slab');
+      for (const { name, R, t } of POSES) {
+        const label = `${sys} ${name}`;
+        const top = topOf(R);
+        const mesh = posed(base, R, t);
+        const { lead, plane, cleaned, first, up } = await cutOf(mesh, true);
+        expect(lead, label).toMatchObject({ kind: 'recess', tier: 'sure' });
+        near(lead.down, top.map((x) => -x), 1e-6, label);
+        // The cut keeps it, in its plane.
+        near(cleaned.removed?.down, top.map((x) => -x), 1e-6, label);
+        expect(Math.abs(dot3(cleaned.removed?.down ?? [NaN], plane.n)), label).toBeLessThan(1e-9);
+        // The cut side is the first side.
+        near(first.plane.n, plane.n, 1e-6, label);
+        expect(first.plane.d, label).toBeCloseTo(plane.d, 4);
+        const offs = up.candidates.map(({ u }) => degOff(u, top));
+        if (name === 'arbitrary') {
+          // Choose, not build (§6.7): the file's four candidates are the file's, and the slots pick the nearest.
+          expect(offs[0], label).toBeLessThan(12.2);
+          for (const other of offs.slice(1)) expect(other, label).toBeGreaterThan(offs[0] ?? NaN);
+        } else {
+          near(up.candidates[0]?.u, top, 1e-6, label);
+        }
+        // The same file cut with no way down: the file's own first, which is the part's top only as hung.
+        const bare = await cutOf(mesh, false);
+        expect('down' in (bare.cleaned.removed ?? {}), label).toBe(false);
+        const bareOff = degOff(bare.up.candidates[0]?.u ?? [NaN], top);
+        if (name === 'natural' || name === 'onBack(up+Y)') near(bare.up.candidates[0]?.u, top, 1e-6, label);
+        else if (name === 'onBack(up-Y)' || name === 'upsideDown') expect(bareOff, label).toBeCloseTo(180, 3);
+        else if (name === 'onSide(up+X)') expect(bareOff, label).toBeCloseTo(90, 3);
+        else expect(bareOff, label).toBeGreaterThan(90);
+      }
+    }
+
+    // The limit: a file turned about the back's normal. Where the slots' top is more than 30° from every one of the
+    // file's four candidates nothing moves, object for object; where one is within 30° it goes first.
+    const base = await withMulticonnectBacker('multiboard', 'slab');
+    const about = (deg: number): [Vec3, Vec3, Vec3] => {
+      const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+      return [[c, 0, s], [0, 1, 0], [-s, 0, c]];
+    };
+    const at40 = posed(base, about(40), [0, 0, 0]);
+    const [with40, bare40] = [await cutOf(at40, true), await cutOf(at40, false)];
+    near(with40.lead.down, topOf(about(40)).map((x) => -x), 1e-6, '40°');
+    expect(with40.cleaned.removed?.down).toBeDefined();
+    expect(with40.back).toEqual(bare40.back);
+    expect(with40.ups).toEqual(bare40.ups);
+    expect(round4(with40.up.candidates[0]?.u)).toEqual([0, 0, 1]);
+    // 50°: the file's first is no longer the nearest (another is 40° off), and still nothing moves.
+    // 220° (upside down and 40° more): the first is 140° off, the nearest 40°, and nothing moves either.
+    for (const deg of [50, 220]) {
+      const mesh = posed(base, about(deg), [0, 0, 0]);
+      const [slots, bare] = [await cutOf(mesh, true), await cutOf(mesh, false)];
+      near(slots.cleaned.removed?.down, topOf(about(deg)).map((x) => -x), 1e-6, `${deg}°`);
+      expect(slots.back, `${deg}°`).toEqual(bare.back);
+      expect(slots.ups, `${deg}°`).toEqual(bare.ups);
+      expect(round4(slots.up.candidates[0]?.u), `${deg}°`).toEqual([0, 0, 1]);
+      const offs = slots.up.candidates.map(({ u }) => degOff(u, topOf(about(deg))));
+      expect(offs[0], `${deg}°`).toBeCloseTo(deg === 50 ? 50 : 140, 3);
+      expect(Math.min(...offs), `${deg}°`).toBeCloseTo(40, 3);
+    }
+    const at80 = posed(base, about(80), [0, 0, 0]);
+    expect(round4((await cutOf(at80, true)).up.candidates[0]?.u)).toEqual([1, 0, 0]);
+    expect(round4((await cutOf(at80, false)).up.candidates[0]?.u)).toEqual([0, 0, 1]);
+  });
+
+  it('27. slots before an opening: a plate built against the bin’s opening', async () => {
+    const mesh = await plated(await binOnPlate(), { systemId: 'multiboard', plane: { n: [0, -1, 0], d: 4 }, upM: [0, 0, -1], slots: 2 });
+    const cutSideUp = async (withDown: boolean) => {
+      const session = await loadedStl(mesh);
+      const { mount, recess } = await session.existing({}, context());
+      const lead = leadOf(mount, recess);
+      expect(lead).toMatchObject({ kind: 'recess', tier: 'sure' });
+      expect(round4(lead?.down)).toEqual([0, 0, 1]);
+      if (!lead?.down) throw new Error('no lead with a way down');
+      const { plane } = lead.surface;
+      await session.removeMount(withDown ? { plane, down: lead.down } : { plane }, context());
+      const side = (await session.back({}, context())).candidates[0];
+      if (!side) throw new Error('no side');
+      expect(round4(side.plane.n)).toEqual(round4(plane.n));
+      expect(side.plane.d).toBeCloseTo(plane.d, 4);
+      return session.up({ plane: side.plane }, context());
+    };
+    // The plate's way wins over the opening's, as lips do: the opening is no longer what the first way up keeps up.
+    const slots = await cutSideUp(true);
+    expect(round4(slots.candidates[0]?.u)).toEqual([0, 0, -1]);
+    expect('opening' in slots).toBe(false);
+    // Without it the opening says the way up, as before.
+    const bare = await cutSideUp(false);
+    expect(round4(bare.candidates[0]?.u)).toEqual([0, 0, 1]);
+    expect(bare.opening).toBe(true);
   });
 });

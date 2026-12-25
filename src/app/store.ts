@@ -202,7 +202,10 @@ export interface FoundLead {
    */
   surface: MarkedSurface;
   tier: 'sure' | 'maybe';
-  /** The lips' way down (§6.7); null for a recess find, which has no direction of this kind. */
+  /**
+   * The way down on the board (§6.7): the hooks' lips', or for a plate that leads the way its slots hung; null where
+   * they say none.
+   */
   down: Vec3 | null;
 }
 

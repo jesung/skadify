@@ -21,8 +21,9 @@
 // - Kept is the part's. "Keep them" and "Put them back" mark a model object; every answer for a marked object is
 //   written with `kept`. A unit change or a body switched off makes a new object, which is asked again. Nothing is
 //   stored in the browser.
-import type { ModelData } from '../geom/types';
-import { AppError, type FoundExisting, type FoundMount, type FoundRecess } from '../rpc/protocol';
+import { DETECT_PARALLEL_DEG } from '../geom/tolerances';
+import type { ModelData, Vec3 } from '../geom/types';
+import { AppError, type FoundExisting, type FoundMount, type FoundRecess, type RecessSlot } from '../rpc/protocol';
 import type { Controller, GeomClient } from './controller';
 import { flowView } from './flow';
 import { exampleOf, type HangsExample } from './side';
@@ -31,14 +32,35 @@ import type { AppState, FoundLead, FoundState, Store } from './store';
 /** How long a scan is out before the wait card says it is checking: a scan of a few milliseconds says nothing. */
 export const CHECKING_AFTER_MS = 300;
 
+const PARALLEL_COS = Math.cos((DETECT_PARALLEL_DEG * Math.PI) / 180);
+
+/**
+ * The way down the slots say (§6.7): a slot hangs from its round top and is entered at its other end, so down is
+ * against the `axis` of a slot that has a way up. The unit mean of them; null when there is no slot, when one of them
+ * has no way up (two round ends), or when one is not within DETECT_PARALLEL_DEG of the first: slots that could not go
+ * onto one board together say nothing.
+ */
+export function slotsDown(slots: readonly RecessSlot[]): Vec3 | null {
+  const first = slots[0]?.axis;
+  if (!first) return null;
+  let [x, y, z] = [0, 0, 0];
+  for (const { up, axis: a } of slots) {
+    if (!up || a[0] * first[0] + a[1] * first[1] + a[2] * first[2] < PARALLEL_COS) return null;
+    [x, y, z] = [x + a[0], y + a[1], z + a[2]];
+  }
+  const len = Math.hypot(x, y, z);
+  return [-x / len + 0, -y / len + 0, -z / len + 0];
+}
+
 /**
  * Which find is said (§8.4): sure hooks; else a slotted plate the cut can take off, said as sure; else hooks that are
- * a maybe; else nothing. Slots with no `standsOn` say nothing.
+ * a maybe; else nothing. Slots with no `standsOn` say nothing. A plate that leads says the way its slots hung
+ * (`slotsDown`), as hooks say their lips'.
  */
 export function leadOf(mount: FoundMount | null, recess: FoundRecess | null): FoundLead | null {
   const plate = recess?.standsOn ?? null;
   if (mount?.tier === 'sure') return { kind: 'mount', surface: mount.surface, tier: 'sure', down: mount.down };
-  if (plate) return { kind: 'recess', surface: plate, tier: 'sure', down: null };
+  if (plate && recess) return { kind: 'recess', surface: plate, tier: 'sure', down: slotsDown(recess.slots) };
   if (mount) return { kind: 'mount', surface: mount.surface, tier: 'maybe', down: mount.down };
   return null;
 }

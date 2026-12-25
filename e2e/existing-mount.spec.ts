@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { NO_PACE } from '../src/geom/pace.ts';
 import { LIMITS } from '../src/io/limits.ts';
 import { parse3mf } from '../src/io/threemf/read.ts';
-import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, solidOf, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withProfileSlot, withStackedTabs, withThirdPartyPegs, slotHalf } from '../test/fixtures/gen.ts';
+import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, solidOf, stlTurned, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withProfileSlot, withStackedTabs, withThirdPartyPegs, slotHalf } from '../test/fixtures/gen.ts';
 import { answerUse, built, cardReady, dropFile, dropTo, found, foundCard, holdableWorker, inDrawer, keepThem, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, seated, showFound, toDownload, viewerReady } from './helpers.ts';
 
 type File = { name: string; bytes: Uint8Array };
@@ -1466,6 +1466,32 @@ test('skadify’s own slotted plate: the found card asks, its button shows the p
   // The side the plate stood on is on the board.
   await expect(seatHelp(page)).toHaveText(CUT_HELP);
   await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+  // The example connectors go at the top of the part as it hangs: the file stands as the plate's slots held it, and
+  // their centre is above the part's middle.
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  expect(await exampleZ(page)).toBeGreaterThan(0);
+});
+
+test('after Remove them a slotted plate upside down in its file is shown the way its slots held it', async ({ page }) => {
+  test.setTimeout(120_000);
+  const canvas = canvasOf(page);
+  // The plate of the journey above, its file turned half a turn about Y: on its board the part hung the file's −Z up.
+  await dropped(page, { name: 'plate-turned.stl', bytes: stlTurned(plate().bytes, [[-1, 0, 0], [0, 1, 0], [0, 0, -1]]) }, 'found');
+  await found(page, 'sure');
+  await expect(canvas).toHaveAttribute('data-model-triangles', '844');
+  await expect(showFirst(page)).toHaveText(LINK);
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await removed(page);
+  // The seat card is the one any removal brings: the side the plate stood on, in the same words.
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  // The example connectors go at the top of the part as it hangs. That top is the file's −Z, where the slots' round
+  // tops are: their centre is below the part's middle in the file, and above it the file's way up.
+  expect(await exampleZ(page)).toBeLessThan(0);
 });
 
 test('Keep them on a slotted plate: the seat card says what was found, and its link opens the card on the plate’s back', async ({ page }) => {
