@@ -151,7 +151,7 @@ export function ModelStep({
   const notSolid = notSolidText(bodies);
   const proxy = banners.includes('proxy') ? model.proxy : null;
   // What skadify changed in the part, away from the file (owner decision 20): said here, where it applies.
-  const changes = [...(unit.applied === (unit.declared ?? 'mm') ? [] : [unitChanged(unit.applied, unit.declared)]), ...changeRepairs(model.report)];
+  const changes = [...(unit.applied === (unit.declared ?? 'mm') ? [] : [unitChanged(unit.applied, unit.declared)]), ...changeRepairs(model.report), ...model.notes];
 
   /**
    * A banner button hands focus on before its banner can go (§9.8): to the unit's radio, or outside

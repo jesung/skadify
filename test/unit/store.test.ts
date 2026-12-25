@@ -92,7 +92,7 @@ describe('app/store', () => {
     const unit: ModelData['unit'] = { declared: null, applied: 'mm', scaleToMm: 1, suggestion: null };
     const suggested: ModelData['unit'] = { ...unit, suggestion: { unit: 'inch', scaleToMm: 25.4, resultingMaxExtent: 254, alternatives: [] } };
     // Only the fields the banners read.
-    const model = (patch: Partial<ModelData>): ModelData => ({ unit, bodies: [body], proxy: null, ...patch }) as ModelData;
+    const model = (patch: Partial<ModelData>): ModelData => ({ unit, bodies: [body], proxy: null, notes: [], ...patch }) as ModelData;
     expect(modelBanners(model({}), [])).toEqual([]);
     expect(modelBanners(model({ proxy }), [])).toEqual(['proxy']);
     expect(modelBanners(model({ proxy, bodies: open, unit: suggested }), [])).toEqual(['unit', 'not-solid', 'proxy']);
@@ -102,6 +102,11 @@ describe('app/store', () => {
     expect(modelBanners(model({ unit: { ...suggested, declared: 'mm' } }), [])).toEqual([]);
     expect(modelBanners(model({ unit: { ...suggested, applied: 'inch' } }), [])).toEqual([]);
     expect(modelBanners(model({ bodies: [{ ...body, solid: false, included: false }] }), [])).toEqual([]);
+    // What the reader had to say (io/notes) is last, and opens the panel as a banner does; it is still returned with the other three dismissed (no caller dismisses it).
+    expect(modelBanners(model({ notes: ['x'] }), [])).toEqual(['notes']);
+    expect(modelBanners(model({ proxy, bodies: open, unit: suggested, notes: ['x', 'y'] }), [])).toEqual(['unit', 'not-solid', 'proxy', 'notes']);
+    expect(modelBanners(model({ proxy, bodies: open, unit: suggested, notes: ['x'] }), ['unit', 'not-solid', 'proxy'])).toEqual(['notes']);
+    expect(modelBanners(model({ proxy, notes: ['x'] }), ['not-solid'])).toEqual(['proxy', 'notes']);
   });
 
   it('names the candidate in use: the chosen one of the list, or the pick', () => {

@@ -101,6 +101,27 @@ describe('workers/session', () => {
     expect(session.current()).toBe(m);
   });
 
+  it('keeps what the reader had to say on the model: after the load, a unit change, a body change and a replay', async () => {
+    const said = ['A face or strip in the file has fewer than 3 corners. It has no surface and was left out.'];
+    const [vertices, faces] = plyElements(await slab());
+    if (!vertices || !faces) throw new Error('plyElements gives two elements');
+    const session = createSession();
+    const loaded = await session.load({ file: fileOf(plyFile('ascii', [vertices, { ...faces, rows: [...faces.rows, [[0, 1]]] }])), name: 'slab.ply' }, context());
+    expect(loaded.notes).toEqual(said);
+    expect(loaded.bodies).toMatchObject([{ solid: true }]);
+    expect((await session.setUnit({ unit: 'inch' }, context())).notes).toEqual(said);
+    expect(session.current()?.notes).toEqual(said);
+    await session.setBodies({ included: [true] }, context());
+    expect(session.current()?.notes).toEqual(said);
+    // A model main holds, given to a new session (the worker replaced).
+    const second = createSession();
+    const replayed = await second.load({ model: structuredClone(session.current() as ModelData) }, context());
+    expect(replayed.notes).toEqual(said);
+    expect((await second.setUnit({ unit: 'mm' }, context())).notes).toEqual(said);
+    // A clean file says nothing.
+    expect((await load(plyFile('ascii', [vertices, faces]), 'slab.ply')).notes).toEqual([]);
+  });
+
   it('refuses a PLY over the memory rule and leaves the model as it was; the answer in the request counts only where the rule asks', async () => {
     const ply = plyFile('binary_little_endian', plyElements(await slab()));
     const stl = { file: fileOf(binaryStl(await binOnPlate())), name: 'binOnPlate.stl' };

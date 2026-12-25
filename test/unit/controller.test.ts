@@ -81,6 +81,7 @@ function fakeModel(): ModelData {
     comM: [0.5, 0.5, 0],
     report: { welded: 0, degenerate: 0, duplicate: 0, flipped: 0, openEdges: 0, nonManifoldEdges: 0, holesFilled: 0, nanDropped: 0 },
     proxy: null,
+    notes: [],
   };
 }
 

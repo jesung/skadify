@@ -39,6 +39,7 @@ const model = (size: [number, number, number], name = 'a'): ModelData =>
     volume: 1,
     comM: [0, 0, 0],
     proxy: null,
+    notes: [],
   }) as unknown as ModelData;
 
 /** A client whose session.load answers `loaded` and whose every other call stays pending until aborted. */

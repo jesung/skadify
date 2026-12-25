@@ -76,6 +76,7 @@ function model(): ModelData {
     volume: null,
     comM: null,
     proxy: null,
+    notes: [],
   } as unknown as ModelData;
 }
 

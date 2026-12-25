@@ -355,6 +355,114 @@ describe('io/ply', () => {
     expect((await readText(`${vertexHeader('ascii', 0)}${faceHeader(0)}end_header\n`)).mesh.positions.length).toBe(0);
   });
 
+  describe('notes (io/notes.ts)', () => {
+    const xyz: PlyProperty[] = ['x', 'y', 'z'].map((name) => ({ name, type: 'float' }));
+    const points = (rows: number[][]): PlyElement => ({ name: 'vertex', properties: xyz, rows: rows.map(([x = 0, y = 0]) => [x, y, 0]) });
+    const faces = (rows: number[][]): PlyElement => ({ name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: rows.map((row) => [row]) });
+    // Five points round a circle, named every second one: a face that crosses itself five times.
+    const STAR = points([[0, 4], [4, 1], [2, -4], [-2, -4], [-4, 1]]);
+    const STAR_RING = [0, 2, 4, 1, 3];
+    // The unit square, then five points on one line.
+    const MIXED = points([[0, 0], [1, 0], [1, 1], [0, 1], [5, 0], [6, 0], [7, 0], [8, 0], [9, 0]]);
+    const Z_RING = [0, 1, 3, 2];
+    const LINE_RING = [4, 5, 6, 7, 8];
+    const L = points([[2, 0], [2, 1], [1, 1], [1, 2], [0, 2], [0, 0], [1, 2]]);
+
+    it.each(FORMATS)('counts the faces of fewer than three indices, and the face left as a fan that no cut was found for: %s', async (format) => {
+      const result = await read(squareFile(format, [[], [0], [0, 1], [0, 1, 2], [0, 1, 2, 3], [3, 2, 1, 0, 2]]));
+      expect([...result.mesh.indices]).toEqual([0, 1, 2, 0, 1, 2, 0, 2, 3, 3, 2, 1, 3, 1, 0, 3, 0, 2]);
+      expect(result.notes).toEqual([{ kind: 'short-faces', count: 3 }, { kind: 'fans', count: 1 }]);
+    });
+
+    it.each(FORMATS)('counts the strip runs of one or two indices, not an empty run or an empty row: %s', async (format) => {
+      // The runs `0`; `0 1`; `0 1` and `2 3`; `0 1`; `2 3`. The empty row and the lone −1 are not counted.
+      const result = await read(stripFile(format, [[], [0], [0, 1], [0, 1, -1, 2, 3], [-1], [0, 1], [2, 3]]));
+      expect(result.mesh.indices).toEqual(new Uint32Array(0));
+      expect(result.notes).toEqual([{ kind: 'short-faces', count: 6 }]);
+      // A run of three or more is a strip, however it ends; a short run before a restart at the row's end is one.
+      expect((await read(stripFile(format, [[0, 1, 2, -1], [0, 1, 2, 3, -1, -1]]))).notes).toEqual([]);
+      expect((await read(stripFile(format, [[0, 1, 2, -1, 3, -1]]))).notes).toEqual([{ kind: 'short-faces', count: 1 }]);
+    });
+
+    it.each(FORMATS)('makes one note of a short face and a short strip run: %s', async (format) => {
+      const result = await read(plyFile(format, [SQUARE_VERTICES, faces([[0, 1, 2], [2, 3]]), stripElement([[0, 1, 2, 3, -1, 1]])]));
+      expect([...result.mesh.indices]).toEqual([0, 1, 2, 0, 1, 2, 1, 3, 2]);
+      expect(result.notes).toEqual([{ kind: 'short-faces', count: 2 }]);
+    });
+
+    it.each(FORMATS)('counts a pentagram and a quad written in Z-order, their fans kept: %s', async (format) => {
+      const star = await read(plyFile(format, [STAR, faces([STAR_RING])]));
+      expect([...star.mesh.indices]).toEqual(fanOf(STAR_RING));
+      expect(star.notes).toEqual([{ kind: 'fans', count: 1 }]);
+      const z = await read(plyFile(format, [MIXED, faces([Z_RING])]));
+      expect([...z.mesh.indices]).toEqual(fanOf(Z_RING));
+      expect(z.notes).toEqual([{ kind: 'fans', count: 1 }]);
+      // Both in one file, as two faces of it: the star's vertices after the nine of MIXED.
+      const both: PlyElement = { ...MIXED, rows: [...MIXED.rows, ...STAR.rows] };
+      const starRing = STAR_RING.map((v) => v + 9);
+      const two = await read(plyFile(format, [both, faces([starRing, Z_RING])]));
+      expect([...two.mesh.indices]).toEqual([...fanOf(starRing), ...fanOf(Z_RING)]);
+      expect(two.notes).toEqual([{ kind: 'fans', count: 2 }]);
+      // Five corners on one line have exactly no area: not counted.
+      const three = await read(plyFile(format, [both, faces([starRing, LINE_RING, Z_RING])]));
+      expect([...three.mesh.indices]).toEqual([...fanOf(starRing), ...fanOf(LINE_RING), ...fanOf(Z_RING)]);
+      expect(three.notes).toEqual([{ kind: 'fans', count: 2 }]);
+    });
+
+    it.each(FORMATS)('makes no note for a face that is cut, keeps its right fan or has no area: %s', async (format) => {
+      const quiet: [PlyElement, number[]][] = [
+        [L, [0, 1, 2, 3, 4, 5]], // the L from (2, 0): cut
+        [MIXED, [0, 1, 2, 3]], // a convex quad
+        [MIXED, LINE_RING], // five corners on one line
+        [L, [0, 1, 2, 3, 6, 4, 5]], // the L with two corners in a row at one position: cut
+        [L, [0, 1, 2, 3, 3, 4, 5]],
+        [L, [0, 1, 2, 3, 4, 5, 0]],
+        [L, [0, 1, 2, 2]], // a triangle written as a quad
+        [L, [5, 0, 1, 2, 3, 4, 5]], // the L from (0, 0), closed on its first corner
+      ];
+      for (const [vertices, ring] of quiet) expect((await read(plyFile(format, [vertices, faces([ring])]))).notes).toEqual([]);
+    });
+
+    it.each(FORMATS)('counts a face with a bad corner, whose triangles at that corner are dropped: %s', async (format) => {
+      const rows = L.rows.slice(0, 6).map(([x = 0, y = 0], i) => [x, i === 3 ? Number.NaN : y, 0]);
+      const result = await read(plyFile(format, [{ ...L, rows }, faces([[0, 1, 2, 3, 4, 5]])]));
+      expect([...result.mesh.indices]).toEqual([0, 1, 2, 0, 4, 5]);
+      expect(result.nanDropped).toBe(2);
+      expect(result.notes).toEqual([{ kind: 'fans', count: 1 }]);
+    });
+
+    it.each(FORMATS)('says an edge element with rows, and no other element: %s', async (format) => {
+      const pair: PlyProperty[] = [{ name: 'vertex1', type: 'int' }, { name: 'vertex2', type: 'int' }];
+      const triangle = faces([[0, 1, 2]]);
+      const edges: PlyElement = { name: 'edge', properties: pair, rows: [[0, 1], [1, 2]] };
+      for (const elements of [[SQUARE_VERTICES, triangle, edges], [edges, SQUARE_VERTICES, triangle]]) {
+        const result = await read(plyFile(format, elements));
+        expect([...result.mesh.indices]).toEqual([0, 1, 2]);
+        expect(result.notes).toEqual([{ kind: 'lines', lines: true, points: false }]);
+      }
+      expect((await read(plyFile(format, [SQUARE_VERTICES, triangle, { ...edges, rows: [] }]))).notes).toEqual([]);
+      expect((await read(plyFile(format, [SQUARE_VERTICES, triangle, { ...edges, name: 'material' }]))).notes).toEqual([]);
+      // Rows declared with no property hold no data, so there is no line in the file to speak of.
+      const bare = await read(plyFile(format, [SQUARE_VERTICES, triangle, { ...edges, properties: [], rows: [[], [], [], [], []] }]));
+      expect([...bare.mesh.indices]).toEqual([0, 1, 2]);
+      expect(bare.notes).toEqual([]);
+    });
+
+    it.each(FORMATS)('returns an empty list for a file with nothing short and no face left as a fan: %s', async (format) => {
+      expect((await read(plyFile(format, cubeElements()))).notes).toEqual([]);
+      expect((await read(plyFile(format, cubeElements({ leading: true, extras: true, faceFirst: true })))).notes).toEqual([]);
+      expect((await read(stripFile(format, [[0, 1, 2, 3]]))).notes).toEqual([]);
+    });
+
+    it.each(BINARY)('gives a file the memory rule refuses its refusal and no note: %s', async (format) => {
+      const bytes = plyFile(format, [STAR, faces([STAR_RING, [0, 1]])]);
+      // A figure the five vertices pass and the file's three triangles do not: the check with the final counts.
+      const figure = Math.ceil(estimateBytes(bytes.length, 0, 5) * 1.1) + 1000;
+      await expect(parsePly(bytes, LIMITS.maxTriangles, tick, { bytes: figure })).rejects.toMatchObject({ code: 'too-large', detail: { triangles: 3 } });
+      expect((await parsePly(bytes, LIMITS.maxTriangles, tick, { bytes: figure, ask: true, anyway: true })).notes).toEqual([{ kind: 'short-faces', count: 1 }, { kind: 'fans', count: 1 }]);
+    });
+  });
+
   describe('non-finite coordinates', () => {
     const cases = (['float', 'double'] as const).flatMap((type) =>
       [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, ...(type === 'double' ? [1e39, -3.5e38] : [])].flatMap((value) =>

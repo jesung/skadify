@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { NO_PACE } from '../../src/geom/pace';
 import { LIMITS } from '../../src/io/limits';
 import { loadModel } from '../../src/io/load';
-import { binaryStl, binOnPlate, boundsOf, garbage, glbOf, objFile, plyElements, plyFile, slab } from '../fixtures/gen';
+import { binaryStl, binOnPlate, boundsOf, garbage, glbOf, objFile, plyElements, plyFile, slab, type PlyElement } from '../fixtures/gen';
 
 const tick = async (): Promise<void> => {};
 const fixture = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(`../fixtures/static/${name}`, import.meta.url)));
@@ -110,6 +110,67 @@ describe('io/load', () => {
     const bytes = binaryStl({ positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2) });
     new DataView(bytes.buffer).setFloat32(84 + 12, Number.NaN, true);
     await expect(loadModel(bytes, 'x.stl', tick)).rejects.toMatchObject({ code: 'empty-model' });
+  });
+
+  describe('notes (io/notes.ts)', () => {
+    const N1 = 'A triangle with a corner that has no valid position was left out.';
+    const N2 = 'A face or strip in the file has fewer than 3 corners. It has no surface and was left out.';
+    const N3 = 'skadify could not find a right way to cut a face with 4 or more corners into triangles. It was cut from its first corner, which may be wrong.';
+    const N4 = 'This file also has lines, which have no surface. They were left out.';
+
+    it('says an STL triangle with a corner that has no valid position', async () => {
+      const bytes = binaryStl({ positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2, 0, 1, 2) });
+      new DataView(bytes.buffer).setFloat32(84 + 50 + 12, Number.NaN, true);
+      const model = await loadModel(bytes, 'x.stl', tick);
+      expect(model.mesh.indices.length / 3).toBe(1);
+      expect(model.report.nanDropped).toBe(1);
+      expect(model.notes).toEqual([N1]);
+    });
+
+    it('says the same of an OBJ, a PLY, a GLB and a 3MF, by the count every reader returns', async () => {
+      const obj = await loadModel(strToU8('v 1 1 1\nv 2 1 1\nv 2 2 2\nv nan 0 0\nf 1 2 3\nf 1 2 4\nf 2 3 4\n'), 'x.obj', tick);
+      expect(obj.notes).toEqual(['2 triangles with a corner that has no valid position were left out.']);
+      const [vertices, faces] = plyElements(slabMesh) as [PlyElement, PlyElement];
+      const ply = await loadModel(plyFile('ascii', [{ ...vertices, rows: [...vertices.rows, [Number.NaN, 0, 0]] }, { ...faces, rows: [...faces.rows, [[0, 1, 8]]] }]), 'x.ply', tick);
+      expect(ply.report.nanDropped).toBe(1);
+      expect(ply.notes).toEqual([N1]);
+      const positions = Float32Array.of(...slabMesh.positions, Number.NaN, 0, 0);
+      const glb = await loadModel(glbOf({ positions, indices: Uint32Array.of(...slabMesh.indices, 0, 1, 8) }), 'x.glb', tick);
+      expect(glb.report.nanDropped).toBe(1);
+      expect(glb.notes).toEqual([N1]);
+      const threemf = await loadModel(oneObject3mf(['x="0" y="0" z="0"', 'x="1" y="0" z="0"', 'x="0" y="1" z="0"', 'x="NaN" y="1" z="0"'], ['v1="0" v2="1" v3="2"', 'v1="0" v2="1" v3="3"']), 'x.3mf', tick);
+      expect(threemf.report.nanDropped).toBe(1);
+      expect(threemf.notes).toEqual([N1]);
+    });
+
+    it('says a PLY face of two indices, an edge element, and both after the dropped triangle', async () => {
+      const [vertices, faces] = plyElements(slabMesh) as [PlyElement, PlyElement];
+      const short = { ...faces, rows: [...faces.rows, [[0, 1]]] };
+      expect((await loadModel(plyFile('binary_little_endian', [vertices, short]), 'x.ply', tick)).notes).toEqual([N2]);
+      const edges: PlyElement = { name: 'edge', properties: [{ name: 'vertex1', type: 'int' }, { name: 'vertex2', type: 'int' }], rows: [[0, 1]] };
+      expect((await loadModel(plyFile('ascii', [vertices, faces, edges]), 'x.ply', tick)).notes).toEqual([N4]);
+      const bad = { ...vertices, rows: [...vertices.rows, [Number.NaN, 0, 0]] };
+      const all = await loadModel(plyFile('ascii', [edges, bad, { ...faces, rows: [...faces.rows, [[0, 1]], [[0, 1, 8]]] }]), 'x.ply', tick);
+      expect(all.notes).toEqual([N1, N2, N4]);
+    });
+
+    it('says an OBJ face left as a fan that no cut was found for', async () => {
+      const star = 'v 0 4 50\nv 4 1 50\nv 2 -4 50\nv -2 -4 50\nv -4 1 50\nf 9 11 13 10 12\n';
+      const model = await loadModel(strToU8(`${new TextDecoder().decode(objFile(slabMesh))}${star}`), 'x.obj', tick);
+      expect(model.mesh.indices.length / 3).toBe(15);
+      expect(model.notes).toEqual([N3]);
+    });
+
+    it('says nothing of a clean file of each format', async () => {
+      const clean: [Uint8Array, string][] = [
+        [slabStl, 'slab.stl'],
+        [objFile(slabMesh), 'slab.obj'],
+        [plyFile('binary_big_endian', plyElements(slabMesh)), 'slab.ply'],
+        [glbOf(slabMesh), 'slab.glb'],
+        [fixture('tiny.3mf'), 'tiny.3mf'],
+      ];
+      for (const [bytes, name] of clean) expect((await loadModel(bytes, name, tick)).notes, name).toEqual([]);
+    });
   });
 
   it('applies the limits', async () => {

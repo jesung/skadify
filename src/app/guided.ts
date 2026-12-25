@@ -55,8 +55,8 @@ export type GuidedScreen = 'board' | 'drop' | 'reading' | 'seat' | 'pick-side' |
  */
 export function guidedDrawer(s: AppState, view: FlowView, f: GuidedFlags = flags): StepId | null {
   const { shown } = view;
-  // The size question, and what Model says about the file before going on (gaps, a unit guess, a simplified view):
-  // its panel says them, and its Continue goes on. A reopened Model is the drop card.
+  // The size question, and what Model says about the file before going on (gaps, a unit guess, a simplified view,
+  // what the reader left out): its panel says them, and its Continue goes on. A reopened Model is the drop card.
   if (shown === 'model' && s.model !== null && s.phase !== 'loading' && (sizeAsked(s) || (s.flow.open !== 'model' && modelBanners(s.model, s.dismissed).length > 0))) return 'model';
   if (shown === 'side' && s.phase === 'ready' && s.back !== null && (s.back.candidates.length === 0 || f.list === true)) return 'side';
   if (shown === 'fit' && s.flow.open === 'fit') return 'fit';

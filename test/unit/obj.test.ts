@@ -130,6 +130,47 @@ describe('io/obj', () => {
     });
   });
 
+  describe('notes (io/notes.ts)', () => {
+    const L = 'v 2 0 0\nv 2 1 0\nv 1 1 0\nv 1 2 0\nv 0 2 0\nv 0 0 0\n';
+    // Five points round a circle; named every second one they are a face that crosses itself five times.
+    const STAR = 'v 0 4 0\nv 4 1 0\nv 2 -4 0\nv -2 -4 0\nv -4 1 0\n';
+
+    it('counts a pentagram and a quad written in Z-order, their fans kept', async () => {
+      const star = await read(`${STAR}f 1 3 5 2 4\n`);
+      expect([...star.mesh.indices]).toEqual(fanOf([0, 2, 4, 1, 3]));
+      expect(star.notes).toEqual([{ kind: 'fans', count: 1 }]);
+      const z = await read(`${square}f 1 2 4 3\n`);
+      expect([...z.mesh.indices]).toEqual(fanOf([0, 1, 3, 2]));
+      expect(z.notes).toEqual([{ kind: 'fans', count: 1 }]);
+      // Both in one file, in two bodies, with a face that is cut between them.
+      const both = await read(`${STAR}${square}${L}f 1 3 5 2 4\nf 10 11 12 13 14 15\no B\nf 6 7 9 8\n`);
+      expect(both.notes).toEqual([{ kind: 'fans', count: 2 }]);
+    });
+
+    it('counts a face with a bad corner, whose triangles at that corner are dropped', async () => {
+      const result = await read(`${L.replace('v 1 2 0', 'v 1 nan 0')}f 1 2 3 4 5 6\n`);
+      expect([...result.mesh.indices]).toEqual([0, 1, 2, 0, 4, 5]);
+      expect(result.nanDropped).toBe(2);
+      expect(result.notes).toEqual([{ kind: 'fans', count: 1 }]);
+    });
+
+    it.each([
+      ['the L written from (2, 0), which is cut', `${L}f 1 2 3 4 5 6\n`],
+      ['a convex quad', `${square}f 1 2 3 4\n`],
+      ['the L with the same vertex named twice in a row', `${L}f 1 2 3 4 4 5 6\n`],
+      ['the L with two vertices at one position, one after the other', `${L.replace('v 1 2 0\n', 'v 1 2 0\nv 1 2 0\n')}f 1 2 3 4 5 6 7\n`],
+      ['the L with its first corner named again to close it', `${L}f 1 2 3 4 5 6 1\n`],
+      ['f 1 2 3 3', `${L}f 1 2 3 3\n`],
+      ['f 1 1 2 3', `${L}f 1 1 2 3\n`],
+      ['f 1 2 2 3', `${L}f 1 2 2 3\n`],
+      ['the L from (0, 0) closed on its first corner', `${L}f 6 1 2 3 4 5 6\n`],
+      ['five corners on one line', 'v 0 0 0\nv 1 0 0\nv 2 0 0\nv 3 0 0\nv 4 0 0\nf 1 2 3 4 5\n'],
+      ['triangles only', `${square}f 1 2 3\nf 1 3 4\n`],
+    ])('makes no note for %s', async (_, text) => {
+      expect((await read(text)).notes).toEqual([]);
+    });
+  });
+
   it('starts a body at each o that follows a triangle, else renames the current one; g neither starts nor names a body', async () => {
     const { mesh, bodies } = await read(`${square}f 1 2 3\no A\nf 1 3 4\ng\nf 2 3 4\no C\n`);
     expect(bodies.map(({ name, triStart, triCount }) => ({ name, triStart, triCount }))).toEqual([

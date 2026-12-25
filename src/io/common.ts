@@ -2,6 +2,7 @@
 // byte search.
 import type { Body, TriMesh, Unit } from '../geom/types';
 import { AppError } from '../rpc/protocol';
+import type { ImportNote } from './notes';
 
 export type { Tick } from '../geom/pace';
 
@@ -17,6 +18,8 @@ export interface ParseResult {
   scaleToMm: number;
   /** Triangles dropped because a vertex had a non-finite coordinate. */
   nanDropped: number;
+  /** What the reader left out or cut in a way that may be wrong, at most one of a kind. STL and 3MF return none. */
+  notes?: ImportNote[];
 }
 
 /** `bodyOfTri` is a Uint16Array. */

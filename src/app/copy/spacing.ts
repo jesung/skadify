@@ -51,6 +51,5 @@ export function changeRepairs(r: RepairReport): string[] {
     r.flipped > 0 && n(r.flipped, 'A triangle facing inward was turned to face out.', '# triangles facing inward were turned to face out.'),
     r.degenerate + r.duplicate > 0 &&
       n(r.degenerate + r.duplicate, 'A triangle with no area, or repeated, was left out.', '# triangles with no area, or repeated, were left out.'),
-    r.nanDropped > 0 && n(r.nanDropped, 'A corner with no valid position was left out.', '# corners with no valid position were left out.'),
   ].filter((t): t is string => t !== false);
 }

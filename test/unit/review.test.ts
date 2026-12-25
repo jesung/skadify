@@ -17,6 +17,7 @@ const model = (over: Partial<ModelData> = {}): ModelData =>
     unit: { applied: 'mm', declared: null, suggestion: null },
     bodies: [{ name: 'a', triCount: 12, solid: true, included: true }],
     proxy: null,
+    notes: [],
     ...over,
   }) as unknown as ModelData;
 const candidate = { source: 'hull', groupId: null, plane: { n: [0, -1, 0], d: 0 }, score: 1, terms: {}, fit: 3, contactArea: 100, twinOf: null, padSuggested: false } as unknown as BackCandidate;

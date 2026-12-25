@@ -7,6 +7,7 @@ import { AppError } from '../rpc/protocol';
 import type { ParseResult, Tick } from './common';
 import { parseGlb } from './glb';
 import { LIMITS, type Limits } from './limits';
+import { sayNotes } from './notes';
 import { parseObj } from './obj';
 import { parsePly } from './ply';
 import { sniff } from './sniff';
@@ -57,5 +58,6 @@ export async function loadModel(
     comM: [(bbox.min[0] + bbox.max[0]) / 2, (bbox.min[1] + bbox.max[1]) / 2, (bbox.min[2] + bbox.max[2]) / 2],
     report: { welded: 0, degenerate: 0, duplicate: 0, flipped: 0, openEdges: 0, nonManifoldEdges: 0, holesFilled: 0, nanDropped },
     proxy: null,
+    notes: sayNotes(nanDropped, parsed.notes ?? []),
   };
 }

@@ -7,7 +7,8 @@
 // carries a notice too, so the drawer stays open through the changes as it does at `/` for such a file.
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { binaryStl, garbage, inches, join, objFile, open, reversed, scaled, slab, soup, translated, TWO_BODIES, twoBodies } from '../test/fixtures/gen.ts';
+import { strFromU8, strToU8 } from 'fflate';
+import { binaryStl, garbage, inches, join, objFile, open, plyElements, plyFile, reversed, scaled, slab, soup, translated, TWO_BODIES, twoBodies, type PlyElement } from '../test/fixtures/gen.ts';
 import { SETTINGS_KEY, today } from '../src/app/settings.ts';
 import { dropFile, dropTo, holdableWorker, inDrawer, openGuided, openModelDrawer, pickBoardCard, shot, viewerReady, workspace } from './helpers.ts';
 
@@ -408,6 +409,207 @@ test('what skadify repaired in the part is named in the Model panel (owner decis
   await expect(page.getByTestId('model-size')).toHaveText('100 × 20 × 60 mm');
   await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
   await expect(page.getByTestId('model-changes')).toHaveCount(0);
+});
+
+// What a reader left out or cut in a way that may be wrong (io/notes.ts; owner decision 20): the file stops at Model with
+// the list in view. The sentences are written in the worker; these are the words as the page shows them.
+const N1 = 'A triangle with a corner that has no valid position was left out.';
+const N2 = 'A face or strip in the file has fewer than 3 corners. It has no surface and was left out.';
+const N3 = 'skadify could not find a right way to cut a face with 4 or more corners into triangles. It was cut from its first corner, which may be wrong.';
+const N4 = 'This file also has lines, which have no surface. They were left out.';
+
+/** The slab as an ASCII PLY, with `more` face rows after its own and, when asked, an `edge` element of one row. */
+async function notedPly(more: number[][], edge = false): Promise<Uint8Array> {
+  const [vertices, faces] = plyElements(await slab());
+  if (!vertices || !faces) throw new Error('plyElements gives two elements');
+  const edges: PlyElement = { name: 'edge', properties: [{ name: 'vertex1', type: 'int' }, { name: 'vertex2', type: 'int' }], rows: [[0, 1]] };
+  return plyFile('ascii', [vertices, { ...faces, rows: [...faces.rows, ...more.map((row) => [row])] }, ...(edge ? [edges] : [])]);
+}
+
+/** The slab with one more face row of two indices: N2 and nothing else. */
+const shortFacePly = (): Promise<Uint8Array> => notedPly([[0, 1]]);
+
+/** Records every request from now on; the returned check passes when each was a GET to the page's own origin. */
+function ownOriginOnly(page: Page): () => void {
+  const seen: { method: string; url: string }[] = [];
+  page.context().on('request', (request) => seen.push({ method: request.method(), url: request.url() }));
+  return () => {
+    const origin = new URL(page.url()).origin;
+    expect(seen.filter(({ method, url }) => method !== 'GET' || new URL(url).origin !== origin)).toEqual([]);
+  };
+}
+
+/** Model's drawer, opened by what the reader had to say alone: its list holds exactly `lines` under its title. */
+async function notesShown(page: Page, lines: string[]): Promise<void> {
+  await inDrawer(page, 'model');
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  const list = page.getByTestId('model-changes');
+  await expect(list).toBeVisible();
+  await expect(list.locator('.field-label')).toHaveText('What skadify changed');
+  await expect(list.locator('li')).toHaveText(lines);
+  await expect(page.getByTestId('not-solid-banner')).toHaveCount(0);
+  await expect(page.getByTestId('unit-banner')).toHaveCount(0);
+  await expect(page.getByTestId('model-primary')).toBeEnabled();
+}
+
+test('a PLY face of two indices: the Model step opens and says it was left out, and Continue goes on @phone', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'short.ply', await shortFacePly());
+  await notesShown(page, [N2]);
+  await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
+  // Nothing answers Model for the user while the list is there to read.
+  await page.waitForTimeout(2_000);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  check();
+});
+
+test('an STL triangle with no valid corner: the Model step opens and says a triangle was left out @phone', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  const mesh = await slab();
+  const bytes = binaryStl({ positions: mesh.positions, indices: Uint32Array.of(...mesh.indices, 0, 1, 2) });
+  // The thirteenth triangle's three corners.
+  for (let k = 0; k < 9; k++) new DataView(bytes.buffer).setFloat32(84 + 50 * 12 + 12 + 4 * k, Number.NaN, true);
+  await pickBoardCard(page);
+  await dropFile(page, 'nan.stl', bytes);
+  await notesShown(page, [N1]);
+  // The words the list had for it before, which counted corners where the readers count triangles.
+  await expect(page.getByTestId('model-changes')).not.toContainText('A corner with no valid position was left out.');
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  check();
+});
+
+test('an OBJ face whose corners cancel out: the Model step opens and says it was cut from its first corner @phone', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  const mesh = await slab();
+  // The corners of the slab's first triangle, the second named again: they cancel out though a fan triangle has area,
+  // so the pass counts the face. Its two triangles repeat the slab's own and are left out by repair: the slab stays solid.
+  const [a = 0, b = 0, c = 0] = [...mesh.indices.subarray(0, 3)].map((v) => v + 1);
+  const bytes = strToU8(`${strFromU8(objFile(mesh))}f ${a} ${b} ${c} ${b}\n`);
+  await pickBoardCard(page);
+  await dropFile(page, 'fan.obj', bytes);
+  await notesShown(page, ['2 triangles with no area, or repeated, were left out.', N3]);
+  await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  check();
+});
+
+test('a second file: a clean one after a noted one goes on by itself, and the noted one opens the Model step again', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  const noted = await shortFacePly();
+  await pickBoardCard(page);
+  await dropFile(page, 'short.ply', noted);
+  await notesShown(page, [N2]);
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  // The clean slab, dropped at the next card: nothing to say, so skadify answers Model itself.
+  await dropFile(page, 'slab.stl', binaryStl(await slab()));
+  await expect(page.getByTestId('model-type')).toHaveText('STL');
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await modelAnswered(page);
+  await expect(page.getByTestId('model-changes')).toHaveCount(0);
+  // The first file again: its list is the new model's, and the drawer opens for it.
+  await dropFile(page, 'short.ply', noted);
+  await expect(page.getByTestId('model-type')).toHaveText('PLY');
+  await notesShown(page, [N2]);
+  check();
+});
+
+test('the notes stay with the model through a unit change in the open drawer', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'short.ply', await shortFacePly());
+  await notesShown(page, [N2]);
+  const lines = page.getByTestId('model-changes').locator('li');
+  // The answer is the worker's model, which replaces the one main holds: the unit line is added and the note is still there.
+  await page.getByTestId('model-units-inch').click();
+  await expect(page.getByTestId('model-size')).toHaveText('2540 × 508 × 1524 mm');
+  await expect(lines).toHaveText(['The file does not say its unit: its numbers are read as inch, not mm.', N2]);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await page.getByTestId('model-units-mm').click();
+  await expect(page.getByTestId('model-size')).toHaveText('100 × 20 × 60 mm');
+  await expect(lines).toHaveText([N2]);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  check();
+});
+
+test('a second file that fails leaves the first file’s notes, in the drawer still open', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'short.ply', await shortFacePly());
+  await notesShown(page, [N2]);
+  const lines = page.getByTestId('model-changes').locator('li');
+  // Not read at all, then read and found to hold no triangle: a PLY of lines only, whose own note goes with the failed load.
+  const [vertices] = plyElements(await slab());
+  if (!vertices) throw new Error('plyElements gives two elements');
+  const cloud = plyFile('ascii', [vertices, { name: 'edge', properties: [{ name: 'vertex1', type: 'int' }, { name: 'vertex2', type: 'int' }], rows: [[0, 1]] }]);
+  for (const [name, bytes, message] of [
+    ['garbage.bin', garbage(), 'skadify can’t read this file.'],
+    ['lines.ply', cloud, 'This file has no usable triangles: it has none, or each one has no area, is too thin or repeats another.'],
+  ] as const) {
+    await dropFile(page, name, bytes);
+    await expect(page.getByTestId('load-error-message')).toHaveText(message);
+    await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+    await expect(page.getByTestId('model-type')).toHaveText('PLY');
+    await expect(lines).toHaveText([N2]);
+  }
+  check();
+});
+
+test('the longest list a file can make here, eight lines from a PLY, is in order, and every line can be read above Continue @phone', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  // The slab inside out and without its last triangle: repair fills the hole and turns the rest (two repair lines).
+  const mesh = reversed(await slab());
+  // A ninth vertex with no valid position and a triangle at it (N1); a face of two indices (N2); the corners of the
+  // slab's first triangle with the second named again (N3), whose two triangles repair leaves out as repeats (the third
+  // repair line); an edge element (N4).
+  const [vertices, faces] = plyElements(mesh);
+  if (!vertices || !faces) throw new Error('plyElements gives two elements');
+  const [a = 0, b = 0, c = 0] = [...mesh.indices.subarray(0, 3)];
+  const edges: PlyElement = { name: 'edge', properties: [{ name: 'vertex1', type: 'int' }, { name: 'vertex2', type: 'int' }], rows: [[0, 1]] };
+  const bytes = plyFile('ascii', [
+    { ...vertices, rows: [...vertices.rows, [Number.NaN, 0, 0]] },
+    { ...faces, rows: [...faces.rows.slice(0, -1), [[a, b, 8]], [[0, 1]], [[a, b, c, b]]] },
+    edges,
+  ]);
+  await pickBoardCard(page);
+  await dropFile(page, 'all.ply', bytes);
+  const repairs = ['A hole in the model’s surface was filled.', '11 triangles facing inward were turned to face out.', '2 triangles with no area, or repeated, were left out.'];
+  await notesShown(page, [...repairs, N1, N2, N3, N4]);
+  await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
+  // The unit line is the eighth, and stands first: every line the list has for any file of this landing.
+  await page.getByTestId('model-units-inch').click();
+  const lines = page.getByTestId('model-changes').locator('li');
+  await expect(lines).toHaveText(['The file does not say its unit: its numbers are read as inch, not mm.', ...repairs, N1, N2, N3, N4]);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  const list = page.getByTestId('model-changes').locator('ul');
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // Each line, scrolled to, lies above the primary button's bar and is the element at its own middle.
+  const primary = page.locator('.step-panel-model .step-primary');
+  for (const line of await list.locator('li').all()) {
+    await line.scrollIntoViewIfNeeded();
+    const box = await line.boundingBox();
+    const bar = await primary.boundingBox();
+    if (box === null || bar === null) throw new Error('the list or the primary button is not rendered');
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+    expect(await line.evaluate((el, at) => document.elementFromPoint(at.x, at.y) === el, { x: box.x + box.width / 2, y: box.y + box.height / 2 })).toBe(true);
+  }
+  await page.getByTestId('model-units-mm').click();
+  await expect(lines).toHaveText([...repairs, N1, N2, N3, N4]);
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  check();
 });
 
 // Kept as test.fixme (GF1 L2): at `/` a load error's banner lies under an open drawer. The banner is centred on the whole view

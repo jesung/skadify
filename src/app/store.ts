@@ -9,19 +9,21 @@ import type { Orientation } from '../export/orient';
 export type Phase = 'empty' | 'loading' | 'ready' | 'error';
 
 /** The Model step's dismissible banners (§9.2 C). L10 adds 'software-rendering'. */
-export type ModelBanner = 'unit' | 'not-solid' | 'proxy';
+export type ModelBanner = 'unit' | 'not-solid' | 'proxy' | 'notes';
 
 /**
  * The Model step's banners shown for `model`, in order: the unit question when the file declares no unit, mm is
  * applied and a unit is suggested; not-solid when an included body is not solid; proxy when the view draws a
- * proxy. A banner in `dismissed` is not shown.
+ * proxy; notes when the reader has something to say, which opens the panel on Model's list and has no banner of
+ * its own. A banner in `dismissed` is not shown.
  */
 export function modelBanners(model: ModelData, dismissed: readonly ModelBanner[]): ModelBanner[] {
-  const { unit, bodies, proxy } = model;
+  const { unit, bodies, proxy, notes } = model;
   const shown: ModelBanner[] = [];
   if (unit.suggestion !== null && unit.declared === null && unit.applied === 'mm') shown.push('unit');
   if (bodies.some((b) => b.included && !b.solid)) shown.push('not-solid');
   if (proxy !== null) shown.push('proxy');
+  if (notes.length > 0) shown.push('notes');
   return shown.filter((banner) => !dismissed.includes(banner));
 }
 

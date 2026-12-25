@@ -14,6 +14,7 @@ const model = {
   unit: { applied: 'mm', declared: null, suggestion: null },
   bodies: [{ name: 'a', triCount: 12, solid: true, included: true }],
   proxy: null,
+  notes: [],
 } as unknown as ModelData;
 const candidate = { source: 'hull', groupId: null, plane: { n: [0, -1, 0], d: 0 }, score: 1, terms: {}, fit: 3, contactArea: 100, twinOf: null, padSuggested: false } as unknown as BackCandidate;
 const back = (over: Partial<BackState> = {}): BackState => ({ candidates: [candidate], confidence: 1, chosen: 0, picked: null, confirmed: false, ...over });
@@ -81,6 +82,18 @@ describe('app/guided', () => {
     const gaps = with_(read, { model: { ...model, bodies: [{ name: 'a', triCount: 12, solid: false, included: true }] } as unknown as ModelData });
     expect(auto(gaps)).toBeNull();
     expect(guidedDrawer(gaps, flowView(gaps), flags)).toBe('model');
+    // So is what the reader left out or did not apply (io/notes): the list is in that panel.
+    const noted = with_(read, { model: { ...model, notes: ['x'] } });
+    expect(auto(noted)).toBeNull();
+    expect(guidedDrawer(noted, flowView(noted), flags)).toBe('model');
+    expect(screen(noted)).toBe('drawer');
+    // Not while a file is read, and not on a Model opened again, which is the drop card.
+    const reading = with_(noted, { phase: 'loading' });
+    expect(guidedDrawer(reading, flowView(reading), flags)).toBeNull();
+    expect(screen(reading)).toBe('reading');
+    const reopened = with_(answered(noted, 'model'), { flow: { ...answered(noted, 'model').flow, open: 'model' } });
+    expect(guidedDrawer(reopened, flowView(reopened), flags)).toBeNull();
+    expect(screen(reopened)).toBe('drop');
     const analysed = answered(with_(read, { back: back(), up, mount }), 'model');
     expect(screen(analysed)).toBe('seat');
     expect(auto(analysed)).toEqual({ do: 'side' });

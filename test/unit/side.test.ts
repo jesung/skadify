@@ -185,6 +185,7 @@ const model = {
   bbox: { min: [0, 0, 0], max: [100, 20, 60] },
   unit: { applied: 'mm', declared: null, suggestion: null },
   proxy: null,
+  notes: [],
 } as unknown as ModelData;
 const Y: Vec3 = [0, -1, 0];
 const X: Vec3 = [-1, 0, 0];

@@ -58,6 +58,8 @@ export interface ModelData {
   report: RepairReport;
   /** Null at or below PROXY_ABOVE triangles. */
   proxy: Proxy | null;
+  /** What the reader left out or did not apply: finished sentences from the worker (io/notes), in the order shown. */
+  notes: string[];
 }
 
 /** n unit, outward from the part; points on the plane satisfy n·p = d. */

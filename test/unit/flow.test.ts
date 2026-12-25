@@ -13,6 +13,7 @@ const model = (over: Partial<ModelData> = {}): ModelData =>
     unit: { applied: 'mm', declared: null, suggestion: null },
     bodies: [{ name: 'a', triCount: 12, solid: true, included: true }],
     proxy: null,
+    notes: [],
     ...over,
   }) as unknown as ModelData;
 const candidate = (n: [number, number, number]): BackCandidate =>

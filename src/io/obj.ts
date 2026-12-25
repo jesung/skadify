@@ -2,7 +2,8 @@
 // ignored, `g` among them: exporters write a group per material on a single shell, and a closed
 // cube with a group per face would read as six open bodies. Positions are every `v` in file
 // order, indexed as written. A face of four or more corners is fanned as it is read and cut once
-// the vertices are known (io/polygon.ts).
+// the vertices are known (io/polygon.ts); the faces that keep a fan not known to be right are
+// returned as a note (io/notes.ts).
 import { TEXT_PACE_EVERY, type Pace } from '../geom/pace';
 import type { Body } from '../geom/types';
 import {
@@ -20,6 +21,7 @@ import {
   uintBuilder,
   type ParseResult,
 } from './common';
+import type { ImportNote } from './notes';
 import { cutPolygons } from './polygon';
 
 const LF = 0x0a;
@@ -126,14 +128,15 @@ export async function parseObj(bytes: Uint8Array, maxTriangles: number, pace: Pa
   let nanDropped = 0;
   let kept = indices.finish();
   // Before the triangles at a bad vertex are dropped, which moves the rest.
-  if (polygons.length > 0) await cutPolygons(kept, finished, polygons.finish(), bad, pace);
+  const fans = polygons.length > 0 ? await cutPolygons(kept, finished, polygons.finish(), bad, pace) : 0;
   if (bad.size > 0) {
     const filtered = dropTriangles(kept, bodies, bad);
     nanDropped = (kept.length - filtered.length) / 3;
     kept = filtered;
   }
   const nonEmpty = bodies.filter((b) => b.triCount > 0);
-  return { mesh: meshWithBodies(finished, kept, nonEmpty), bodies: nonEmpty, declaredUnit: null, scaleToMm: 1, nanDropped };
+  const notes: ImportNote[] = fans > 0 ? [{ kind: 'fans', count: fans }] : [];
+  return { mesh: meshWithBodies(finished, kept, nonEmpty), bodies: nonEmpty, declaredUnit: null, scaleToMm: 1, nanDropped, notes };
 }
 
 /** The offset of the first `byte` at or after `from`, or bytes.length. */

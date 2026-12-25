@@ -1,7 +1,8 @@
 // PLY, ASCII and binary of either byte order (DESIGN §6.1): the `vertex` element's x, y, z, the
 // `face` element's index list, and the `tristrips` element's, as strips. A face of four or more
 // corners is fanned as it is read and cut once the vertices are known (io/polygon.ts). Every other
-// element and property is skipped by its declared size. Positions are the vertices in file order,
+// element and property is skipped by its declared size; what gives no triangle or keeps a fan that
+// may be wrong is returned as notes (io/notes.ts). Positions are the vertices in file order,
 // indexed as written, in one array of exactly their number, made once the rows are seen to fit the
 // bytes left; triangles are in file order, faces and strips alike. No vertex count is refused for
 // itself: the load's memory is estimated (io/memory.ts) and refused or asked about.
@@ -22,6 +23,7 @@ import {
 import { cutPolygons } from './polygon';
 import type { MemoryRule } from './limits';
 import { MEMORY, refuseOverMemory } from './memory';
+import type { ImportNote } from './notes';
 
 const LF = 0x0a;
 const CR = 0x0d;
@@ -140,6 +142,9 @@ export async function parsePly(
   // Faces of four or more corners, as pairs (first triangle, corners): cut once the vertices are known.
   const polygons = uintBuilder();
   let triangles = 0;
+  // For the notes: `face` rows and strip runs of one or two indices, and face rows of none; an `edge` element with rows that hold data.
+  let short = 0;
+  let edges = false;
   // `face` may come before `vertex`: the largest index is checked against the final count.
   let maxIndex = -1;
   let maxIndexAt = 0;
@@ -148,6 +153,8 @@ export async function parsePly(
     const { properties, count } = element;
     const xyz = element.name === 'vertex' ? coordinatesOf(element) : null;
     const strips = element.name === 'tristrips';
+    // Rows with no property hold no data: such an element has no line to speak of.
+    if (element.name === 'edge' && count > 0 && properties.length > 0) edges = true;
     const indexList = element.name === 'face' || strips ? indexListOf(element) : -1;
     const rowSize = ascii ? null : fixedRowSize(properties);
 
@@ -228,6 +235,7 @@ export async function parsePly(
           if (due()) await pace();
           const index = source.integer(property.kind);
           if (index === RESTART && restarts) {
+            if (run === 1 || run === 2) short++;
             run = 0;
             continue;
           }
@@ -249,6 +257,8 @@ export async function parsePly(
           previous = index;
           run++;
         }
+        // A face of no index is counted; an empty run is not (a strip row usually ends in a restart).
+        if (run < 3 && (run > 0 || !strips)) short++;
         if (!strips && run >= 4) {
           polygons.push(triangles - (run - 2));
           polygons.push(run);
@@ -273,8 +283,9 @@ export async function parsePly(
   let kept = indices.finish();
   // After the memory check: a file that is refused or asked about is not cut first. Before the
   // triangles at a bad vertex are dropped, which moves the rest.
+  let fans = 0;
   if (polygons.length > 0) {
-    await cutPolygons(kept, positions, polygons.finish(), { has: (vertex) => Number.isNaN(positions[3 * vertex]) }, pace);
+    fans = await cutPolygons(kept, positions, polygons.finish(), { has: (vertex) => Number.isNaN(positions[3 * vertex]) }, pace);
   }
   if (bad > 0) {
     kept = dropTriangles(kept, [body], { has: (vertex) => Number.isNaN(positions[3 * vertex]) });
@@ -283,7 +294,11 @@ export async function parsePly(
       if (Number.isNaN(positions[i])) positions[i] = 0;
     }
   }
-  return { mesh: { positions, indices: kept }, bodies: [body], declaredUnit: null, scaleToMm: 1, nanDropped: triangles - body.triCount };
+  const notes: ImportNote[] = [];
+  if (short > 0) notes.push({ kind: 'short-faces', count: short });
+  if (fans > 0) notes.push({ kind: 'fans', count: fans });
+  if (edges) notes.push({ kind: 'lines', lines: true, points: false });
+  return { mesh: { positions, indices: kept }, bodies: [body], declaredUnit: null, scaleToMm: 1, nanDropped: triangles - body.triCount, notes };
 }
 
 /**
