@@ -71,6 +71,17 @@ describe('io/memory: the estimate against the recorded loads', () => {
     if (asked) expect(ofRow(memoryBudget(32), asked)?.message).toBe(QUESTION('9.2'));
   });
 
+  it('has the load recorded by hand on L6b1p: nearly the most polygons the triangle limit allows, opened unasked', () => {
+    const quads = row('ply-2.5Mq') as Row & { ms?: number; chromium?: string; deviceMemory?: number };
+    expect(ROWS.filter((r) => r.build === 'l6b1p')).toEqual([quads]);
+    expect(quads).toMatchObject({ runs: 2, triangles: 4_992_300, vertices: 2_496_152, deviceMemory: 16 });
+    // 12 B a vertex and 17 B a quad, after the header.
+    expect(quads.bytes - 12 * quads.vertices - 17 * (quads.triangles / 2)).toBeLessThan(300);
+    expect(quads.ms).toBeGreaterThan(0);
+    expect(quads.chromium).toMatch(/^\d+\./);
+    expect(ofRow(memoryBudget(16), quads)).toBeNull();
+  });
+
   it.each(ROWS.map((r) => [r.case, r] as const))('%s: within −6 % and +14 % of the median peak, and with the buffer over every run', (_, r) => {
     const estimate = estimateBytes(r.bytes, r.triangles, r.vertices);
     expect(estimate).toBeGreaterThanOrEqual(r.peak.median * 0.94);

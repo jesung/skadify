@@ -5,7 +5,7 @@ import { LIMITS, type MemoryRule } from '../../src/io/limits';
 import { estimateBytes } from '../../src/io/memory';
 import { parsePly } from '../../src/io/ply';
 import { AppError } from '../../src/rpc/protocol';
-import { bufferProblems, concatBytes as concat, PLY_SIZES as SIZES, plyFile, plyHeader, putPlyScalar as putScalar, solidOf, type PlyElement, type PlyFormat, type PlyProperty, type PlyRow } from '../fixtures/gen';
+import { bufferProblems, concatBytes as concat, cutProblems, fanOf, gridCube, gridCubeQuads, lPrism, PLY_SIZES as SIZES, plyFile, plyHeader, putPlyScalar as putScalar, solidOf, type PlyElement, type PlyFormat, type PlyProperty, type PlyRow } from '../fixtures/gen';
 
 // --- Fixtures. ---
 
@@ -178,6 +178,87 @@ describe('io/ply', () => {
     const result = await read(squareFile(format, [[], [0], [0, 1], [0, 1, 2], [0, 1, 2, 3], [3, 2, 1, 0, 2]]));
     expect([...result.mesh.indices]).toEqual([0, 1, 2, 0, 1, 2, 0, 2, 3, 3, 2, 1, 3, 1, 0, 3, 0, 2]);
     expect(result.bodies[0]?.triCount).toBe(6);
+  });
+
+  describe('faces of four or more corners (io/polygon.ts)', () => {
+    const xyz: PlyProperty[] = ['x', 'y', 'z'].map((name) => ({ name, type: 'float' }));
+    // Area 3; from (2, 0) the fan lays a triangle across the notch.
+    const L = [[2, 0], [2, 1], [1, 1], [1, 2], [0, 2], [0, 0]];
+    const L_RING = [0, 1, 2, 3, 4, 5];
+    const lVertices: PlyElement = { name: 'vertex', properties: xyz, rows: L.map(([x = 0, y = 0]) => [x, y, 0]) };
+    const faces = (rows: number[][]): PlyElement => ({ name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: rows.map((row) => [row]) });
+
+    it.each(FORMATS)('cuts the L written from (2, 0) inside the face, vertex before face and face before vertex: %s', async (format) => {
+      for (const elements of [[lVertices, faces([L_RING])], [faces([L_RING]), lVertices]]) {
+        const result = await read(plyFile(format, elements));
+        expect(cutProblems(result.mesh.positions, L_RING, fanOf(L_RING))).not.toEqual([]);
+        expect(cutProblems(result.mesh.positions, L_RING, result.mesh.indices)).toEqual([]);
+        expect(result.bodies).toEqual([{ name: 'Body 1', triStart: 0, triCount: 4, solid: false, included: true }]);
+        expect(result.nanDropped).toBe(0);
+        expect(bufferProblems(result.mesh)).toEqual([]);
+      }
+    });
+
+    // The file of perf-budget.json's `ply-2.5Mq` row, at n = 645: every quad is convex and keeps its fan.
+    it.each(FORMATS)('reads gridCube(3) written as 54 quads to gridCube(3)\'s own triangles: %s', async (format) => {
+      const elements = gridCubeQuads(3);
+      expect(elements.map((element) => element.rows.length)).toEqual([56, 54]);
+      const bytes = plyFile(format, elements);
+      if (format !== 'ascii') expect(bytes.length - strToU8(plyHeader(format, elements)).length).toBe(12 * 56 + 17 * 54);
+      const { mesh } = await read(bytes);
+      expect(mesh.positions).toEqual(gridCube(3).positions);
+      expect(mesh.indices).toEqual(gridCube(3).indices);
+    });
+
+    it.each(FORMATS)('keeps the L written from (0, 0), whose fan is right: %s', async (format) => {
+      const ring = [5, 0, 1, 2, 3, 4];
+      expect([...(await read(plyFile(format, [lVertices, faces([ring])]))).mesh.indices]).toEqual(fanOf(ring));
+    });
+
+    it.each(FORMATS)('cuts a face in its own slots, the triangles, strips and faces around it as read: %s', async (format) => {
+      const arrow: PlyElement = { name: 'vertex', properties: xyz, rows: [[0, 0, 0], [2, 1, 0], [4, 0, 0], [2, 4, 0]] };
+      // A triangle, a quad whose fan is right, the arrowhead (its corner 1 is inward), a triangle.
+      const rows = [[3, 2, 1], [1, 2, 3, 0], [0, 1, 2, 3], [0, 2, 3]];
+      const strips = stripElement([[0, 1, 2, 3]]);
+      // Which right cut is made is not promised: the arrowhead has one, written here as the pass gives it.
+      const cut = [3, 0, 1, 3, 1, 2];
+      expect(cutProblems(arrow.rows.flat() as number[], [0, 1, 2, 3], cut)).toEqual([]);
+      expect([...(await read(plyFile(format, [arrow, faces(rows)]))).mesh.indices]).toEqual([3, 2, 1, 1, 2, 3, 1, 3, 0, ...cut, 0, 2, 3]);
+      expect([...(await read(plyFile(format, [strips, faces(rows), arrow]))).mesh.indices]).toEqual([0, 1, 2, 1, 3, 2, 3, 2, 1, 1, 2, 3, 1, 3, 0, ...cut, 0, 2, 3]);
+      expect([...(await read(plyFile(format, [faces(rows), arrow, strips]))).mesh.indices]).toEqual([3, 2, 1, 1, 2, 3, 1, 3, 0, ...cut, 0, 2, 3, 0, 1, 2, 1, 3, 2]);
+    });
+
+    it.each(FORMATS)('leaves a tristrips row over the arrowhead\'s vertices as read: %s', async (format) => {
+      const arrow: PlyElement = { name: 'vertex', properties: xyz, rows: [[0, 0, 0], [2, 1, 0], [4, 0, 0], [2, 4, 0]] };
+      expect([...(await read(plyFile(format, [arrow, stripElement([[0, 1, 2, 3]])]))).mesh.indices]).toEqual([0, 1, 2, 1, 3, 2]);
+      expect([...(await read(plyFile(format, [arrow, stripElement([[0, 1, 2, 3, 0, 1]], 'uint')]))).mesh.indices]).toEqual([0, 1, 2, 1, 3, 2, 2, 3, 0, 3, 1, 0]);
+    });
+
+    it.each(FORMATS)('keeps the fan of a face with a bad corner, and drops its triangles at that corner: %s', async (format) => {
+      const rows = L.map(([x = 0, y = 0], i) => [x, i === 3 ? Number.NaN : y, 0]);
+      const result = await read(plyFile(format, [{ ...lVertices, rows }, faces([L_RING])]));
+      expect([...result.mesh.indices]).toEqual([0, 1, 2, 0, 4, 5]);
+      expect(result.nanDropped).toBe(2);
+      expect(result.bodies).toMatchObject([{ triStart: 0, triCount: 2 }]);
+    });
+
+    it.each(FORMATS)('reads an L-shaped prism of polygons as one closed solid, every cap triangle facing as its cap: %s', async (format) => {
+      const { vertices, faces: prism } = lPrism(5);
+      const { mesh } = await read(plyFile(format, [{ name: 'vertex', properties: xyz, rows: vertices }, faces(prism)]));
+      expect(mesh.indices.length).toBe(3 * 20);
+      const solid = await solidOf(mesh);
+      expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+      expect(solid.volume).toBeCloseTo(15, 6);
+      // The volume alone is the same with the wrong fan. Twice each cap triangle's area along z: the top cap's four, then the bottom's.
+      const twice = Array.from({ length: 8 }, (_, t) => {
+        const [a, b, c] = [0, 1, 2].map((k) => 3 * (mesh.indices[3 * t + k] ?? 0)) as [number, number, number];
+        const at = (i: number): number => mesh.positions[i] ?? 0;
+        return (at(b) - at(a)) * (at(c + 1) - at(a + 1)) - (at(b + 1) - at(a + 1)) * (at(c) - at(a));
+      });
+      expect(twice.slice(0, 4).every((area) => area > 0)).toBe(true);
+      expect(twice.slice(4).every((area) => area < 0)).toBe(true);
+      expect(twice.reduce((sum, area) => sum + Math.abs(area), 0)).toBe(12);
+    });
   });
 
   it('reads ASCII tokens whatever the lines they are on, and ignores what follows the last element', async () => {
@@ -839,8 +920,9 @@ end_header
     it.each(BINARY)('awaits pace every PACE_EVERY rows and list items: %s', async (format) => {
       // 2 × 4096 + 1 fixed rows: a pace at rows 0, 4096 and 8192.
       expect(await paces(plyFile(format, [vertices(2 * PACE_EVERY + 1)]))).toBe(3);
-      // 3 vertex rows, then one face row of 4096 × 3 items: units 0, 4096, 8192 and 12288.
-      expect(await paces(plyFile(format, [vertices(3), faces([Array.from({ length: 3 * PACE_EVERY }, (_, i) => i % 3)])]))).toBe(4);
+      // 3 vertex rows, then one face row of 4096 × 3 items: units 0, 4096, 8192 and 12288. Then the face's own pass
+      // (io/polygon.ts): its 12,288 corners, all on one line, are read and its fan kept: units 0, 4096 and 8192.
+      expect(await paces(plyFile(format, [vertices(3), faces([Array.from({ length: 3 * PACE_EVERY }, (_, i) => i % 3)])]))).toBe(7);
       // Rows with a list are counted with their items: 4096 rows of one item each.
       expect(await paces(plyFile(format, [vertices(1), faces(Array.from({ length: PACE_EVERY }, () => [0]))]))).toBe(3);
       // A strip's items, its restarts included.
@@ -849,10 +931,37 @@ end_header
 
     it('awaits pace every TEXT_PACE_EVERY ASCII rows, list items and skipped tokens', async () => {
       expect(await paces(plyFile('ascii', [vertices(2 * TEXT_PACE_EVERY + 1)]))).toBe(3);
-      expect(await paces(plyFile('ascii', [vertices(3), faces([Array.from({ length: 3 * TEXT_PACE_EVERY }, (_, i) => i % 3)])]))).toBe(4);
+      // The face's own pass counts in PACE_EVERY whatever the format: its 3,072 corners are one more pace, at unit 0.
+      expect(await paces(plyFile('ascii', [vertices(3), faces([Array.from({ length: 3 * TEXT_PACE_EVERY }, (_, i) => i % 3)])]))).toBe(5);
       const skipped: PlyElement = { name: 'other', properties: [{ name: 'values', count: 'int', item: 'int' }], rows: [[Array.from({ length: 3 * TEXT_PACE_EVERY }, () => 1)]] };
       expect(await paces(plyFile('ascii', [skipped]))).toBe(4);
       expect(await paces(plyFile('ascii', [vertices(3), stripElement([Array.from({ length: 3 * TEXT_PACE_EVERY }, (_, i) => (i % 4) - 1)])]))).toBe(4);
+    });
+
+    it.each(BINARY)('cuts no face of a file that is refused or asked about for its memory: %s', async (format) => {
+      // The file of the second case above: the four paces of the read, and none of the pass's three.
+      const bytes = plyFile(format, [vertices(3), faces([Array.from({ length: 3 * PACE_EVERY }, (_, i) => i % 3)])]);
+      // A figure the three vertices pass and the file's 12,286 triangles do not: the check with the final counts.
+      const figure = Math.ceil(estimateBytes(bytes.length, 0, 3) * 1.1) + 1000;
+      for (const rule of [{ bytes: figure }, { bytes: figure, ask: true }]) {
+        let n = 0;
+        await expect(parsePly(bytes, LIMITS.maxTriangles, async () => void n++, rule)).rejects.toMatchObject({ code: 'too-large', detail: { triangles: 3 * PACE_EVERY - 2 } });
+        expect(n).toBe(4);
+      }
+      // Opened anyway, it is read again and cut then.
+      let n = 0;
+      await parsePly(bytes, LIMITS.maxTriangles, async () => void n++, { bytes: figure, ask: true, anyway: true });
+      expect(n).toBe(7);
+    });
+
+    it('rejects with what pace rejects with, in the pass over the faces too', async () => {
+      const stop = new AppError('cancelled', 'Stopped.');
+      for (const format of BINARY) {
+        // The fifth pace is the pass's first.
+        let left = 4;
+        const bytes = plyFile(format, [vertices(3), faces([Array.from({ length: 3 * PACE_EVERY }, (_, i) => i % 3)])]);
+        await expect(parsePly(bytes, LIMITS.maxTriangles, () => (left-- > 0 ? Promise.resolve() : Promise.reject(stop)))).rejects.toBe(stop);
+      }
     });
 
     it('rejects with what pace rejects with', async () => {

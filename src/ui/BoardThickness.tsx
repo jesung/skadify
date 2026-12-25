@@ -39,9 +39,14 @@ export function BoardThickness({ value, shown, onApply }: { value: number | null
   // Panels are hidden, not unmounted, when a drawer closes: a draft does not wait there unseen. Nor does one outlive
   // a thickness put in use from outside the control. Not on mount (the state starts right, and a first keystroke may
   // come before the effect), and not for a value the control applied itself: the box keeps what was typed.
+  // Cleared when the panel hides, not when it is shown again: a keystroke may come before the effect there too.
   const seen = useRef({ shown, set });
   useEffect(() => {
-    if (seen.current.shown === shown && seen.current.set === set) return;
+    const opened = shown && !seen.current.shown && seen.current.set === set;
+    if (opened || (seen.current.shown === shown && seen.current.set === set)) {
+      seen.current.shown = shown;
+      return;
+    }
     seen.current = { shown, set };
     setText(String(set));
     setAsking(null);

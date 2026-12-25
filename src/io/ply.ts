@@ -1,5 +1,6 @@
 // PLY, ASCII and binary of either byte order (DESIGN §6.1): the `vertex` element's x, y, z, the
-// `face` element's index list, fanned, and the `tristrips` element's, as strips. Every other
+// `face` element's index list, and the `tristrips` element's, as strips. A face of four or more
+// corners is fanned as it is read and cut once the vertices are known (io/polygon.ts). Every other
 // element and property is skipped by its declared size. Positions are the vertices in file order,
 // indexed as written, in one array of exactly their number, made once the rows are seen to fit the
 // bytes left; triangles are in file order, faces and strips alike. No vertex count is refused for
@@ -18,6 +19,7 @@ import {
   uintBuilder,
   type ParseResult,
 } from './common';
+import { cutPolygons } from './polygon';
 import type { MemoryRule } from './limits';
 import { MEMORY, refuseOverMemory } from './memory';
 
@@ -135,6 +137,8 @@ export async function parsePly(
   let positions = new Float32Array(0);
   let bad = 0;
   const indices = uintBuilder();
+  // Faces of four or more corners, as pairs (first triangle, corners): cut once the vertices are known.
+  const polygons = uintBuilder();
   let triangles = 0;
   // `face` may come before `vertex`: the largest index is checked against the final count.
   let maxIndex = -1;
@@ -211,9 +215,11 @@ export async function parsePly(
         }
         // A declared count is no reason to loop: the items must be there.
         if (!ascii) binary.need(n * (SIZE[property.kind] ?? 0));
-        // An n-gon is fanned from its first vertex, as its indices are read. A strip row is one or
-        // more runs: every three consecutive indices of a run are a triangle, the odd ones wound the
-        // other way (as glb.ts's mode 5), one that names a vertex twice included.
+        // A face of four or more corners is fanned from its first as its indices are read, which
+        // counts its triangles against the limit and holds its ring; `face` may come before `vertex`,
+        // so it is cut at the end. A strip row is one or more runs: every three consecutive indices
+        // of a run are a triangle, the odd ones wound the other way (as glb.ts's mode 5), one that
+        // names a vertex twice included.
         const restarts = strips && SIGNED.includes(property.kind);
         let [first, previous] = [0, 0];
         // The indices read of this face, or of this run.
@@ -243,6 +249,10 @@ export async function parsePly(
           previous = index;
           run++;
         }
+        if (!strips && run >= 4) {
+          polygons.push(triangles - (run - 2));
+          polygons.push(run);
+        }
       }
       if (keep) {
         const [x = 0, y = 0, z = 0] = point;
@@ -261,6 +271,11 @@ export async function parsePly(
   refuseOverMemory(memory, bytes.length, triangles, positions.length / 3);
   const body = newBody('Body 1', 0, triangles);
   let kept = indices.finish();
+  // After the memory check: a file that is refused or asked about is not cut first. Before the
+  // triangles at a bad vertex are dropped, which moves the rest.
+  if (polygons.length > 0) {
+    await cutPolygons(kept, positions, polygons.finish(), { has: (vertex) => Number.isNaN(positions[3 * vertex]) }, pace);
+  }
   if (bad > 0) {
     kept = dropTriangles(kept, [body], { has: (vertex) => Number.isNaN(positions[3 * vertex]) });
     for (let i = 0; i < positions.length; i += 3) {

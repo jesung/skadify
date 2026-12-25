@@ -1,7 +1,8 @@
 // Wavefront OBJ (DESIGN §6.1): `v` and `f` lines, and `o` starts a body; every other keyword is
 // ignored, `g` among them: exporters write a group per material on a single shell, and a closed
 // cube with a group per face would read as six open bodies. Positions are every `v` in file
-// order, indexed as written.
+// order, indexed as written. A face of four or more corners is fanned as it is read and cut once
+// the vertices are known (io/polygon.ts).
 import { TEXT_PACE_EVERY, type Pace } from '../geom/pace';
 import type { Body } from '../geom/types';
 import {
@@ -19,6 +20,7 @@ import {
   uintBuilder,
   type ParseResult,
 } from './common';
+import { cutPolygons } from './polygon';
 
 const LF = 0x0a;
 const CR = 0x0d;
@@ -32,6 +34,8 @@ const O = 0x6f;
 export async function parseObj(bytes: Uint8Array, maxTriangles: number, pace: Pace): Promise<ParseResult> {
   const positions = floatBuilder();
   const indices = uintBuilder();
+  // Faces of four or more corners, as pairs (first triangle, corners): cut once the vertices are known.
+  const polygons = uintBuilder();
   const bad = new Set<number>(); // vertices with a non-finite coordinate, stored as 0
   let body = newBody('Body 1', 0, 0);
   const bodies: Body[] = [body];
@@ -70,7 +74,9 @@ export async function parseObj(bytes: Uint8Array, maxTriangles: number, pace: Pa
         positions.push(Number.isNaN(value) ? 0 : value);
       }
     } else if (keyword === F) {
-      // An n-gon is fanned from its first vertex, as its indices are read.
+      // A face of four or more corners is fanned from its first as its indices are read, which
+      // counts its triangles and holds its ring; an index may name a vertex not yet read, so it is
+      // cut at the end.
       let [count, first, previous] = [0, 0, 0];
       while (tokens.next()) {
         if (due()) await pace();
@@ -92,6 +98,10 @@ export async function parseObj(bytes: Uint8Array, maxTriangles: number, pace: Pa
         count++;
       }
       if (count < 3) throw parseFailed({ line });
+      if (count >= 4) {
+        polygons.push(triangles - (count - 2));
+        polygons.push(count);
+      }
     } else if (keyword === O) {
       // The rest of the line, trimmed: from the second token to the end of the last.
       let [from, to] = [-1, -1];
@@ -112,15 +122,18 @@ export async function parseObj(bytes: Uint8Array, maxTriangles: number, pace: Pa
   }
 
   if (maxIndex >= positions.length / 3) throw parseFailed({ line: maxIndexLine });
+  const finished = positions.finish();
   let nanDropped = 0;
   let kept = indices.finish();
+  // Before the triangles at a bad vertex are dropped, which moves the rest.
+  if (polygons.length > 0) await cutPolygons(kept, finished, polygons.finish(), bad, pace);
   if (bad.size > 0) {
     const filtered = dropTriangles(kept, bodies, bad);
     nanDropped = (kept.length - filtered.length) / 3;
     kept = filtered;
   }
   const nonEmpty = bodies.filter((b) => b.triCount > 0);
-  return { mesh: meshWithBodies(positions.finish(), kept, nonEmpty), bodies: nonEmpty, declaredUnit: null, scaleToMm: 1, nanDropped };
+  return { mesh: meshWithBodies(finished, kept, nonEmpty), bodies: nonEmpty, declaredUnit: null, scaleToMm: 1, nanDropped };
 }
 
 /** The offset of the first `byte` at or after `from`, or bytes.length. */

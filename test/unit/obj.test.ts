@@ -2,7 +2,7 @@ import { strToU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { LIMITS } from '../../src/io/limits';
 import { parseObj } from '../../src/io/obj';
-import { binOnPlate, bufferProblems, objFile, slab } from '../fixtures/gen';
+import { binOnPlate, bufferProblems, cutProblems, fanOf, lPrism, objFile, slab, solidOf } from '../fixtures/gen';
 
 const tick = async (): Promise<void> => {};
 const read = (text: string, maxTriangles = LIMITS.maxTriangles) => parseObj(strToU8(text), maxTriangles, tick);
@@ -36,6 +36,80 @@ describe('io/obj', () => {
     ['CR LF and comments', `# a comment\r\n${square.replaceAll('\n', '\r\n')}f 1 2 3 # first\r\n#f 2 3 4\r\n`, [0, 1, 2]],
   ])('reads %s', async (_, text, expected) => {
     expect([...(await read(text)).mesh.indices]).toEqual(expected);
+  });
+
+  describe('faces of four or more corners (io/polygon.ts)', () => {
+    // Area 3; from (2, 0) the fan lays a triangle across the notch.
+    const L = 'v 2 0 0\nv 2 1 0\nv 1 1 0\nv 1 2 0\nv 0 2 0\nv 0 0 0\n';
+    const RING = [0, 1, 2, 3, 4, 5];
+
+    it.each([
+      ['positive indices', `${L}f 1 2 3 4 5 6\n`],
+      ['negative indices', `${L}f -6 -5 -4 -3 -2 -1\n`],
+      ['indices of vertices not yet read', `f 1 2 3 4 5 6\n${L}`],
+      ['texture and normal references', `${L}f 1/1 2/2/2 3//3 4 5/5 6\n`],
+    ])('cuts the L written from (2, 0) inside the face: %s', async (_, text) => {
+      const { mesh, bodies, nanDropped } = await read(text);
+      expect(cutProblems(mesh.positions, RING, fanOf(RING))).not.toEqual([]);
+      expect(cutProblems(mesh.positions, RING, mesh.indices)).toEqual([]);
+      expect(bodies).toEqual([{ name: 'Body 1', triStart: 0, triCount: 4, solid: false, included: true }]);
+      expect(nanDropped).toBe(0);
+      expect(bufferProblems(mesh)).toEqual([]);
+    });
+
+    it('keeps the L written from (0, 0), whose fan is right', async () => {
+      expect([...(await read(`${L}f 6 1 2 3 4 5\n`)).mesh.indices]).toEqual(fanOf([5, 0, 1, 2, 3, 4]));
+    });
+
+    // Queued (TODO.md): two corners in a row at one position keep the whole face from a cut.
+    it.each([
+      ['the same vertex named twice in a row', `${L}f 1 2 3 4 4 5 6\n`, [0, 1, 2, 3, 3, 4, 5]],
+      ['two vertices at one position, one after the other', `${L.replace('v 1 2 0\n', 'v 1 2 0\nv 1 2 0\n')}f 1 2 3 4 5 6 7\n`, [0, 1, 2, 3, 4, 5, 6]],
+      ['its first corner named again to close it', `${L}f 1 2 3 4 5 6 1\n`, [0, 1, 2, 3, 4, 5, 0]],
+    ])('still fans the L from (2, 0) across its notch: %s', async (_, text, ring) => {
+      const { mesh } = await read(text);
+      // The fan's second triangle, (2, 0) (1, 1) (1, 2), lies across the notch.
+      expect([...mesh.indices]).toEqual(fanOf(ring));
+    });
+
+    it('cuts the L in the second of two bodies: both bodies\' triangles where they were', async () => {
+      const { mesh, bodies } = await read(`${L}f 6 1 2\nf 1 2 3 6\no B\nf 6 5 4\nf 1 2 3 4 5 6\nf 1 2 3\n`);
+      expect(bodies.map(({ name, triStart, triCount }) => ({ name, triStart, triCount }))).toEqual([
+        { name: 'Body 1', triStart: 0, triCount: 3 },
+        { name: 'B', triStart: 3, triCount: 6 },
+      ]);
+      expect([...(mesh.bodyOfTri ?? [])]).toEqual([0, 0, 0, 1, 1, 1, 1, 1, 1]);
+      // The triangles and the quad (its fan is right) as written; the L in its four slots.
+      expect([...mesh.indices.subarray(0, 12)]).toEqual([5, 0, 1, 0, 1, 2, 0, 2, 5, 5, 4, 3]);
+      expect(cutProblems(mesh.positions, RING, mesh.indices.subarray(12, 24))).toEqual([]);
+      expect([...mesh.indices.subarray(24)]).toEqual([0, 1, 2]);
+    });
+
+    it('keeps the fan of a face with a bad corner, and drops its triangles at that corner', async () => {
+      const { mesh, nanDropped, bodies } = await read(`${L.replace('v 1 2 0', 'v 1 nan 0')}f 1 2 3 4 5 6\n`);
+      expect([...mesh.indices]).toEqual([0, 1, 2, 0, 4, 5]);
+      expect(nanDropped).toBe(2);
+      expect(bodies).toMatchObject([{ triStart: 0, triCount: 2 }]);
+    });
+
+    it('reads an L-shaped prism of polygons as one closed solid, every cap triangle facing as its cap', async () => {
+      const { vertices, faces } = lPrism(5);
+      const text = [...vertices.map((v) => `v ${v.join(' ')}`), ...faces.map((f) => `f ${f.map((v) => v + 1).join(' ')}`), ''].join('\n');
+      const { mesh } = await read(text);
+      expect(mesh.indices.length).toBe(3 * 20);
+      const solid = await solidOf(mesh);
+      expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+      expect(solid.volume).toBeCloseTo(15, 6);
+      // The volume alone is the same with the wrong fan. Twice each cap triangle's area along z: the top cap's four, then the bottom's.
+      const twice = Array.from({ length: 8 }, (_, t) => {
+        const [a, b, c] = [0, 1, 2].map((k) => 3 * (mesh.indices[3 * t + k] ?? 0)) as [number, number, number];
+        const at = (i: number): number => mesh.positions[i] ?? 0;
+        return (at(b) - at(a)) * (at(c + 1) - at(a + 1)) - (at(b + 1) - at(a + 1)) * (at(c) - at(a));
+      });
+      expect(twice.slice(0, 4).every((area) => area > 0)).toBe(true);
+      expect(twice.slice(4).every((area) => area < 0)).toBe(true);
+      expect(twice.reduce((sum, area) => sum + Math.abs(area), 0)).toBe(12);
+    });
   });
 
   it('starts a body at each o that follows a triangle, else renames the current one; g neither starts nor names a body', async () => {
@@ -143,13 +217,14 @@ describe('io/obj', () => {
   });
 
   it('awaits pace in a face line by the indices it reads', async () => {
-    // 5,001 lines and 5,000 indices: a pace at each 1,024th of the 10,001.
+    // 5,001 lines and 5,000 indices: a pace at each 1,024th of the 10,001. Then the face's own pass (io/polygon.ts):
+    // its 5,000 corners, all at one point, are read and its fan kept: units 0 and 4,096.
     const text = 'v 0 0 0\n'.repeat(5000) + `f ${Array.from({ length: 5000 }, (_, i) => i + 1).join(' ')}\n`;
     let paces = 0;
     const { mesh } = await parseObj(strToU8(text), LIMITS.maxTriangles, async () => {
       paces++;
     });
     expect(mesh.indices.length).toBe(3 * 4998);
-    expect(paces).toBe(10);
+    expect(paces).toBe(12);
   });
 });

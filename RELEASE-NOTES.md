@@ -11,6 +11,13 @@
   fit, for instance in an older Chrome on a large machine. Where the browser reports the most it can (24 GB or more),
   or nothing at all (Firefox, Safari), skadify asks instead: it says about how much memory the file may need and that
   the browser may close the tab without a message if the device has less, and opens the file if you choose to.
+- **Your part**: an OBJ or PLY face with four or more corners and an inward corner (an L, an arrowhead) is now cut
+  into triangles that stay inside the face. Before, every such face was cut from its first corner, which could lay a
+  triangle across the notch. A face that is cut right from its first corner is read exactly as before. A face skadify
+  cannot cut (it has no area, or has two corners in a row at one position) is still cut from its first corner, and
+  skadify does not yet say so. A face that crosses itself may be cut differently from before, and is not read right
+  either way. A single face with tens of thousands of corners can take about 20 seconds, and a larger one much
+  longer; Cancel works where Cancel is shown.
 - **Board thickness** (SKÅDIS): for a board that is not the usual 5 mm, set its thickness, from 3 to 6 mm, under
   "Hooks too tight or loose" on the download card, below Spacing. The hooks are built to reach that far behind the
   board, and the fit test downloaded there is built for it too. The value you type or slide to is used only when you

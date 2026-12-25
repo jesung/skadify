@@ -374,6 +374,23 @@ export function gridCube(n: number, size = 100): TriMesh {
   return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
 }
 
+/**
+ * The PLY elements of `gridCube(n)` with each cell's two triangles as one quad: 6n² quads (uchar count,
+ * int indices) on 6n² + 2 vertices (float x, y, z).
+ */
+export function gridCubeQuads(n: number, size = 100): PlyElement[] {
+  const { positions, indices } = gridCube(n, size);
+  const vertices: PlyRow[] = [];
+  for (let i = 0; i < positions.length; i += 3) vertices.push([positions[i] ?? 0, positions[i + 1] ?? 0, positions[i + 2] ?? 0]);
+  const quads: PlyRow[] = [];
+  // A cell is (a, b, c), (a, c, d).
+  for (let i = 0; i < indices.length; i += 6) quads.push([[indices[i] ?? 0, indices[i + 1] ?? 0, indices[i + 2] ?? 0, indices[i + 5] ?? 0]]);
+  return [
+    { name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows: vertices },
+    { name: 'face', properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: quads },
+  ];
+}
+
 /** Two 10 mm cubes as one mesh sharing the edge x = y = 10, z ∈ [0, 10]: manifold-3d accepts it as solid. */
 export function edgeSharingCubes(): TriMesh {
   return merged(join(translated(gridCube(1, 10), [5, 5, 5]), translated(gridCube(1, 10), [15, 15, 5])));
@@ -411,6 +428,70 @@ export function bufferProblems(mesh: TriMesh): string[] {
   return Object.entries(mesh)
     .filter(([, array]: [string, ArrayBufferView]) => array.byteOffset !== 0 || array.buffer.byteLength !== array.byteLength)
     .map(([name]) => name);
+}
+
+/** The indices of the faces `rings`, each fanned from its first corner as the readers write it. */
+export function fanOf(...rings: number[][]): number[] {
+  return rings.flatMap((ring) => ring.slice(2).flatMap((corner, k) => [ring[0] ?? 0, ring[k + 1] ?? 0, corner]));
+}
+
+/**
+ * What keeps `triangles` (a flat index list) from being a right cut of the face `ring`: corners − 2 triangles, each
+ * of three of the ring's corners in its cyclic order, each of area > 0 in the face's sense and with its centroid
+ * inside the face, their areas summing to the face's. Empty for a right cut. The ring names no vertex twice.
+ */
+export function cutProblems(positions: ArrayLike<number>, ring: number[], triangles: ArrayLike<number>): string[] {
+  const n = ring.length;
+  const problems: string[] = [];
+  if (triangles.length !== 3 * (n - 2)) problems.push(`${triangles.length / 3} triangles for ${n} corners`);
+  const point = (v: number): Vec3 => [positions[3 * v] ?? 0, positions[3 * v + 1] ?? 0, positions[3 * v + 2] ?? 0];
+  // Twice the area of a, b, c, as a vector.
+  const cross = (a: Vec3, b: Vec3, c: Vec3): Vec3 => [
+    (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+    (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+  ];
+  const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  // Twice the face's area, as a vector: the fan's sum, whatever its triangles' signs.
+  const normal: Vec3 = [0, 0, 0];
+  for (let k = 2; k < n; k++) cross(point(ring[0] ?? 0), point(ring[k - 1] ?? 0), point(ring[k] ?? 0)).forEach((c, i) => (normal[i as 0 | 1 | 2] += c));
+  const drop = [0, 1, 2].reduce((best, k) => (Math.abs(normal[k as 0 | 1 | 2]) > Math.abs(normal[best as 0 | 1 | 2]) ? k : best), 0);
+  const [u, v] = [(drop + 1) % 3, (drop + 2) % 3] as [0 | 1 | 2, 0 | 1 | 2];
+  const at = new Map(ring.map((vertex, k) => [vertex, k]));
+  let sum = 0;
+  for (let t = 0; t + 2 < triangles.length; t += 3) {
+    const corners = [triangles[t] ?? 0, triangles[t + 1] ?? 0, triangles[t + 2] ?? 0];
+    const name = corners.join(' ');
+    const [i, j, k] = corners.map((corner) => at.get(corner) ?? -1) as [number, number, number];
+    if (i < 0 || j < 0 || k < 0) problems.push(`${name}: not of the ring`);
+    else if (!((i < j && j < k) || (j < k && k < i) || (k < i && i < j))) problems.push(`${name}: not in the ring's order`);
+    const [a, b, c] = corners.map(point) as [Vec3, Vec3, Vec3];
+    const area = dot(cross(a, b, c), normal);
+    if (!(area > 0)) problems.push(`${name}: no area the face's way`);
+    sum += area;
+    // The centroid against the ring, both along the dropped axis: an even-odd count of the edges a ray crosses.
+    const [x, y] = [(a[u] + b[u] + c[u]) / 3, (a[v] + b[v] + c[v]) / 3];
+    let inside = false;
+    for (let e = 0; e < n; e++) {
+      const [p, q] = [point(ring[e] ?? 0), point(ring[(e + 1) % n] ?? 0)];
+      if (p[v] > y !== q[v] > y && x < p[u] + ((y - p[v]) * (q[u] - p[u])) / (q[v] - p[v])) inside = !inside;
+    }
+    if (!inside) problems.push(`${name}: centroid outside the face`);
+  }
+  const whole = dot(normal, normal);
+  if (!(Math.abs(sum - whole) <= 1e-9 * whole)) problems.push(`areas sum to ${sum / Math.sqrt(whole) / 2}, the face has ${Math.sqrt(whole) / 2}`);
+  return problems;
+}
+
+/**
+ * An L-shaped prism of area 3 and height `depth`, as polygons: its two caps (six corners each, both written from
+ * (2, 0), where a fan lays a triangle across the notch), the top one first, then its six side quads; all outward.
+ */
+export function lPrism(depth: number): { vertices: number[][]; faces: number[][] } {
+  const outline = [[2, 0], [2, 1], [1, 1], [1, 2], [0, 2], [0, 0]];
+  const vertices = [0, depth].flatMap((z) => outline.map(([x = 0, y = 0]) => [x, y, z]));
+  const sides = outline.map((_, i) => [i, (i + 1) % 6, 6 + ((i + 1) % 6), 6 + i]);
+  return { vertices, faces: [[6, 7, 8, 9, 10, 11], [0, 5, 4, 3, 2, 1], ...sides] };
 }
 
 /** 1000 bytes that are no known format: byte i is (i · 151 + 7) & 0xff. */
