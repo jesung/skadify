@@ -82,6 +82,9 @@ test('C on Skadis gives 4.5 mm, is saved per board with its day, and comes back 
   // What a fit test is, in one sentence (owner's review, 2026-12-17: "Make it clear what it is"); no details here.
   await expect(page.getByTestId('panel-fit').getByTestId('fit-test-what')).toHaveText('A fit test is a few small test pieces. Print them once to find how tight hooks should be for your board and printer.');
   await expect(page.getByTestId('panel-fit')).not.toContainText(/The file holds|print on supports|notch/);
+  // The three words stand in the order of the hook width, rising left to right as Adjust's slider runs (owner,
+  // 2026-12-25: "flipped backwards compared to the mm value"): Loose is the narrowest hook.
+  await expect(page.getByTestId('fit-words').locator('label')).toHaveText(['Loose', 'Normal', 'Snug']);
   await expectTargets(page, phone, [
     page.getByTestId('fit-words').getByText('Snug', { exact: true }),
     page.getByTestId('fit-primary'),

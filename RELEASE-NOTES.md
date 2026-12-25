@@ -40,6 +40,9 @@
   thick. “Don’t ask me again on this device” turns that question off until you change the thickness or press Forget.
   The fit test on the fit-test page is still for a 5 mm board.
   Checked by geometry only; no hook has been printed for a board that is not 5 mm.
+- **Fit**: on a SKADIS board the three fit choices now read Loose, Normal, Snug, in the order of the hook width
+  beside them (4.5, 4.6, 4.7 mm), as the Hook width slider already ran. Slot boards keep Snug, Normal, Loose, the
+  order of their Slot fit percent.
 
 ## 1.0.0
 

@@ -197,7 +197,9 @@ export function FitStep({
     <Panel step="fit" shown={shown} question={fitQuestion(slots)} help={FIT_HELP} primary={primary}>
       <fieldset class="segmented fit-words" data-testid="fit-words">
         <legend>{FIT_WORDS_LEGEND}</legend>
-        {FIT_WORDS.map((w: FitName) => (
+        {/* In the order of the number beside them, rising left to right, as Adjust's slider runs: a Skadis hook's
+            width rises from Loose to Snug; a Slot fit's percent rises from Snug to Loose. */}
+        {(slots ? FIT_WORDS : [...FIT_WORDS].reverse()).map((w: FitName) => (
           <label key={w} class="segment">
             <input type="radio" name="fit-word" value={w} checked={word === w} autocomplete="off" data-testid={`fit-word-${w}`} onChange={() => onValue(valueOfWord(board, w))} />
             <span>{FIT_WORD[w]}</span>
