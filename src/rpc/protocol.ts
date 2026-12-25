@@ -1,6 +1,6 @@
 // Messages between the main thread and a worker, the ops each worker serves, and the error
 // type that crosses between them (DESIGN §4.4, §4.5).
-import type { BackCandidate, ModelData, MountContext, Plane, TriMesh, Unit, UpCandidate, Vec3 } from '../geom/types';
+import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, TriMesh, Unit, UpCandidate, Vec3 } from '../geom/types';
 import type { Placement, PlaceRequest, SuggestResult } from '../systems/types';
 import type { BuildRequest, BuildSummary } from '../build/apply';
 import type { CouponRequest } from '../build/coupon';
@@ -16,7 +16,7 @@ export type ErrorCode =
   | 'cancelled' | 'unsupported-format' | 'f3d-archive' | 'compressed-glb' | 'parse-failed' | 'empty-model'
   | 'too-large' | 'out-of-memory' | 'cad-import-failed' | 'threemf-required-extension'
   | 'not-solid' | 'boolean-failed' | 'connector-detached' | 'no-back-face' | 'no-valid-placement'
-  | 'wasm-init-failed' | 'internal';
+  | 'removal-failed' | 'wasm-init-failed' | 'internal';
 
 export interface AppErrorJSON {
   code: ErrorCode;
@@ -88,10 +88,48 @@ export interface FrameRef {
   upM: Vec3;
 }
 
-/** What build.preview returns: every piece of the placement, seated, in M. `removed` is L8's. */
+/**
+ * What build.preview returns: every piece of the placement, seated, in M. `removed` stays null: removing the
+ * connectors a part already has is a session op (build.removal previews it, session.removeMount does it; §8.3).
+ */
 export interface PreviewResult {
   connectors: TriMesh;
   removed: null;
+}
+
+/**
+ * Why a cut is refused (§8.3): nothing sticks out of the surface; a body the cut crosses has gaps; the cut would go
+ * through the part itself; it would leave a body in separate pieces; it would take a whole body.
+ */
+export type RemovalBlock = 'nothing' | 'not-solid' | 'too-much' | 'splits' | 'removes-body';
+
+/**
+ * What build.removal returns (§8.3): the solid a cut at `plane` would take off, in M, the number of pieces it is in
+ * and how far they stand out of the plane (mm); or why the cut is refused, with `removed` null and `pieces` 0.
+ */
+export interface RemovalPreview {
+  plane: Plane;
+  removed: TriMesh | null;
+  pieces: number;
+  depth: number;
+  blocked: RemovalBlock | null;
+}
+
+/**
+ * What analyze.mounts returns (§8.1): the wall a part's own Skadis-style connectors stand on, found without being
+ * shown. Only a finding: nothing is cut or selected by it, and the preview (build.removal) stays the cut's own count.
+ */
+export interface FoundMount {
+  /** The wall, as analyze.surfaceAt fits it: the plane the card previews and cuts at. */
+  surface: MarkedSurface;
+  /** `sure` is said as a statement, `maybe` as a hedged sentence (§8.1's evidence table). */
+  tier: 'sure' | 'maybe';
+  /** The evidence table's value: 0.90, 0.80, 0.75 or 0.60. */
+  confidence: number;
+  /** Pieces of slot width that sit together on one Skadis lattice. */
+  matched: number;
+  /** Other pieces standing on the same wall. A cut there takes them too. */
+  others: number;
 }
 
 /** What export.encode makes of the build `build` describes, on the session's mount, which must be `frame`'s (§10). */
@@ -150,6 +188,16 @@ export interface GeomOps {
   'pick.ray': (a: { originM: Vec3; dirM: Vec3 }) => PickHit | null;
   /** The back-face candidate of picked triangle `tri` (§6.6): its normal's support plane, scored. Changes nothing. */
   'analyze.planeAt': (a: { tri: number; pointM: Vec3 }) => BackCandidate;
+  /** The flat surfaces of the included bodies with something sticking out of them, likeliest first (§8.3). Changes nothing. */
+  'analyze.surfaces': (a: Record<string, never>) => MarkedSurface[];
+  /** The flat surface picked triangle `tri` lies on (§8.3); null when it lies on none. Changes nothing. */
+  'analyze.surfaceAt': (a: { tri: number }) => MarkedSurface | null;
+  /** The wall the included bodies' own Skadis-style connectors stand on (§8.1); null when none is found. Changes nothing. */
+  'analyze.mounts': (a: Record<string, never>) => FoundMount | null;
+  /** What a cut at `plane` would take off the included bodies, or why it is refused (§8.3). Changes nothing. */
+  'build.removal': (a: { plane: Plane }) => RemovalPreview;
+  /** Cuts off what stands past `plane` and replaces the session's model with the result (§8.3). */
+  'session.removeMount': (a: { plane: Plane }) => ModelData;
   'probe.network': (a: Record<string, never>) => { fetchBlocked: boolean };
   'smoke.manifold': (a: Record<string, never>) => { volume: number };
 }

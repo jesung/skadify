@@ -7,6 +7,7 @@ import { ALLOWED_KEYS, REMEMBER_OFF, SETTINGS_KEY, today } from '../src/app/sett
 import { binaryStl, binOnPlate, box, tray } from '../test/fixtures/gen.ts';
 import { sampleBinFile } from '../test/fixtures/sampleBin.ts';
 import { answerUse, built, cardReady, dropFile, dropLargeStl, dropTo, engineReady, holdableWorker, inDrawer, looksGood, openFit, openGuided, openHandPlacement, openModelDrawer, openSideList, pickBoardCard, workspace, seated, toDownload, viewerReady } from './helpers.ts';
+import { pointOnPart } from './flowA/context.ts';
 
 const ready = async (page: Page, id: string, timeout = 60_000): Promise<void> => {
   await expect(page.getByTestId(id)).toBeEnabled({ timeout });
@@ -1229,7 +1230,7 @@ test('the pose is never confirmed unseen: Looks good! waits for the example of t
   await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
 });
 
-test('too small to hold on: the seat card says no hooks fit, Looks good! waits, and a turn or another side is offered @phone', async ({ page }) => {
+test('too small to hold on: the seat card says no hooks fit, Looks good! waits, and a turn or another side is offered @phone', async ({ page }, info) => {
   await openGuided(page);
   await viewerReady(page);
   await pickBoardCard(page);
@@ -1253,6 +1254,22 @@ test('too small to hold on: the seat card says no hooks fit, Looks good! waits, 
   await expect(page.getByTestId('viewer-canvas')).toHaveAttribute('data-camera-up', '-1,0,0');
   await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 20_000 });
   await expect(help).toHaveText(NO_HOOKS);
+  await expect(page.getByTestId('g-seat-good')).toBeDisabled();
+  // Another side, by a click on the part, as the card's title asks: the view takes it on this card without "No, this
+  // isn't right" first. The side under the pointer is not the one on the board (that one faces away), so the pick is
+  // another side; no hook fits any side of a part this small, so the card still asks.
+  const face = page.getByTestId('mount-face');
+  const before = (await face.textContent()) ?? '';
+  expect(before).toMatch(/^Back: /);
+  await expect(page.getByTestId('mount-confidence')).toHaveText('Found automatically', { useInnerText: false });
+  const [px, py] = await pointOnPart(page);
+  await (info.project.name === 'phone' ? page.touchscreen.tap(px, py) : page.mouse.click(px, py));
+  await expect(face).not.toHaveText(before, { useInnerText: false, timeout: 30_000 });
+  await expect(page.getByTestId('mount-confidence')).toHaveText('Chosen by you', { useInnerText: false });
+  await expect(page.locator('[data-testid^="side-option-"][aria-selected="true"]')).toHaveCount(1);
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 20_000 });
+  await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText('Click the side that goes on the board');
+  await expect(help).toHaveText(NO_HOOKS, { timeout: 20_000 });
   await expect(page.getByTestId('g-seat-good')).toBeDisabled();
   // Another side, from the list: the click is the answer and comes back to the seat card, which answers for it.
   await page.getByTestId('g-side-list').click();
@@ -1302,15 +1319,19 @@ test('a bar that covers more of the view: the seat card frames the top edge and 
   const canvas = page.getByTestId('viewer-canvas');
   const before = Number(await canvas.getAttribute('data-must-see-bottom'));
   // The backing plate sits about half way down the view. A bar grown to cover the view from 45 % down (a larger text
-  // size, a longer wording) would lie over it: the next framing, after a turn, moves the camera instead.
+  // size, a longer wording) would lie over it: the next framing, after a turn, moves the camera instead. The bar is
+  // grown once the detour is open, whose bar it is that the turn is framed above: on a phone that bar is rows of links
+  // taller than the seat card's (two since the link to the card that removes old connectors), and grown before them
+  // it would cover more than the view can be framed above at all (MAX_BAND). The bar at that limit is the test's end.
   expect(before).toBeGreaterThan(0.45);
+  await page.getByTestId('g-seat-no').click();
+  await expect(page.getByTestId('g-rotate-ccw')).toBeVisible();
   await page.locator('.g-bar').evaluate((bar) => {
     const view = document.querySelector('[data-testid="viewer-canvas"]')?.getBoundingClientRect();
     if (!view) throw new Error('no view');
     const grow = bar.getBoundingClientRect().top - (view.top + 0.45 * view.height);
     (bar as HTMLElement).style.paddingTop = `${grow}px`;
   });
-  await page.getByTestId('g-seat-no').click();
   await page.getByTestId('g-rotate-ccw').click();
   await exampleDrawn(page);
   await clearOfBar(page);
@@ -1320,6 +1341,23 @@ test('a bar that covers more of the view: the seat card frames the top edge and 
   await clearOfBar(page);
   expect(Number(await canvas.getAttribute('data-must-see-bottom'))).toBeLessThan(0.45);
   await expect(canvas).toHaveAttribute('data-camera-side', 'front');
+  // The most the view is framed above: a bar from 40 % down (MAX_BAND, 60 % covered), which is what this bar came to
+  // on a phone while the detour had one row of links, grown before it was opened. Still clear after a turn.
+  await page.locator('.g-bar').evaluate((bar) => {
+    const view = document.querySelector('[data-testid="viewer-canvas"]')?.getBoundingClientRect();
+    if (!view) throw new Error('no view');
+    const grow = bar.getBoundingClientRect().top - (view.top + 0.4 * view.height);
+    (bar as HTMLElement).style.paddingTop = `${parseFloat(getComputedStyle(bar).paddingTop) + grow}px`;
+  });
+  await page.getByTestId('g-rotate-ccw').click();
+  await exampleDrawn(page);
+  await clearOfBar(page);
+  const barTop = await page.locator('.g-bar').evaluate((bar) => {
+    const view = document.querySelector('[data-testid="viewer-canvas"]')?.getBoundingClientRect();
+    return view ? (bar.getBoundingClientRect().top - view.top) / view.height : NaN;
+  });
+  expect(barTop).toBeCloseTo(0.4, 2);
+  expect(Number(await canvas.getAttribute('data-must-see-bottom'))).toBeLessThan(0.4);
 });
 
 // ── The side changed once the part is laid out (GF1: in place of Side's Change from the review). ──

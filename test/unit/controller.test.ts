@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { Controller, FRAME_CHANGED, type GeomClient } from '../../src/app/controller';
-import { createStore, initialState, type AppState, type Phase, type Store } from '../../src/app/store';
+import { createStore, initialState, type AppState, type Phase, type RemovalState, type Store } from '../../src/app/store';
+import { preferCut } from '../../src/analysis/backFace';
 import { frameOf } from '../../src/analysis/mountFrame';
+import { choiceParams } from '../../src/app/slotFit';
 import type { BackCandidate, ModelData, MountContext, Unit, UpCandidate, Vec2, Vec3 } from '../../src/geom/types';
 import type { Suggestion, SuggestResult } from '../../src/systems/types';
 import { cross } from '../../src/geom/vec';
 import { LIMITS } from '../../src/io/limits';
 import { RpcClient, type CallOptions, type ReplayCall, type WorkerLike } from '../../src/rpc/client';
-import { AppError, type FrameRef, type GeomOps, type OpArgs, type OpName, type OpResult, type PreviewResult, type Req, type Res } from '../../src/rpc/protocol';
+import { AppError, type BackResult, type FrameRef, type GeomOps, type OpArgs, type OpName, type OpResult, type PreviewResult, type Req, type Res } from '../../src/rpc/protocol';
 import { serve, type ServerPort } from '../../src/rpc/server';
 import type { BuildSummary } from '../../src/build/apply';
 import { createSettingsStore, SETTINGS_KEY, today, type StorageLike } from '../../src/app/settings';
@@ -123,6 +125,16 @@ const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve
 
 const cancelled = (): AppError => new AppError('cancelled', 'Cancelled.');
 const withModel = (model: ModelData): AppState => ({ ...initialState, phase: 'ready', model, fileName: 'good.stl' });
+/** A load's click closes the card that removes old connectors, whatever the store held: `removal` is null from then on. */
+const CARD_CLOSED = { removal: null } as const;
+/** The marking card open, as the later steps' chunk writes it (§8.2): the controller only ever sets it to null. */
+const CARD: RemovalState = { surfaces: [], picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: null, failed: null };
+/** A model update of kind 'part', as the chunk asks for one: its call is `client`'s next session.removeMount. */
+const partUpdate = (controller: Controller, client: GeomClient): Promise<void> =>
+  controller.modelHost().replace(() => async (options) => {
+    const result = await client.call('session.removeMount', { plane: { n: [0, -1, 0], d: 10 } }, options);
+    return () => result;
+  });
 
 describe('app/controller', () => {
   it('loads a file: empty, loading, ready', async () => {
@@ -152,6 +164,8 @@ describe('app/controller', () => {
     // The analysis follows in the same store update: busy never passes through null (§4.6).
     expect(store.get()).toEqual({
       ...initialState,
+      ...CARD_CLOSED,
+      restore: null,
       phase: 'ready',
       busy: { stage: 'candidates', frac: null },
       error: null,
@@ -335,7 +349,7 @@ describe('app/controller', () => {
     expect(client.nth(0).options.signal?.aborted).toBe(true);
     client.nth(0).reject(cancelled());
     await done;
-    expect(store.get()).toEqual(initialState);
+    expect(store.get()).toEqual({ ...initialState, ...CARD_CLOSED });
   });
 
   it('returns to the model loaded before when the user cancels', async () => {
@@ -347,7 +361,7 @@ describe('app/controller', () => {
     expect(client.nth(0).options.signal?.aborted).toBe(true);
     client.nth(0).reject(cancelled());
     await done;
-    expect(store.get()).toEqual(withModel(good));
+    expect(store.get()).toEqual({ ...withModel(good), ...CARD_CLOSED });
     expect(client.calls).toHaveLength(1);
   });
 
@@ -380,7 +394,7 @@ describe('app/controller', () => {
     await done;
     expect(store.get().phase).toBe('error');
     controller.dismissError();
-    expect(store.get()).toEqual(withModel(good));
+    expect(store.get()).toEqual({ ...withModel(good), ...CARD_CLOSED });
     expect(store.get().model).toBe(good);
   });
 
@@ -391,7 +405,7 @@ describe('app/controller', () => {
     client.nth(0).reject(new AppError('unsupported-format', 'This file type is not supported.'));
     await done;
     controller.dismissError();
-    expect(store.get()).toEqual(initialState);
+    expect(store.get()).toEqual({ ...initialState, ...CARD_CLOSED });
   });
 
   it('dismissing has no effect while a load is in flight', async () => {
@@ -663,6 +677,25 @@ class FakeGeomWorker implements WorkerLike {
       'analyze.planeAt': async () => {
         if (!this.session) throw new AppError('internal', 'No model is loaded.');
         return { ...candidateOf(42), source: 'picked', plane: { n: [1, 0, 0], d: 1 } };
+      },
+      // The removal ops (§8.3) are called from app/oldMount.ts only (tested in oldMount.test.ts): the controller sends
+      // none of them, and no test here opens the card.
+      'analyze.surfaces': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
+      'analyze.surfaceAt': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
+      'build.removal': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
+      // Finding a part's own connectors (§8.1) is never the controller's call: the steps chunk asks the client for it
+      // (app/foundMount.ts; foundMount.test).
+      'analyze.mounts': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
+      'session.removeMount': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
       },
       'probe.network': () => ({ fetchBlocked: true }),
       'smoke.manifold': async () => {
@@ -1258,6 +1291,244 @@ describe('app/controller on the real client: the analysis', () => {
     expect(worker().analysed).toEqual(['M0 mm 1']);
     expect(store.get().back).toMatchObject({ confidence: 1, candidates: [{ contactArea: 0 }] });
     expect(busy).not.toContain('update');
+  });
+});
+
+// After a removal the worker puts the side the old connectors were cut off first, marked `cut` (§6.6). The analysis
+// asks whether hooks fit it before it writes anything, and takes it back when none does.
+describe('app/controller: the analysis and the side old connectors were cut off (§6.6)', () => {
+  const [NY, NZ]: [Vec3, Vec3] = [[0, -1, 0], [0, 0, -1]];
+  const sideOf = (n: Vec3, d: number, area: number): BackCandidate => ({ ...candidateOf(area), plane: { n, d } });
+  /** Four sides as the analysis ranks them: the two large faces, the wall the connectors stood on, its opposite. */
+  const OWN: BackResult = { candidates: [sideOf(NZ, 20, 8000), sideOf([0, 0, 1], 20, 8000), sideOf(NY, 10, 4000), sideOf([0, 1, 0], 70, 4000)], confidence: 0.4 };
+  const CUT2 = preferCut(OWN, { n: NY, d: 10 });
+  const CUT0 = preferCut(OWN, { n: NZ, d: 20 });
+  const upsOf = (n: Vec3) => ({ candidates: [upCandidateOf(n)], confidence: 1 });
+  const NO_UP = { candidates: [], confidence: 0 };
+
+  /** A model in the store, the analysis started and analyze.back answered `result`; every state the store takes. */
+  async function analysing(result: BackResult) {
+    const s = setup(withModel(fakeModel()));
+    const states: AppState[] = [];
+    s.store.subscribe((state) => states.push(state));
+    void s.controller.retry();
+    await flush();
+    expect(s.client.calls.map((c) => c.op)).toEqual(['analyze.back']);
+    s.client.nth(0).resolve(result);
+    await flush();
+    const ops = (): string[] => s.client.calls.map((c) => c.op);
+    /** Calls `k` and `k + 1` are analyze.up and session.setFrame of the side with normal `n`: both answered. */
+    const seat = async (k: number, n: Vec3): Promise<MountContext> => {
+      expect(s.client.nth(k)).toMatchObject({ op: 'analyze.up', args: { plane: { n } } });
+      expect(s.client.nth(k).options.signal).toBe(s.client.nth(0).options.signal);
+      s.client.nth(k).resolve(upsOf(n));
+      await flush();
+      const upM = upCandidateOf(n).u;
+      expect(s.client.nth(k + 1)).toMatchObject({ op: 'session.setFrame', args: { plane: { n }, upM, pad: null } });
+      const mount = mountOf(n, upM);
+      s.client.nth(k + 1).resolve(mount);
+      await flush();
+      return mount;
+    };
+    /** The states that carry anything of the analysis. */
+    const written = (): AppState[] => states.filter((state) => state.back !== null || state.up !== null || state.mount !== null);
+    return { ...s, states, ops, seat, written };
+  }
+  const suggestArgs = (state: AppState, mount: MountContext) => ({
+    systemId: state.choice.system,
+    connectorId: state.choice.connector,
+    attach: state.choice.attach,
+    params: choiceParams(state.choice),
+    frame: { plane: mount.frame.planeM, upM: mount.frame.upM },
+  });
+  /** The seat card's own question, asked by the test as ui/Guided.tsx asks it: one place.suggest, on `mount`'s frame. */
+  async function thenTheExample({ store, client, controller }: Awaited<ReturnType<typeof analysing>>, mount: MountContext): Promise<void> {
+    const before = client.calls.length;
+    const back = store.get().back;
+    const done = controller.exampleFor();
+    await flush();
+    expect(client.calls.slice(before).map((c) => c.op)).toEqual(['place.suggest']);
+    expect(client.nth(before).args).toEqual(suggestArgs(store.get(), mount));
+    client.nth(before).resolve(suggestResultOf(0));
+    await done;
+    expect(controller.example()).toMatchObject({ status: 'ready', mount });
+    // A second call sends nothing, and a board changed afterwards asks for no analysis: the side stands.
+    await controller.exampleFor();
+    expect(client.calls).toHaveLength(before + 1);
+    void controller.setChoice({ system: 'multiboard' });
+    await flush();
+    expect(client.calls.slice(before + 1).map((c) => c.op).filter((op) => op !== 'place.suggest')).toEqual([]);
+    expect(client.calls.map((c) => c.op).filter((op) => op === 'analyze.back')).toHaveLength(1);
+    expect(store.get().back).toBe(back);
+  }
+
+  it('the analysis keeps the cut side when hooks fit it and takes it back when none does, in one write', async () => {
+    expect(CUT2.candidates.map((c) => [c.plane.n, c.cut])).toEqual([[NY, 2], [NZ, undefined], [[0, 0, 1], undefined], [[0, 1, 0], undefined]]);
+    expect(CUT0.candidates.map((c) => c.cut)).toEqual([0, undefined, undefined, undefined]);
+
+    // 1. A cut side that a hook fits is kept: one question more, then the one write.
+    {
+      const s = await analysing(CUT2);
+      const mount = await s.seat(1, NY);
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'session.setFrame', 'place.suggest']);
+      expect(s.client.nth(3).args).toEqual(suggestArgs(s.store.get(), mount));
+      expect(s.client.nth(3).options.signal).toBe(s.client.nth(0).options.signal);
+      // Nothing is written while the side is in doubt, and the strip stays on its last stage.
+      expect(s.written()).toEqual([]);
+      expect(s.store.get().busy).toEqual({ stage: 'frame', frac: null });
+      s.client.nth(3).resolve(suggestResultOf(3));
+      await flush();
+      expect(s.ops()).toHaveLength(4);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get()).toMatchObject({ phase: 'ready', busy: null, back: { candidates: CUT2.candidates, confidence: 0.4, chosen: 0, picked: null, confirmed: false }, up: { ...upsOf(NY), chosen: 0, rollDeg: 0 }, place: null });
+      expect(s.store.get().back?.candidates[0]).toMatchObject({ cut: 2, plane: { n: NY, d: 10 } });
+      expect(s.store.get().mount).toBe(mount);
+      expect(s.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', 'frame', null]);
+      await thenTheExample(s, mount);
+    }
+
+    // 2. No hook fits it: the analysis's own first side is seated instead, and only that is written.
+    {
+      const s = await analysing(CUT2);
+      const cutMount = await s.seat(1, NY);
+      s.client.nth(3).resolve(suggestResultOf(0));
+      await flush();
+      expect(s.written()).toEqual([]);
+      const mount = await s.seat(4, NZ);
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'session.setFrame', 'place.suggest', 'analyze.up', 'session.setFrame']);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get()).toMatchObject({ phase: 'ready', busy: null, back: { ...OWN, chosen: 0, picked: null, confirmed: false }, up: { ...upsOf(NZ), chosen: 0, rollDeg: 0 }, place: null });
+      expect(s.store.get().back?.candidates).toEqual(OWN.candidates);
+      expect(s.store.get().back?.candidates.some((c) => c.cut !== undefined)).toBe(false);
+      expect(s.store.get().mount).toBe(mount);
+      // No state ever held the cut side's mount, and the strip never stepped back from its last stage.
+      expect(s.states.some((state) => state.mount === cutMount)).toBe(false);
+      expect(s.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', 'frame', null]);
+      await thenTheExample(s, mount);
+    }
+
+    // 3. A side that was first anyway (`cut: 0`) with no hook fitting: only the mark goes; its seat stands.
+    {
+      const s = await analysing(CUT0);
+      const mount = await s.seat(1, NZ);
+      s.client.nth(3).resolve(suggestResultOf(0));
+      await flush();
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'session.setFrame', 'place.suggest']);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get().back?.candidates).toEqual(OWN.candidates);
+      expect(s.store.get()).toMatchObject({ busy: null, up: { ...upsOf(NZ), chosen: 0, rollDeg: 0 } });
+      expect(s.store.get().mount).toBe(mount);
+      // With a hook fitting, the mark stays: the card says why this side.
+      const kept = await analysing(CUT0);
+      await kept.seat(1, NZ);
+      kept.client.nth(3).resolve(suggestResultOf(1));
+      await flush();
+      expect(kept.store.get().back?.candidates[0]?.cut).toBe(0);
+    }
+
+    // 4. No cut side: the analysis asks nothing of the board.
+    {
+      const s = await analysing(OWN);
+      const mount = await s.seat(1, NZ);
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'session.setFrame']);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get().back?.candidates).toBe(OWN.candidates);
+      expect(s.store.get().mount).toBe(mount);
+    }
+
+    // 5. An abort while the question is out, and one while the second frame is out: nothing of the analysis is
+    // written, whether the worker stops or finishes the call it was in.
+    for (const finish of [false, true]) {
+      const asked = await analysing(CUT2);
+      await asked.seat(1, NY);
+      asked.controller.cancel();
+      expect(asked.client.nth(3).options.signal?.aborted).toBe(true);
+      if (finish) asked.client.nth(3).resolve(suggestResultOf(0));
+      else asked.client.nth(3).reject(cancelled());
+      await flush();
+      expect(asked.ops()).toHaveLength(4);
+      expect(asked.written()).toEqual([]);
+      expect(asked.store.get()).toMatchObject({ phase: 'ready', busy: null, back: null, up: null, mount: null, error: null });
+
+      const framing = await analysing(CUT2);
+      await framing.seat(1, NY);
+      framing.client.nth(3).resolve(suggestResultOf(0));
+      await flush();
+      framing.client.nth(4).resolve(upsOf(NZ));
+      await flush();
+      expect(framing.ops()).toHaveLength(6);
+      framing.controller.cancel();
+      if (finish) framing.client.nth(5).resolve(mountOf(NZ, upCandidateOf(NZ).u));
+      else framing.client.nth(5).reject(cancelled());
+      await flush();
+      expect(framing.written()).toEqual([]);
+      expect(framing.store.get()).toMatchObject({ phase: 'ready', busy: null, back: null, up: null, mount: null, error: null });
+    }
+
+    // 6. A question that fails without an abort is no answer: the cut side is written with its mark, and the seat
+    // card's own example meets the failure.
+    {
+      const s = await analysing(CUT2);
+      const mount = await s.seat(1, NY);
+      s.client.nth(3).reject(new AppError('internal', 'boom'));
+      await flush();
+      expect(s.ops()).toHaveLength(4);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get()).toMatchObject({ phase: 'ready', busy: null, error: null });
+      expect(s.store.get().back?.candidates[0]?.cut).toBe(2);
+      expect(s.store.get().mount).toBe(mount);
+    }
+
+    // 7. No hook fits, and the analysis's own first side has no usable way up: no frame is asked for, and the one
+    // write has no up and no mount.
+    {
+      const s = await analysing(CUT2);
+      const cutMount = await s.seat(1, NY);
+      s.client.nth(3).resolve(suggestResultOf(0));
+      await flush();
+      expect(s.client.nth(4)).toMatchObject({ op: 'analyze.up', args: { plane: { n: NZ } } });
+      s.client.nth(4).resolve(NO_UP);
+      await flush();
+      expect(s.ops()).toHaveLength(5);
+      expect(s.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', 'frame', null]);
+      expect(s.states.at(-1)).toMatchObject({ phase: 'ready', busy: null, back: { candidates: OWN.candidates }, up: null, mount: null });
+      expect(s.states.filter((state) => state.back !== null)).toHaveLength(1);
+      expect(s.states.some((state) => state.mount === cutMount || state.up !== null)).toBe(false);
+    }
+
+    // 8. A cut side that cannot be framed (no usable way up) takes no hook: it is taken back without the question.
+    {
+      const s = await analysing(CUT2);
+      expect(s.client.nth(1)).toMatchObject({ op: 'analyze.up', args: { plane: { n: NY } } });
+      s.client.nth(1).resolve(NO_UP);
+      await flush();
+      // The first round never came to `frame`: the strip stays on `up` while the other side's way up is asked.
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'analyze.up']);
+      expect(s.store.get().busy).toEqual({ stage: 'up', frac: null });
+      s.client.nth(2).resolve(upsOf(NZ));
+      await flush();
+      // And names the frame while that side's frame is set: each stage once, in order.
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'analyze.up', 'session.setFrame']);
+      expect(s.client.nth(3)).toMatchObject({ op: 'session.setFrame', args: { plane: { n: NZ }, upM: upCandidateOf(NZ).u, pad: null } });
+      expect(s.store.get().busy).toEqual({ stage: 'frame', frac: null });
+      expect(s.written()).toEqual([]);
+      const mount = mountOf(NZ, upCandidateOf(NZ).u);
+      s.client.nth(3).resolve(mount);
+      await flush();
+      expect(s.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', 'frame', null]);
+      expect(s.ops()).toEqual(['analyze.back', 'analyze.up', 'analyze.up', 'session.setFrame']);
+      expect(s.written()).toHaveLength(1);
+      expect(s.store.get().back?.candidates).toEqual(OWN.candidates);
+      expect(s.store.get()).toMatchObject({ busy: null, up: { ...upsOf(NZ), chosen: 0, rollDeg: 0 } });
+      expect(s.store.get().mount).toBe(mount);
+      // First anyway and not to be framed: the mark goes and nothing is asked again.
+      const first = await analysing(CUT0);
+      first.client.nth(1).resolve(NO_UP);
+      await flush();
+      expect(first.ops()).toEqual(['analyze.back', 'analyze.up']);
+      expect(first.states.map((state) => state.busy?.stage ?? null)).toEqual(['candidates', 'up', null]);
+      expect(first.store.get()).toMatchObject({ busy: null, back: { candidates: OWN.candidates }, up: null, mount: null });
+    }
   });
 });
 
@@ -1956,6 +2227,63 @@ describe('app/controller: a chosen card left undrawn (L4b-lite check 2)', () => 
     await update;
     expect(s.store.get()).toMatchObject({ phase: 'ready', busy: null, place: null, back: { confirmed: true } });
     await placesCard2Again(s, 4);
+  });
+
+  it('a part update that fails or is cancelled puts the layouts back as they were (owner decision 61; §8.2)', async () => {
+    for (const end of ['removal-failed', 'cancel'] as const) {
+      const s = await chose2();
+      const { place } = s.store.get();
+      const update = partUpdate(s.controller, s.client);
+      expect(s.store.get()).toMatchObject({ busy: { stage: 'update' }, place: null });
+      await flush();
+      expect(s.client.nth(3).op).toBe('session.removeMount');
+      if (end === 'cancel') s.controller.cancel();
+      s.client.nth(3).reject(end === 'cancel' ? cancelled() : new AppError(end, 'The cut failed.'));
+      await update;
+      await flush();
+      // The same object: the hook editor sees the result it already has, so a hand edit stands (hookEdit.test).
+      expect(s.store.get().place).toBe(place);
+      expect(s.store.get()).toMatchObject({ phase: 'ready', error: null, busy: null, back: { confirmed: true }, flow: { answered: { hooks: true } } });
+      // Nothing found, drawn or built again.
+      expect(s.client.calls).toHaveLength(4);
+    }
+  });
+
+  it('a failed part update finds the layouts again when they cannot be put back, the chosen one chosen again', async () => {
+    const s = await chose2();
+    const update = partUpdate(s.controller, s.client);
+    await flush();
+    // What the layouts were built for changed during the update.
+    void s.controller.setSpacing(0.5);
+    s.client.nth(3).reject(new AppError('removal-failed', 'The cut failed.'));
+    await update;
+    await flush();
+    expect(s.store.get()).toMatchObject({ phase: 'ready', error: null, place: null, busy: { stage: 'place' } });
+    expect(s.client.nth(4).op).toBe('place.suggest');
+    s.client.nth(4).resolve(suggestResultOf(3));
+    await flush();
+    expect(s.client.nth(5)).toMatchObject({ op: 'build.preview', args: { placement: { t: [2, 0] } } });
+    s.client.nth(5).resolve(previewOf(3));
+    await flush();
+    await flush();
+    expect(s.store.get()).toMatchObject({ busy: null, place: { selected: 2, preview: { id: 's2' } }, flow: { answered: { hooks: true } } });
+  });
+
+  it('a cancelled part update starts again the drawing its click stopped', async () => {
+    const s = await placed();
+    const one = s.controller.select(1);
+    await flush();
+    const update = partUpdate(s.controller, s.client);
+    expect(s.client.nth(2).options.signal?.aborted).toBe(true);
+    s.client.nth(2).reject(cancelled());
+    await one;
+    await flush();
+    s.controller.cancel();
+    s.client.nth(3).reject(cancelled());
+    await update;
+    await flush();
+    expect(s.store.get()).toMatchObject({ phase: 'ready', error: null, place: { selected: 1, preview: null }, busy: { stage: 'connectors' } });
+    expect(s.client.nth(4)).toMatchObject({ op: 'build.preview', args: { placement: { t: [1, 0] } } });
   });
 
   it("a superseded preview's failure is not shown", async () => {
@@ -2681,5 +3009,171 @@ describe('app/controller: the comparison (B3a)', () => {
     expect(again?.args).toMatchObject({ placement: { t: [1, 0] } });
     expect((again?.args as { placement: { params?: Record<string, number> } }).placement.params?.spacing).toBeUndefined();
     expect(store.get()).toMatchObject({ spacing: 0, place: { selected: 0 } });
+  });
+});
+
+describe('app/controller: a part update (the later steps’ chunk replaces the model; §8.2)', () => {
+  const analysed = (over: Partial<AppState> = {}): AppState => ({
+    ...withModel(fakeModel()),
+    back: { candidates: [candidateOf(6000)], confidence: 1, chosen: 0, picked: null, confirmed: true },
+    up: { candidates: [upCandidateOf([0, -1, 0])], confidence: 1, chosen: 0, rollDeg: 0 },
+    mount: mountOf([0, -1, 0], [0, 0, 1]),
+    dismissed: ['proxy'],
+    flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null },
+    removal: CARD,
+    restore: fakeModel(),
+    ...over,
+  });
+  /** The pose not confirmed yet (the seat card): a part update that ends without a new model has no layouts to find again. */
+  const unposed = (): AppState => analysed({ back: { candidates: [candidateOf(6000)], confidence: 1, chosen: 0, picked: null, confirmed: false } });
+  /** The flow's own store: an answer whose ground changed is dropped. */
+  function setupFlow(initial: AppState = analysed()) {
+    const store = createStore(initial, reconcile);
+    const client = new FakeClient();
+    const controller = new Controller(store, () => client, () => {});
+    return { store, client, controller };
+  }
+  const file = () => ({ name: 'next.stl', size: 684, arrayBuffer: async (): Promise<ArrayBuffer> => new ArrayBuffer(8) });
+
+  it('a part update replaces the model and asks again', async () => {
+    const { store, client, controller } = setupFlow();
+    const states: AppState[] = [];
+    store.subscribe((s) => states.push(s));
+    const update = partUpdate(controller, client);
+    // The card stays open at the click: the chunk that asked decides what it shows.
+    expect(store.get()).toMatchObject({ busy: { stage: 'update' }, removal: CARD });
+    await flush();
+    expect(client.nth(0).options).toMatchObject({ waitForAnswer: true });
+    const next = { ...fakeModel(), removed: { bodies: [0] } };
+    client.nth(0).resolve(next);
+    await update;
+    // One patch: the model, with the card closed and nothing left to put back.
+    const applied = states.find((s) => s.model === next);
+    expect(applied).toMatchObject({ removal: null, restore: null, back: null, up: null, mount: null, place: null, busy: { stage: 'candidates' } });
+    expect(states[states.indexOf(applied as AppState) - 1]?.model).not.toBe(next);
+    await flush();
+    expect(client.nth(1).op).toBe('analyze.back');
+    // Model's answer went with the mesh, and Side and the pose with it; what Model's panel was told stays.
+    expect(store.get().flow.answered).toEqual({ board: true });
+    expect(store.get().dismissed).toEqual(['proxy']);
+  });
+
+  it('a failed part update leaves the phase: the chunk has the error and says it', async () => {
+    for (const error of [new AppError('removal-failed', 'The cut failed.'), new AppError('internal', 'boom'), new AppError('out-of-memory', 'Aborted()'), cancelled()]) {
+      const { store, client, controller } = setupFlow(unposed());
+      const { model, back } = store.get();
+      const update = partUpdate(controller, client);
+      await flush();
+      client.nth(0).reject(error);
+      await update;
+      await flush();
+      expect(store.get()).toMatchObject({ phase: 'ready', error: null, busy: null });
+      expect(store.get().model).toBe(model);
+      expect(store.get().back).toBe(back);
+      expect(store.get().removal).toBe(CARD);
+      // No analysis: the part and its side stand.
+      expect(client.calls.map((c) => c.op)).toEqual(['session.removeMount']);
+    }
+  });
+
+  it('a unit or body change closes the card at its click, and ends what could be put back on success', async () => {
+    const two = (): AppState => analysed({ model: namedModel('M', 2) });
+    for (const change of [(c: Controller) => c.setUnit('inch'), (c: Controller) => c.setBodyIncluded(1, false)]) {
+      const { store, client, controller } = setupFlow(two());
+      const restore = store.get().restore;
+      const update = change(controller);
+      // At the click, before the worker answers: the card's planes and red solid are the old scale's or body set's.
+      expect(store.get().removal).toBeNull();
+      expect(store.get().restore).toBe(restore);
+      await flush();
+      const call = client.nth(0);
+      call.resolve(call.op === 'session.setUnit' ? { ...namedModel('M', 2), unit: { declared: null, applied: 'inch', scaleToMm: 25.4, suggestion: null } } : { bodies: namedModel('M', 2).bodies, volume: 1, comM: [0, 0, 0] });
+      await update;
+      expect(store.get()).toMatchObject({ removal: null, restore: null });
+    }
+    // The unit already applied changes nothing: the card and the way back stay.
+    const same = setupFlow(two());
+    await same.controller.setUnit('mm');
+    expect(same.store.get()).toMatchObject({ removal: CARD, restore: two().restore });
+    expect(same.client.calls).toHaveLength(0);
+  });
+
+  it('a file closes the card at its click, and ends what could be put back once it has loaded; a cancelled load keeps it', async () => {
+    const { store, client, controller } = setupFlow();
+    const restore = store.get().restore;
+    const cancelledLoad = controller.loadFile(file());
+    expect(store.get()).toMatchObject({ phase: 'loading', removal: null });
+    await flush();
+    controller.cancel();
+    client.nth(0).reject(cancelled());
+    await cancelledLoad;
+    // The part is unchanged, so it can still be put back.
+    expect(store.get()).toMatchObject({ phase: 'ready', removal: null });
+    expect(store.get().restore).toBe(restore);
+    const load = controller.loadFile(file());
+    await flush();
+    client.nth(1).resolve(fakeModel());
+    await load;
+    expect(store.get()).toMatchObject({ phase: 'ready', removal: null, restore: null });
+  });
+
+  it('cancel stops a part update: answered cancelled, nothing changes; answered with the model, the store takes it', async () => {
+    const stopped = setupFlow(unposed());
+    const { model, back } = stopped.store.get();
+    const first = partUpdate(stopped.controller, stopped.client);
+    await flush();
+    stopped.controller.cancel();
+    expect(stopped.client.nth(0).options.signal?.aborted).toBe(true);
+    stopped.client.nth(0).reject(cancelled());
+    await first;
+    await flush();
+    expect(stopped.store.get()).toMatchObject({ phase: 'ready', error: null, busy: null });
+    expect(stopped.store.get().removal).toBe(CARD);
+    expect(stopped.store.get().model).toBe(model);
+    expect(stopped.store.get().back).toBe(back);
+
+    // The worker finished anyway: its session holds the result, so the store follows it.
+    const finished = setupFlow();
+    const second = partUpdate(finished.controller, finished.client);
+    await flush();
+    finished.controller.cancel();
+    const next = { ...fakeModel(), removed: { bodies: [0] } };
+    finished.client.nth(0).resolve(next);
+    await second;
+    expect(finished.store.get().model).toBe(next);
+    expect(finished.store.get()).toMatchObject({ removal: null, restore: null, back: null, busy: null });
+  });
+
+  it('a part update cancelled before it is sent ends as a cancelled one', async () => {
+    const { store, client, controller } = setupFlow(unposed());
+    let built = 0;
+    const update = controller.modelHost().replace(() => {
+      built++;
+      return async (options) => {
+        const result = await client.call('session.removeMount', { plane: { n: [0, -1, 0], d: 10 } }, options);
+        return () => result;
+      };
+    });
+    controller.cancel();
+    await update;
+    expect(built).toBe(1);
+    expect(client.calls).toHaveLength(0);
+    expect(store.get()).toMatchObject({ phase: 'ready', error: null, busy: null, removal: CARD });
+  });
+
+  it('on the real client: a superseded part update the worker completes is resynced', async () => {
+    const { store, controller, worker, both } = live(2);
+    worker().ignoreCancel = true;
+    const update = controller.modelHost().replace(() => async (options) => {
+      const result = await controller.geom().call('session.setUnit', { unit: 'inch' }, options);
+      return () => result;
+    });
+    await until(() => worker().received.includes('setUnit inch'));
+    await Promise.all([update, controller.loadFile(textFile('bad'))]);
+    // The worker's session went ahead of the store; the next settle puts the store's model back into it.
+    await until(() => both()[1] === 'M0 mm 11');
+    expect(both()).toEqual(['M0 mm 11', 'M0 mm 11']);
+    expect(worker().received.filter((op) => op === 'session.load')).toHaveLength(2);
+    expect(store.get().phase).toBe('error');
   });
 });

@@ -8,7 +8,7 @@ import { AppError } from '../../src/rpc/protocol';
 describe('app/errors', () => {
   it('has a message and an action for every code', () => {
     const entries = Object.entries(ERROR_TEXT);
-    expect(entries).toHaveLength(17);
+    expect(entries).toHaveLength(18);
     for (const [code, { message, action }] of entries) {
       expect(message, code).not.toBe('');
       expect(action, code).not.toBe('');
@@ -61,5 +61,16 @@ describe('app/errors', () => {
     expect(toErrorJSON(tooLarge)).toEqual(tooLarge.toJSON());
     expect(toErrorJSON(new Error('boom'))).toEqual({ code: 'internal', message: 'boom', recoverable: true });
     expect(toErrorJSON('text')).toEqual({ code: 'internal', message: 'text', recoverable: true });
+  });
+
+  // rpc/client.ts: a call lost to another call's crash is answered `cancelled` with the crash's code as its cause.
+  it('says a call lost to a crash as the crash, and a cancel as a cancel', () => {
+    const lost = { code: 'cancelled', message: 'Cancelled.', recoverable: true, detail: { cause: 'out-of-memory' } } as const;
+    expect(describeError(lost)).toEqual(ERROR_TEXT['out-of-memory']);
+    expect(describeError({ ...lost, detail: { cause: 'out-of-memory', reload: 1 } })).toEqual({ message: ERROR_TEXT['out-of-memory'].message, action: RELOAD_ACTION });
+    expect(describeError({ code: 'cancelled', message: 'Cancelled.', recoverable: true })).toEqual(ERROR_TEXT.cancelled);
+    // A cause that is no code of ours, or one on another code, changes nothing.
+    expect(describeError({ ...lost, detail: { cause: 'toString' } })).toEqual(ERROR_TEXT.cancelled);
+    expect(describeError({ code: 'internal', message: '', recoverable: true, detail: { cause: 'out-of-memory' } })).toEqual(ERROR_TEXT.internal);
   });
 });

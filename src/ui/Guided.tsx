@@ -7,7 +7,7 @@ import type { Controller } from '../app/controller';
 import { slotBoard, type FlowView } from '../app/flow';
 import { autoStep, guidedFlags, guidedScreen, setGuidedFlags, watchGuided } from '../app/guided';
 import { requestSampleShapes, SAMPLE_IDS, type SampleShapes } from '../app/sample';
-import { exampleOf, seatIsOwn, sideReason } from '../app/side';
+import { exampleOf, noHookFits, seatIsOwn, sideReason } from '../app/side';
 import type { AppState, StepId } from '../app/store';
 import { BOARD_BETA, BOARD_CARDS, BOARD_QUESTION } from '../app/copy/board';
 import { MODEL_FORMATS } from '../app/copy/model';
@@ -19,7 +19,7 @@ import type { BoardId } from '../app/settings';
 import { DeviceNote } from './DeviceNote';
 import { openFilePicker } from './DropZone';
 import { Footer } from './Footer';
-import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
+import { Card, Decline, Go, Key, Link, Stopped, useSecondPress } from './GuidedParts';
 import type { Later } from './LaterSteps';
 import './styles/guided.css';
 
@@ -135,6 +135,9 @@ export function Guided({
   onFile: (file: File) => void;
 }) {
   const flags = useFlags();
+  // Just after "Remove them" was pressed (§8.2): the button that stands where it stood, Cancel on the waiting card or
+  // "Looks good!" on the seat card, is disabled for as long as the press could be followed by a double click's second.
+  const second = useSecondPress();
   const [alts, setAlts] = useState(false);
   const screen = guidedScreen(state, view, flags);
   const { shown, slots } = view;
@@ -242,7 +245,7 @@ export function Guided({
         testId="g-wait"
         primary={
           busy !== null && (
-            <button type="button" class="button" data-testid="g-cancel" onClick={() => controller.cancel()}>
+            <button type="button" class="button" data-testid="g-cancel" disabled={second} onClick={() => controller.cancel()}>
               {G.G_CANCEL}
             </button>
           )
@@ -255,19 +258,26 @@ export function Guided({
     body = (
       <Card title={G.G_FIX_TITLE} help={G.G_PICK_SIDE_HELP} testId="g-pick-side" back={() => controller.openStep('model')}>
         <Link label={G.G_SIDE_LIST} testId="g-side-list" onClick={() => setGuidedFlags({ list: true })} />
+        {later && <later.OldMountLink state={state} controller={controller} />}
       </Card>
     );
   } else if (screen === 'seat') {
-    const example = exampleOf(state, controller.example());
-    const none = example?.status === 'ready' && (example.place?.result.suggestions.length ?? 0) === 0;
-    const can = shown === 'hangs' && phase === 'ready' && busy === null && controller.canConfirmHangs();
+    const none = noHookFits(state, controller.example());
+    // "Looks good!" also waits until the scan for connectors the part already has has ended for the part shown (§8.4:
+    // the chunk writes `found` at every end, a failure too), so its line is on the card before a side is accepted. The
+    // chunk asks for the scan, so before it has arrived the button waits for it; a chunk that failed is not waited for.
+    const can = shown === 'hangs' && phase === 'ready' && busy === null && controller.canConfirmHangs() && (later ? state.found?.model === state.model : laterFailed);
     const fixing = flags.fixing || none;
     const suggested = back !== null && seatIsOwn(back, state.up);
     body = (
       <Card
         title={fixing ? G.G_FIX_TITLE : G.G_SEAT_TITLE}
-        help={none ? G.G_SEAT_NO_HOOKS : fixing ? G.G_FIX_HELP : suggested ? G.seatHelp(sideReason(back.candidates, slotBoard(state.choice.system))) : G.G_SEAT_CHOSEN}
+        // A side that is first because old connectors were cut off it is claimed as a side only, not as a way up (§6.6).
+        help={none ? G.G_SEAT_NO_HOOKS : fixing ? G.G_FIX_HELP : !suggested ? G.G_SEAT_CHOSEN : back.candidates[0]?.cut !== undefined ? G.G_SEAT_CUT : G.seatHelp(sideReason(back.candidates, slotBoard(state.choice.system)))}
         testId="g-seat"
+        // Two lines, both the chunk's (§8.4): what skadify took off the part, said where the part is shown again (owner
+        // decision 20), and what its scan found on the part, with the link that shows what would come off.
+        notes={later && <later.SeatNote state={state} controller={controller} />}
         attention={none}
         // Back leaves the detour first; from the card itself it is the file.
         back={() => (flags.fixing ? setGuidedFlags({ fixing: false }) : controller.openStep('model'))}
@@ -281,7 +291,7 @@ export function Guided({
             ]}
           />
         }
-        primary={<Go testId="g-seat-good" disabled={!can || none} onClick={() => void controller.confirmHangs()} />}
+        primary={<Go testId="g-seat-good" disabled={!can || none || second} onClick={() => void controller.confirmHangs()} />}
       >
         {!fixing && <Decline label={G.G_NOT_RIGHT} testId="g-seat-no" onClick={() => setGuidedFlags({ fixing: true })} />}
         {fixing && mount !== null && (
@@ -307,9 +317,10 @@ export function Guided({
             }}
           />
         )}
+        {fixing && later && <later.OldMountLink state={state} controller={controller} />}
       </Card>
     );
-  } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after') {
+  } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after' || screen === 'old-mount') {
     // These cards load with the later steps (DESIGN §3.4): in flight since the page was idle.
     // If it could not be loaded, a reload is what helps (Chromium keeps a failed module for the page's life), and the
     // earlier cards still work; the card is named as the old waiting panel was, by its step.

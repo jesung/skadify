@@ -17,6 +17,8 @@ interface TestOps {
   'test.ping': (a: NoArgs) => 'pong';
   /** Reports progress, then loops until cancelled. */
   'test.spin': (a: NoArgs) => never;
+  /** Paces, checking at each tick, until the test lets it end: a long paced op that nobody aborts (8.1's scan). */
+  'test.paced': (a: NoArgs) => 'done';
   /** Never settles and never checks: an op inside a synchronous WASM call. */
   'test.hang': (a: NoArgs) => never;
   'test.throw': (a: { kind: keyof typeof THROWN }) => never;
@@ -35,6 +37,9 @@ class InProcessWorker implements WorkerLike {
   readonly received: Array<{ op: string; args: unknown }> = [];
   /** Set once the worker has started a test.hang call. */
   hanging = false;
+  /** Set once the worker has started a test.paced call, which runs until `finish` is set. */
+  pacing = false;
+  finish = false;
   /** Answers sent by the worker and held back from the main thread, while holding. */
   private held: Array<() => void> | null = null;
   private readonly port: ServerPort = {
@@ -56,6 +61,14 @@ class InProcessWorker implements WorkerLike {
           await ctx.yield();
           ctx.check();
         }
+      },
+      'test.paced': async (_args, ctx) => {
+        this.pacing = true;
+        while (!this.finish) {
+          await ctx.yield();
+          ctx.check();
+        }
+        return 'done' as const;
       },
       'test.hang': () => {
         this.hanging = true;
@@ -161,6 +174,34 @@ describe('soft cancel', () => {
     expect(vi.getTimerCount()).toBe(0);
     abortSpin.abort();
     await expect(spin).rejects.toMatchObject({ code: 'cancelled' });
+    expect(workers).toHaveLength(1);
+  });
+
+  // The scan for a part's own connectors (8.1, 8.4) is such a call: no signal, paced, never the aborted oldest call.
+  it('a call aborted behind a paced call that nobody aborts rejects at once, and no worker is ever replaced', async () => {
+    const { client, workers } = setup();
+    const worker = workers[0];
+    if (!worker) throw new Error('no worker');
+    const scan = client.call('test.paced', {});
+    await until(() => worker.pacing);
+    const abort = new AbortController();
+    const behind = client.call('test.ping', {}, { signal: abort.signal });
+    abort.abort();
+    await expect(behind).rejects.toMatchObject({ code: 'cancelled' });
+    // The oldest call is not the aborted one: no hard-cancel timer runs while the scan does.
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(2 * HARD_CANCEL_MS);
+    expect(worker.terminated).toBe(false);
+    // The scan is answered. The aborted call is then the oldest and gets the timer, and the worker, which was told
+    // of the cancel at one of the scan's ticks, answers it `cancelled` the moment its turn comes.
+    worker.finish = true;
+    await expect(scan).resolves.toBe('done');
+    expect(vi.getTimerCount()).toBe(1);
+    await until(() => vi.getTimerCount() === 0);
+    await vi.advanceTimersByTimeAsync(2 * HARD_CANCEL_MS);
+    expect(worker.terminated).toBe(false);
+    expect(worker.received.map((r) => r.op)).toEqual(['test.paced', 'test.ping']);
+    await expect(client.call('test.ping', {})).resolves.toBe('pong');
     expect(workers).toHaveLength(1);
   });
 
@@ -276,6 +317,23 @@ describe('fatal errors', () => {
     expect(workers).toHaveLength(2);
     expect(workers[1]?.received.map((call) => call.op)).toEqual(['test.load', 'test.ping']);
     expect(bytesOf((workers[1]?.received[0]?.args as { data: ArrayBuffer }).data)).toEqual([7, 8, 9]);
+  });
+
+  it('a call lost with the worker is cancelled and names the crash; one lost to a hard cancel names nothing', async () => {
+    const { client } = setup();
+    const crashed = expect(client.call('test.throw', { kind: 'abort' })).rejects.toMatchObject({ code: 'out-of-memory' });
+    const behind: unknown = await client.call('test.ping', {}).catch((e: unknown) => e);
+    await crashed;
+    expect(behind).toMatchObject({ code: 'cancelled', detail: { cause: 'out-of-memory' }, recoverable: true });
+
+    const abort = new AbortController();
+    const hung = expect(client.call('test.hang', {}, { signal: abort.signal })).rejects.toMatchObject({ code: 'cancelled' });
+    const queued = client.call('test.ping', {}).catch((e: unknown) => e);
+    abort.abort();
+    await vi.advanceTimersByTimeAsync(HARD_CANCEL_MS);
+    await hung;
+    expect(await queued).toMatchObject({ code: 'cancelled' });
+    expect((await queued) as AppError).toHaveProperty('detail', undefined);
   });
 
   it('are not retried a second time within 10 s of a respawn', async () => {

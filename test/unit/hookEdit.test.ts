@@ -930,6 +930,64 @@ describe('app/controller: a new file’s load cancelled returns to where you wer
     expect(client.count('place.suggest')).toBe(searches);
   });
 
+  it('a part update that fails or is cancelled (§8.2): the layouts and an edit of removals only stand, and nothing is asked again', async () => {
+    for (const end of ['removal-failed', 'cancel'] as const) {
+      const { store, client, controller } = await picked();
+      void hookEditorOf(controller).removeHook([1, -2]);
+      await derived(client);
+      controller.confirmHooks();
+      const { place, hookEdit, kept, flow } = store.get();
+      expect(flow.answered.hooks).toBe(true);
+      const searches = client.count('place.suggest');
+      // The later steps' chunk replaces the model through the controller's seam, as a model update of kind 'part'.
+      const update = controller.modelHost().replace(() => async (options) => {
+        const result = await client.call('session.removeMount', { plane: { n: [0, -1, 0], d: 0 } }, options);
+        return () => result;
+      });
+      expect(store.get().place).toBeNull();
+      await flush();
+      if (end === 'cancel') controller.cancel();
+      client.last('session.removeMount').reject(new AppError(end === 'cancel' ? 'cancelled' : end, 'The cut failed.'));
+      await update;
+      await flush();
+      expect(store.get()).toMatchObject({ phase: 'ready', busy: null, error: null });
+      expect(store.get().place).toBe(place);
+      expect(store.get().hookEdit).toBe(hookEdit);
+      expect(store.get().kept).toBe(kept);
+      expect(store.get().flow.answered).toEqual(flow.answered);
+      expect(sites(store.get())).toBe('-1,2 0,2 0,-2');
+      expect(hookEditorOf(controller).hookHistoryLabels().undo).not.toBeNull();
+      expect(client.count('place.suggest')).toBe(searches);
+    }
+  });
+
+  it('a part update that replaces the model asks the later steps again, as every change of the model does', async () => {
+    const { store, client, controller } = await picked();
+    void hookEditorOf(controller).addHook([1, 0]);
+    await derived(client);
+    controller.confirmHooks();
+    controller.openStep('hangs');
+    expect(store.get()).toMatchObject({ flow: { answered: { use: true, hooks: true }, open: 'hangs' }, hookEdit: { placement: {} } });
+    const next: ModelData = { ...model(), removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } };
+    const update = controller.modelHost().replace(() => async (options) => {
+      const result = await client.call('session.removeMount', { plane: { n: [0, -1, 0], d: 0 } }, options);
+      return () => result;
+    });
+    await flush();
+    client.last('session.removeMount').resolve(next);
+    await update;
+    await flush();
+    // Nothing from Model on is answered, and the reopened step, which can no longer be reached, is closed.
+    expect(store.get().flow).toEqual({ answered: { board: true }, open: null, returnTo: null });
+    // The flow's note for a changed model: the use is kept, the hooks are asked again. The edit goes with the mesh it
+    // stood on, and is not counted as taken away: another model starts clean (flow.ts, hookEditing.ts).
+    expect(store.get().kept).toMatchObject({ after: 'model', removedHooks: 0 });
+    expect(store.get().kept?.kept).toContain('use');
+    expect(store.get().kept?.checked).toContain('hooks');
+    expect(store.get().hookEdit).toBeNull();
+    expect(hookEditorOf(controller).hookNotice()).toBeNull();
+  });
+
   it('the spacing changed meanwhile: the layouts are found again for it, not put back', async () => {
     const { store, client, controller } = await picked();
     const { place, spacing } = store.get();

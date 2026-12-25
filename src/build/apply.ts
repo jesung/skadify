@@ -9,7 +9,7 @@ import type { Pace } from '../geom/pace';
 import type { ModelData, MountContext, TriMesh, Warning } from '../geom/types';
 import { AppError } from '../rpc/protocol';
 import { PACE_EVERY } from '../geom/pace';
-import { BEHIND_BACK, SUPPORT_MARGIN } from '../geom/tolerances';
+import { BEHIND_BACK, SUPPORT_MARGIN, VOLUME_TOL } from '../geom/tolerances';
 import type { Orientation } from '../export/orient';
 import { supportMargin } from './margin';
 import { builtSites } from '../systems/spacing';
@@ -20,7 +20,8 @@ import { standoffOf } from '../placement/search';
 import { placedSolids, type PlacedSolid } from './preview';
 import type { SpreadCheck } from './spreadCheck';
 
-/** §6.11. `removal` is L8's, `pad` L7's. */
+/** §6.11. `removal` stays null: the connectors a part already has are removed by a session op that replaces the
+ *  model before a frame is set (§8.3, session.removeMount), never at build time. `pad` is L7's. */
 export interface BuildRequest {
   placement: Placement;
   removal: null;
@@ -90,8 +91,6 @@ export interface BuiltPart {
 
 /** An item that overlaps a body by no more than this (mm³) does not touch it. */
 const TOUCH = 1e-6;
-/** §6.11's ± 0.1 % on the volume check, and D5's threshold for reporting a union of shells. */
-const VOLUME_TOL = 1e-3;
 
 /** JSON with the keys sorted at every depth: equal requests give equal keys. */
 export function buildKey(req: BuildRequest): string {

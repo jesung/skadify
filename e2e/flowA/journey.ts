@@ -26,6 +26,7 @@ export async function journey(a: FlowA): Promise<void> {
   }
   a.system = 'skadis';
   await visit(a, 'skadis-again', [board]);
+  await visit(a, 'old-connectors', [model, side]);
   await visit(a, 'tiny', [model, hangs, use]);
   await visit(a, 'f3d', [model]);
 }

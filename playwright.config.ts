@@ -15,10 +15,11 @@ export default defineConfig({
       // A phone (fable-review change 4, decision 8): 390 × 844 with touch, so `(pointer: coarse)` holds. It runs the @phone
       // tests of the guided page at `/` (GF1): its cards and step strip (guided), the four drawers it opens, Model (B1),
       // Side's list (B2), Fit (B4) and the hooks placed by hand with their comparison (B3a, B3b), kept answers (B6), the
-      // sweep's tap sizes (B7), the header's two rows (owner decision 46), and Flow A on the headers host only: Flow A' and
-      // Flow D share port 4174's whole access log with the desktop project's run, and must not overlap (see the servers below).
+      // sweep's tap sizes (B7), the header's two rows (owner decision 46), the card that removes old connectors (R1a2), and
+      // Flow A on the headers host only: Flow A' and Flow D share port 4174's whole access log with the desktop project's
+      // run, and must not overlap (see the servers below).
       name: 'phone',
-      testMatch: ['privacy.spec.ts', 'model.spec.ts', 'side.spec.ts', 'hooks-compare.spec.ts', 'fit.spec.ts', 'hooks-edit.spec.ts', 'kept.spec.ts', 'sweep.spec.ts', 'guided.spec.ts', 'shell.spec.ts'],
+      testMatch: ['privacy.spec.ts', 'model.spec.ts', 'side.spec.ts', 'hooks-compare.spec.ts', 'fit.spec.ts', 'hooks-edit.spec.ts', 'kept.spec.ts', 'sweep.spec.ts', 'guided.spec.ts', 'shell.spec.ts', 'existing-mount.spec.ts'],
       grep: /@phone/,
       use: {
         ...devices['Desktop Chrome'],

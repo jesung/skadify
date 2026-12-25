@@ -1,15 +1,16 @@
 // The later steps' chunk (DESIGN §3.4): the cards of Use, Hooks, Download and after it (ui/GuidedLater.tsx), and the
 // Fit and hand-placed Hooks drawers, load on demand. The built first load does not hold them, and the chunk is asked
-// for once, on idle, before any model. (A late chunk's card is `test.fixme` below: the card
-// that arrives late does not take the focus, TODO GF22.)
+// for once, on idle, before any model. The seat card's "Looks good!" waits for the chunk, which holds the scan for
+// connectors the part already has and the line that says what it found (§8.4). (A late chunk's card is `test.fixme`
+// below: the card that arrives late does not take the focus, TODO GF22.)
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { G_WORKING } from '../src/app/copy/guided.ts';
 import { G_AFTER_HELP, G_USE_HELP } from '../src/app/copy/guidedLater.ts';
 import { USE_QUESTION } from '../src/app/copy/use.ts';
-import { binaryStl, binOnPlate } from '../test/fixtures/gen.ts';
+import { binaryStl, binOnPlate, withOldHooks } from '../test/fixtures/gen.ts';
 import { entryScript, evaluationOrder, resolveIn } from '../tools/dist-graph.ts';
-import { dropTo, openGuided, pickBoardCard, toDownload } from './helpers.ts';
+import { dropFile, dropTo, found, holdableWorker, openGuided, pickBoardCard, seated, toDownload } from './helpers.ts';
 
 const DIST = new URL('../dist/', import.meta.url);
 const STEPS_CHUNK = /^\/assets\/steps-[\w-]+\.js$/;
@@ -53,7 +54,81 @@ test('the chunk is asked for once, before any model, by nothing but the app’s 
   expect(asked).toEqual(['GET script']);
 });
 
-// Fails on TODO GF22 at `/`: restore with its fix (test.fixme until then; GF1 L2).
+test('a late chunk: the seat card shows its example and Looks good! waits; the chunk brings the line about old connectors, then the button', async ({ page }) => {
+  // The chunk's response is held: a slow connection, deterministically.
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let requests = 0;
+  await page.route((url) => STEPS_CHUNK.test(url.pathname), async (route) => {
+    requests++;
+    await held;
+    await route.continue();
+  });
+  await openGuided(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'hooked.stl', binaryStl(await withOldHooks()));
+  // The seat card and its example need nothing of the chunk.
+  const seat = page.getByTestId('g-seat');
+  await expect(seat).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('viewer-canvas')).not.toHaveAttribute('data-example-triangles', '0', { timeout: 30_000 });
+  await expect(page.getByTestId('status-text')).toHaveText('READY');
+  // Nothing has looked for old connectors yet, so the pose cannot be accepted: no line, and the button waits.
+  await expect(page.getByTestId('g-found')).toHaveCount(0);
+  await expect(page.getByTestId('g-seat-good')).toBeDisabled();
+  await expect(seat.locator('#g-title')).toBeFocused();
+  release();
+  await found(page, 'sure');
+  await expect(page.getByTestId('g-found')).toContainText('skadify found connectors this part already has.');
+  await expect(page.getByTestId('g-found-show')).toBeVisible();
+  // The line took no focus, and the button is there once the scan has answered.
+  await expect(seat.locator('#g-title')).toBeFocused();
+  await seated(page);
+  expect(requests).toBe(1);
+});
+
+test('a late chunk on a busy page: the card still says it is checking for old connectors', async ({ page }) => {
+  // The scan's answer is held, and the page is kept busy for 400 ms from the moment it posts the scan: longer than the
+  // 300 ms after which the card says it is checking. With a late chunk the scan is posted in the very commit that first
+  // draws the line, so the line must be listening for the scan's clock by then, not from a later effect.
+  const worker = await holdableWorker(page);
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]): void {
+      if ((args[0] as { op?: string } | null)?.op === 'analyze.mounts') {
+        Object.assign(window, { scanPosted: true });
+        for (const until = performance.now() + 400; performance.now() < until; );
+      }
+      (post as (...a: unknown[]) => void).apply(this, args);
+    } as typeof post;
+  });
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route((url) => STEPS_CHUNK.test(url.pathname), async (route) => {
+    await held;
+    await route.continue();
+  });
+  await openGuided(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'hooked.stl', binaryStl(await withOldHooks()));
+  await expect(page.getByTestId('viewer-canvas')).not.toHaveAttribute('data-example-triangles', '0', { timeout: 30_000 });
+  await expect(page.getByTestId('status-text')).toHaveText('READY');
+  await expect(page.getByTestId('g-found')).toHaveCount(0);
+  await worker.hold();
+  release();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { scanPosted?: boolean }).scanPosted === true), { timeout: 30_000 }).toBe(true);
+  const line = page.getByTestId('g-found');
+  await expect(line).toHaveText('Checking for connectors the part already has…');
+  await expect(line).not.toHaveAttribute('data-found');
+  await expect(page.getByTestId('g-seat-good')).toBeDisabled();
+  await worker.release();
+  await found(page, 'sure');
+  await expect(line).toContainText('skadify found connectors this part already has.');
+  await seated(page);
+});
+
+// Fails on TODO GF22 at `/`: restore with its fix (test.fixme until then; GF1 L2). Since the seat card's "Looks good!"
+// waits for the chunk (§8.4) the press below is no longer possible with the chunk held: GF22's state is reached from
+// a later card only, and the test is rewritten for that card with its fix.
 test.fixme('a late chunk: the working card, then the card with the focus on its title, and on to the download', async ({ page }) => {
   test.setTimeout(90_000);
   // The chunk's response is held: a slow connection, deterministically.

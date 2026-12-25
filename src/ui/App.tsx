@@ -13,7 +13,7 @@ import { download } from '../app/download';
 import { exampleOf, sideOutlines } from '../app/side';
 import { pickedSuggestion } from '../app/layoutPick';
 import { requestSampleShapes } from '../app/sample';
-import { guidedDrawer, guidedFlags, setGuidedFlags, watchGuided } from '../app/guided';
+import { guidedDrawer, guidedFlags, setGuidedFlags, takesSideClick, watchGuided } from '../app/guided';
 import { G_CLOSE } from '../app/copy/guided';
 import { VIEW_RELOAD, VIEWER_FAILED } from '../app/strings';
 import { selectedSide } from '../app/side';
@@ -90,13 +90,12 @@ const viewerServices: ViewerServices = {
   triNormal,
   ray: (o, d) => controller.ray(o, d),
   pickAt: (o, d) => void controller.pickSideAt(o, d),
+  markAt: (o, d) => laterSteps()?.oldMountOf(controller).markAt(o, d),
   // With a model and no board picked yet (a file dropped on a first visit), none is drawn: nothing is picked for the user.
   boardOf: (state) => (state.model && controller.pickedBoard() === null ? null : boardOfState(state)),
-  // The side is also picked on the seat card, once the user said it is not right.
-  sidePicking: (state) => {
-    const { shown } = flowView(state);
-    return shown === 'side' || (shown === 'hangs' && guidedFlags().fixing);
-  },
+  // The side is also picked on the seat card: once the user said it is not right, and when no hook fits the side
+  // shown, where the card's title asks for the click (`takesSideClick`).
+  sidePicking: (state) => takesSideClick(state, flowView(state), guidedFlags(), controller.example()),
   // B2: the view draws Side and Hangs their own way, with what the controller keeps beside the store.
   // B1: Model's size question has its own view, and before Side is answered Board and Model show no side and no up.
   step: (state) => {
