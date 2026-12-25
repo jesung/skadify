@@ -6,7 +6,9 @@
   it is sure of them it asks whether to take them off first; when it is not, it says so where it shows how the part
   hangs. "Show what would come off" marks them in red, and nothing is removed until you press "Remove them". The side
   they stood on then goes on the board, if new connectors fit there. For any other kind of connector, point at the
-  surface they stand on. Where the old connectors' lips show which way they hung, the part is shown that way up. Beta.
+  surface they stand on. A plate with Multiconnect slots on a part's back, such as the one skadify adds, is offered
+  the same way where it can be cut off cleanly. Where the old connectors' lips show which way they hung, the part is
+  shown that way up. Beta.
 
 ## 1.0.0
 

@@ -3,7 +3,9 @@
 // template's profile met by rays along a stretch of the slot and round its round top. It only finds: it fills
 // nothing, cuts nothing and changes nothing. Pure and paced, no manifold-3d and nothing of src/build, so it may run
 // unasked on a part of any size and stop softly at any pace point (§4.4). No BVH is built: the rays of one floor are
-// tried against the triangles round it one by one, and their number is bounded.
+// tried against the triangles round it one by one, and their number is bounded. Where the model's volume and bodies
+// are given it also names the surface behind the wall at which the existing cut would take the slotted wall off
+// (`standsOn`, analysis/standsOn.ts).
 import { intersect } from '../geom/bvh';
 import { minAreaRect } from '../geom/hull';
 import { PACE_EVERY, type Pace } from '../geom/pace';
@@ -31,7 +33,10 @@ import { triData, type TriData } from '../geom/triData';
 import type { TriMesh, Vec3 } from '../geom/types';
 import type { FoundRecess, RecessSlot } from '../rpc/protocol';
 import { counting, planeAxes, visited, type Wall } from './detectMount';
+import { plateBack, type CutBasis } from './standsOn';
 import { surfaceAt, wallLevels, type WallBasis } from './surface';
+
+export type { CutBasis };
 
 type Soup = Pick<TriMesh, 'positions' | 'indices' | 'bodyOfTri'>;
 type Vec2 = readonly [number, number];
@@ -736,13 +741,17 @@ export function chosen(answers: readonly WallAnswer[]): WallAnswer | null {
  * The rays of all the walls together are bounded by one budget, `opts.budget` or RECESS_MAX_WORK: when it is spent the
  * answer is null, whatever the walls before answered, so that no answer depends on the order the walls are met in and
  * no part of an answer is said. `opts.basis` and `opts.progress` are `recessWalls`'.
+ *
+ * `opts.cut`, when given, is the model's volume and bodies, and the answer's `standsOn` is then looked for: the nearest
+ * flat level deeper behind the wall than the deepest floor looked for, where the existing cut would not refuse
+ * (`plateBack`, analysis/standsOn.ts). Without it `standsOn` is null and nothing is read or paced for it.
  */
 export async function detectRecesses(
   mesh: Soup,
   tris: Uint32Array,
   template: SlotTemplate,
   pace: Pace,
-  opts?: { progress?: (frac: number) => void; basis?: WallBasis; budget?: Budget },
+  opts?: { progress?: (frac: number) => void; basis?: WallBasis; budget?: Budget; cut?: CutBasis },
 ): Promise<FoundRecess | null> {
   const { N, walls } = await recessWalls(mesh, tris, template, pace, { progress: opts?.progress, basis: opts?.basis });
   const budget = opts?.budget ?? { left: RECESS_MAX_WORK };
@@ -757,5 +766,7 @@ export async function detectRecesses(
   const best = chosen(answers);
   if (!best) return null;
   const surface = await surfaceAt(mesh, tris, best.wall.tri, pace);
-  return surface && { kind: 'slot', surface, tier: 'sure', confidence: 0.9, slots: best.slots, pitch: pitchOf(best.slots, template.pitches), others: best.others };
+  const shape = shapeOf(template);
+  const standsOn = surface && shape && opts?.cut ? await plateBack(mesh, tris, N, surface.plane, -shape.floorLo, opts.cut, pace) : null;
+  return surface && { kind: 'slot', surface, tier: 'sure', confidence: 0.9, slots: best.slots, pitch: pitchOf(best.slots, template.pitches), others: best.others, standsOn };
 }

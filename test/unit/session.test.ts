@@ -16,7 +16,7 @@ import { createSession } from '../../src/workers/session';
 import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
-import { withMulticonnectBacker, withMulticonnectSlots } from './mountFixtures';
+import { hooksAcrossPlate, hooksBesidePlate, plateAsBody, withMulticonnectBacker, withMulticonnectSlots } from './mountFixtures';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
 import { intersect } from '../../src/geom/bvh';
@@ -1402,6 +1402,8 @@ describe('workers/session: analyze.recesses (§8.1)', () => {
     const wall = await session.ray({ originM: [40, -100, 0], dirM: [0, 1, 0] }, context());
     expect(found?.surface).toEqual(await session.surfaceAt({ tri: wall?.tri ?? -1 }, context()));
     expect(found?.surface.plane).toEqual({ n: [0, -1, 0], d: 10 });
+    // The slots are in the slab itself: there is no level behind them, and no surface a cut would take them off at.
+    expect(found?.standsOn).toBeNull();
 
     // Every pace point is a check here: the op stops at each of them, as the other reading ops do, and holds no handle.
     expect(counting.checks()).toBeGreaterThan(30);
@@ -1439,6 +1441,9 @@ describe('workers/session: analyze.existing (§8.1)', () => {
       const found = await session.existing({}, counting);
       expect(found, name).toEqual({ mount: await session.mounts({}, context()), recess: await session.recesses({}, context()) });
       expect([found.mount !== null, found.recess !== null], name).toEqual([mount, recess]);
+      // The backer's plate stands on the slab's back, 6.5 thick; slots in the slab itself stand on nothing.
+      if (name === 'a backer') expect(found.recess?.standsOn).toMatchObject({ plane: { n: [0, -1, 0], d: 10 }, depth: 6.5 });
+      else if (recess) expect(found.recess?.standsOn, name).toBeNull();
       // The stage is said first, with no fraction; then how far the finds are, at each tick of the pace (every pace
       // point here), from 0, never back and under 1 to the end.
       expect(new Set(counting.stages), name).toEqual(new Set(['detect']));
@@ -1459,5 +1464,66 @@ describe('workers/session: analyze.existing (§8.1)', () => {
       expect(session.state(), name).toBe(before);
       expect(session.state()?.mount, name).not.toBeNull();
     }
+  });
+
+  const BACK = { n: [0, -1, 0] as Vec3, d: 10 };
+  const loadedStl = async (mesh: ModelData['mesh']): Promise<ReturnType<typeof createSession>> => {
+    const session = createSession();
+    await session.load({ file: fileOf(binaryStl(mesh)), name: 'part.stl' }, context());
+    return session;
+  };
+
+  it('21. the plate comes off at the surface it stands on, and nothing is found after', async () => {
+    const session = await loadedStl(await withMulticonnectBacker('multiboard', 'slab'));
+    const { mount, recess } = await session.existing({}, context());
+    expect(mount).toBeNull();
+    const plane = recess?.standsOn?.plane as typeof BACK;
+    expect(plane).toEqual(BACK);
+    expect(await session.removal({ plane }, context())).toMatchObject({ blocked: null, pieces: 1, depth: 6.5 });
+    const cleaned = await session.removeMount({ plane }, context());
+    // A slotted plate has no lips: the cut carries no way down.
+    expect(cleaned.removed).toStrictEqual({ bodies: [0], plane });
+    expect(cleaned.mesh.indices.length / 3).toBe(12);
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('22. hooks, then the plate on the other face', async () => {
+    const FRONT = { n: [0, 1, 0] as Vec3, d: 10 };
+    const session = await loadedStl(await hooksAcrossPlate());
+    const first = await session.existing({}, context());
+    expect(first.mount).toMatchObject({ tier: 'sure', surface: { plane: BACK } });
+    expect(first.recess?.standsOn?.plane).toEqual(FRONT);
+    // The hooks first, with a way down given here (`withOldHooks` has no lips): the plate is still found, and comes
+    // off in one piece at its own back.
+    const hooksOff = await session.removeMount({ plane: BACK, down: [0, 0, -1] }, context());
+    expect(hooksOff.removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, -1] });
+    const second = await session.existing({}, context());
+    expect(second.mount).toBeNull();
+    expect(second.recess?.standsOn?.plane).toEqual(FRONT);
+    expect(await session.removal({ plane: FRONT }, context())).toMatchObject({ blocked: null, pieces: 1, depth: 6.5 });
+    // The last cut decides: its plane, and no lips (test 20's rule).
+    const plateOff = await session.removeMount({ plane: FRONT }, context());
+    expect(plateOff.removed).toStrictEqual({ bodies: [0], plane: FRONT });
+    expect(plateOff.mesh.indices.length / 3).toBe(32);
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+
+    // Hooks and a plate standing on one plane: the one cut at the hooks' wall takes both.
+    const beside = await loadedStl(await hooksBesidePlate());
+    const both = await beside.existing({}, context());
+    expect(both.mount).toMatchObject({ tier: 'sure', surface: { plane: BACK } });
+    expect(both.recess?.standsOn?.plane).toEqual(BACK);
+    expect(await beside.removal({ plane: BACK }, context())).toMatchObject({ blocked: null, pieces: 5 });
+    expect((await beside.removeMount({ plane: BACK }, context())).mesh.indices.length / 3).toBe(32);
+    expect(await beside.existing({}, context())).toEqual({ mount: null, recess: null });
+
+    // A plate that is a body of its own is not offered; with that body left out there are no slots to find.
+    const { mesh, bodies } = await plateAsBody();
+    const apart = createSession();
+    await apart.load({ file: fileOf(objFile(mesh, bodies)), name: 'part.obj' }, context());
+    const whole = await apart.existing({}, context());
+    expect(whole.recess).not.toBeNull();
+    expect(whole.recess?.standsOn).toBeNull();
+    await apart.setBodies({ included: [true, false] }, context());
+    expect((await apart.existing({}, context())).recess).toBeNull();
   });
 });

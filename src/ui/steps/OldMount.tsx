@@ -9,8 +9,7 @@ import { G_CANCEL } from '../../app/copy/guided';
 import * as C from '../../app/copy/oldMount';
 import { foundMountOf, foundOf } from '../../app/foundMount';
 import { oldMountOf } from '../../app/oldMount';
-import type { AppState, RemovalState } from '../../app/store';
-import type { FoundMount } from '../../rpc/protocol';
+import type { AppState, FoundLead, RemovalState } from '../../app/store';
 import { Card, Go, Key } from '../GuidedParts';
 import { usePointerVerb } from '../usePointer';
 
@@ -27,10 +26,10 @@ function onChipKey(e: KeyboardEvent): void {
 
 /**
  * The marking card: the list of surfaces as chips, the status line, "Remove them", and Cancel while it removes. A click
- * on the part reaches `markAt` through the view (App's service). `found`: what the scan found on this part, which names
+ * on the part reaches `markAt` through the view (App's service). `found`: the find of this part that leads, which names
  * the extra chip while it is that surface.
  */
-export function OldMountCard({ removal, found, controller }: { removal: RemovalState; found?: FoundMount | null; controller: Controller }) {
+export function OldMountCard({ removal, found, controller }: { removal: RemovalState; found?: FoundLead | null; controller: Controller }) {
   const mount = oldMountOf(controller);
   const verb = usePointerVerb();
   const { surfaces, picked, selected, working, failed, preview } = removal;
@@ -188,7 +187,8 @@ export function ScanShown({ checking, said, value }: { checking: boolean; said: 
 
 /**
  * The card a sure find brings before the seat card (§8.4; owner, 2026-12-24): it asks whether the old connectors come
- * off first, since the side that goes on the board is easier to find without them. Its primary opens the marking card
+ * off first, since the side that goes on the board is easier to find without them. A sure find is the find that leads
+ * (app/foundMount.ts's `leadOf`): hooks, or a slotted plate the cut can take off. Its primary opens the marking card
  * on the found surface, with the red preview; nothing is removed before "Remove them", so the button has no check mark,
  * as that card's has none. "Keep them" leads to the seat card, with the found line and its link, and lasts for the
  * part as it stands (app/foundMount.ts's `keep`). Back is the file, as the seat card's. Both buttons wait while
@@ -218,7 +218,8 @@ export function FoundCard({ state, controller }: { state: AppState; controller: 
 
 /**
  * The seat card's notes (§8.4): the line after a removal, and what the scan found on the part shown (app/foundMount.ts),
- * with the link that opens the marking card on it. The seat card is drawn with the scan's answer in hand (the wait
+ * with the link that opens the marking card on it. What is said is the find that leads; a slotted plate the cut can
+ * take off is said as a sure find, on the surface it stands on. The seat card is drawn with the scan's answer in hand (the wait
  * card stays until then, `ScanWait`), so the found line is read with the card, as the removed line is: it is no live
  * region and asks for nothing.
  *

@@ -515,7 +515,8 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const tolerance = SLOT_PARAMS[0];
       if (!tolerance) throw new AppError('internal', 'The Multiconnect slot has no tolerance.');
       ctx.progress('detect', null);
-      const found = await detectRecesses(mesh, includedTris(bodies), { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES }, paceOf(tickOf(ctx)));
+      const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
+      const found = await detectRecesses(mesh, includedTris(bodies), template, paceOf(tickOf(ctx)), { cut: { volume: state.model.volume, bodies } });
       ctx.check();
       return found;
     },
@@ -539,7 +540,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         await tick();
       });
       const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
-      const found = await detectExisting(mesh, includedTris(bodies), lattice, template, pace, (to) => void (frac = to));
+      const found = await detectExisting(mesh, includedTris(bodies), lattice, template, pace, (to) => void (frac = to), { volume: state.model.volume, bodies });
       ctx.check();
       return found;
     },

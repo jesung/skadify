@@ -8,7 +8,7 @@ import type { TriMesh } from '../geom/types';
 import type { FoundExisting } from '../rpc/protocol';
 import type { Points } from '../systems/lattice';
 import { counting, detectMounts, SCAN_SHARE, visited } from './detectMount';
-import { detectRecesses, type SlotTemplate } from './recess';
+import { detectRecesses, type CutBasis, type SlotTemplate } from './recess';
 import { wallLevels } from './surface';
 
 type Soup = Pick<TriMesh, 'positions' | 'indices' | 'bodyOfTri'>;
@@ -25,20 +25,22 @@ export const EXISTING_SHARE = { basis: 0.19, recess: 0.17, mounts: 0.64 } as con
 
 /**
  * `detectRecesses`' answer and `detectMounts`' for the included triangles `tris`, in that order, from one `triData`
- * and one `wallLevels`. An error of either find fails the call.
+ * and one `wallLevels`. An error of either find fails the call. `cut`, when given, is `detectRecesses`' `opts.cut`: the
+ * model's volume and bodies, with which the recess find also answers its `standsOn`.
  *
  * `progress`, when given, is told how far the call is at its pace points, by EXISTING_SHARE: a fraction in [0, 1) that
  * starts at 0 and never goes back. The basis by the triangles visited; the recess find by its three passes (it says
- * nothing while slots are tried and its wall is fitted); the scan by its own fraction, from where that starts when the
- * basis is given. It jumps forward where a find ends early. The answer is the same with and without.
+ * nothing while slots are tried and its wall is fitted, and while the surface behind is looked for); the scan by its
+ * own fraction, from where that starts when the basis is given. It jumps forward where a find ends early. The answer
+ * is the same with and without.
  */
-export async function detectExisting(mesh: Soup, tris: Uint32Array, lattice: Points, template: SlotTemplate, pace: Pace, progress?: (frac: number) => void): Promise<FoundExisting> {
+export async function detectExisting(mesh: Soup, tris: Uint32Array, lattice: Points, template: SlotTemplate, pace: Pace, progress?: (frac: number) => void, cut?: CutBasis): Promise<FoundExisting> {
   const [all, own] = [mesh.indices.length / 3, tris.length];
   const shared = (before: number, length: number, passes = 1): Pace =>
     progress ? counting(pace, (calls) => progress((EXISTING_SHARE.basis * (before + visited(calls, length, passes))) / (all + 2 * own))) : pace;
   const N = await triData(mesh, shared(0, all));
   const basis = { N, levels: await wallLevels(mesh, tris, N, shared(all, own, 2)) };
-  const recess = await detectRecesses(mesh, tris, template, pace, { progress: progress && ((g) => progress(EXISTING_SHARE.basis + EXISTING_SHARE.recess * g)), basis });
+  const recess = await detectRecesses(mesh, tris, template, pace, { progress: progress && ((g) => progress(EXISTING_SHARE.basis + EXISTING_SHARE.recess * g)), basis, cut });
   // Where the scan's fraction starts when it builds no basis: its passes' share of the triangles the basis visited.
   const f0 = (SCAN_SHARE.passes * (all + 2 * own)) / (all + 4 * own);
   const mount = await detectMounts(mesh, tris, lattice, pace, progress && ((f) => progress(EXISTING_SHARE.basis + EXISTING_SHARE.recess + (EXISTING_SHARE.mounts * (f - f0)) / (1 - f0))), basis);

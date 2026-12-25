@@ -104,7 +104,7 @@ test('a late chunk on a busy page: the card still says it is checking for old co
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]): void {
-      if ((args[0] as { op?: string } | null)?.op === 'analyze.mounts') {
+      if ((args[0] as { op?: string } | null)?.op === 'analyze.existing') {
         Object.assign(window, { scanPosted: true });
         for (const until = performance.now() + 400; performance.now() < until; );
       }

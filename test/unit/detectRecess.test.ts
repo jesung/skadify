@@ -663,7 +663,7 @@ describe('analysis/recess: the slots cut into a part (§8.1)', () => {
       return [...source.matchAll(/^import\s+(type\s+)?[^;]*?from\s+'([^']+)';/gm)].map((m) => ({ type: m[1] !== undefined, from: m[2] ?? '' }));
     };
     const imports = importsOf('recess.ts');
-    expect(imports.map((i) => i.from)).toEqual(['../geom/bvh', '../geom/hull', '../geom/pace', '../geom/tolerances', '../geom/triData', '../geom/types', '../rpc/protocol', './detectMount', './surface']);
+    expect(imports.map((i) => i.from)).toEqual(['../geom/bvh', '../geom/hull', '../geom/pace', '../geom/tolerances', '../geom/triData', '../geom/types', '../rpc/protocol', './detectMount', './standsOn', './surface']);
     expect(imports.filter((i) => /manifold|\/build\/|\/systems\//.test(i.from))).toEqual([]);
     expect(imports.filter((i) => i.from.includes('/rpc/')).every((i) => i.type)).toBe(true);
     expect(importsOf('detectMount.ts').map((i) => i.from)).toEqual(['../geom/pace', '../geom/tolerances', '../geom/triData', '../geom/types', '../rpc/protocol', '../systems/lattice', './surface']);

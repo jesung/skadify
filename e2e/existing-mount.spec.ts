@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { NO_PACE } from '../src/geom/pace.ts';
 import { LIMITS } from '../src/io/limits.ts';
 import { parse3mf } from '../src/io/threemf/read.ts';
-import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, solidOf, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withStackedTabs, withThirdPartyPegs } from '../test/fixtures/gen.ts';
+import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, solidOf, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withProfileSlot, withStackedTabs, withThirdPartyPegs, slotHalf } from '../test/fixtures/gen.ts';
 import { answerUse, built, cardReady, dropFile, dropTo, found, foundCard, holdableWorker, inDrawer, keepThem, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, seated, showFound, toDownload, viewerReady } from './helpers.ts';
 
 type File = { name: string; bytes: Uint8Array };
@@ -46,7 +46,7 @@ const screen = (page: Page): Locator => page.getByTestId('guided');
 const scanLine = (page: Page): Locator => page.getByTestId('g-scan');
 const scanBar = (page: Page): Locator => page.getByTestId('g-scan-bar');
 const focusOf = (page: Page): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.id ?? document.activeElement?.tagName ?? 'none');
-/** How many scans for a part's own connectors the page has sent its worker (`analyze.mounts`; counted in the page). */
+/** How many scans for a part's own connectors the page has sent its worker (`analyze.existing`; counted in the page). */
 const scans = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { scansAsked: number }).scansAsked);
 
 type Held = Awaited<ReturnType<typeof holdableWorker>>;
@@ -59,7 +59,7 @@ test.beforeEach(async ({ page }) => {
     Object.assign(window, { scansAsked: 0 });
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]): void {
-      if ((args[0] as { op?: string } | null)?.op === 'analyze.mounts') (window as unknown as { scansAsked: number }).scansAsked++;
+      if ((args[0] as { op?: string } | null)?.op === 'analyze.existing') (window as unknown as { scansAsked: number }).scansAsked++;
       (post as (...a: unknown[]) => void).apply(this, args);
     } as typeof post;
   });
@@ -1395,3 +1395,96 @@ test('a sure find on a part no hook fits: the card that asks for another side ha
   await expect(page.getByTestId('g-seat-good')).toBeEnabled();
 });
 
+
+// A slotted plate on a part's back (§8.1, §8.4): skadify's own, built by the registry, which Playwright cannot load,
+// so the two parts are committed files (fixtures.test pins each to its function). On the slab the plate's back is a
+// surface of the card's list; on the narrow slab it is not.
+const staticPart = (name: string): File => ({ name, bytes: new Uint8Array(readFileSync(new URL(`../test/fixtures/static/${name}`, import.meta.url))) });
+const plate = (): File => staticPart('withMulticonnectBacker.stl');
+const OF_PLATE = 'This removes 1 piece that sticks out 6.5 mm.';
+
+test('skadify’s own slotted plate: the found card asks, its button shows the plate in red, and Remove them takes it off', async ({ page }) => {
+  test.setTimeout(90_000);
+  await dropped(page, plate(), 'found');
+  await found(page, 'sure');
+  const card = asks(page);
+  const canvas = canvasOf(page);
+  await expect(card).toHaveAttribute('data-found', 'sure');
+  await expect(card.locator('#g-title')).toHaveText(FOUND_TITLE);
+  await expect(card.locator('.g-help')).toHaveText(FOUND_HELP);
+  await expect(card.locator('.g-beta')).toHaveText('Beta');
+  await expect(showFirst(page)).toHaveText(LINK);
+  await expect(keep(page)).toHaveText('Keep them');
+  await expect(canvas).toHaveAttribute('data-model-triangles', '844');
+  expect(await scans(page)).toBe(1);
+
+  // The card opens on the surface the plate stands on, which the list has.
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(page.getByTestId('g-old-mount').locator('.g-beta')).toHaveText('Beta');
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(chip(page, 'picked')).toHaveCount(0);
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+
+  // The cut part is a new model, scanned in its turn: the bare slab, with nothing found.
+  await removed(page);
+  await expect(page.getByTestId('g-removed')).toContainText('skadify removed the old connectors.');
+  await expect(page.getByTestId('g-put-back')).toHaveText('Put them back');
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(card).toHaveCount(0);
+  await found(page, 'none');
+  await expect(said(page)).toHaveText('');
+  await expect(show(page)).toHaveCount(0);
+  expect(await scans(page)).toBe(2);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '12');
+  // The side the plate stood on is on the board.
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+});
+
+test('Keep them on a slotted plate: the seat card says what was found, and its link opens the card on the plate’s back', async ({ page }) => {
+  await dropped(page, plate(), 'found');
+  await keepThem(page);
+  await found(page, 'sure');
+  await expect(said(page)).toHaveText(withBeta(SURE));
+  await expect(note(page).locator('.g-beta')).toHaveText('Beta');
+  await expect(show(page)).toHaveText(LINK);
+  await showFound(page);
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await expect(canvasOf(page)).not.toHaveAttribute('data-removal-triangles', '0');
+  // Back is the seat card, with its line; the card that asks does not come again.
+  await page.getByTestId('g-back').click();
+  await seated(page);
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(asks(page)).toHaveCount(0);
+  await expect(said(page)).toHaveText(withBeta(SURE));
+  await expect(canvasOf(page)).toHaveAttribute('data-model-triangles', '844');
+  expect(await scans(page)).toBe(1);
+});
+
+test('a slotted plate whose back is not in the list: the card opens on the chip that names the surface skadify found', async ({ page }) => {
+  await dropped(page, staticPart('plateOnNarrowSlab.stl'), 'found');
+  await found(page, 'sure');
+  await showFirst(page).click();
+  await oldMountReady(page);
+  // No surface is listed, so the one chip is the found surface's own, checked, with its preview.
+  await expect(page.getByTestId('g-old-mount-list').getByRole('radio')).toHaveCount(1);
+  await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
+  await expect(chip(page, 'picked')).toHaveText('● The surface skadify found');
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await expect(canvasOf(page)).not.toHaveAttribute('data-removal-triangles', '0');
+  await expect(go(page)).toBeEnabled();
+});
+
+test('slots in a part’s own wall: nothing is said (fork 3)', async ({ page }) => {
+  await dropped(page, { name: 'slot.stl', bytes: binaryStl(await withProfileSlot(slotHalf())) });
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await found(page, 'none');
+  await expect(said(page)).toHaveText('');
+  await expect(note(page).locator('.g-beta')).toHaveCount(0);
+  await expect(show(page)).toHaveCount(0);
+  await expect(asks(page)).toHaveCount(0);
+  expect(await scans(page)).toBe(1);
+});

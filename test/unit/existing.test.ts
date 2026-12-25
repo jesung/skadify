@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { detectMounts } from '../../src/analysis/detectMount';
 import { detectExisting, EXISTING_SHARE } from '../../src/analysis/existing';
-import { detectRecesses, type SlotTemplate } from '../../src/analysis/recess';
+import { detectRecesses, type CutBasis, type SlotTemplate } from '../../src/analysis/recess';
+import { cutAt } from '../../src/build/removeMount';
+import { manifold } from '../../src/geom/manifoldBridge';
 import { NO_PACE, PACE_EVERY } from '../../src/geom/pace';
 import type { ModelData, TriMesh } from '../../src/geom/types';
 import type { FoundExisting } from '../../src/rpc/protocol';
@@ -15,7 +17,7 @@ import { MULTICONNECT_PITCHES, SLOT_HALF, SLOT_PARAMS } from '../../src/systems/
 import { SKADIS } from '../../src/systems/skadis';
 import { createSession } from '../../src/workers/session';
 import { bigWithPegs, binaryStl, join, slab, translated, withOldHooks } from '../fixtures/gen';
-import { withMulticonnectBacker, withMulticonnectSlots } from './mountFixtures';
+import { hooksBesidePlate, withMulticonnectBacker, withMulticonnectSlots } from './mountFixtures';
 
 const ctx: OpContext = { progress: () => {}, yield: async () => {}, check: () => {} };
 const LATTICE = SKADIS.lattice as Points;
@@ -102,5 +104,24 @@ describe('analysis/existing: both finds from one pass (§8.1)', () => {
     expect(imports.filter((i) => /manifold|\/build\//.test(i.from))).toEqual([]);
     expect(imports.filter((i) => i.from.includes('/systems/') || i.from.includes('/rpc/')).every((i) => i.type)).toBe(true);
     expect(source).not.toMatch(/\bimport\(/);
+  });
+
+  it('3. given the model’s volume and bodies, the recess is detectRecesses’ own with them', async () => {
+    for (const [name, mesh] of [['the Multiboard backer on slab', await withMulticonnectBacker('multiboard', 'slab')], ['hooks beside a plate', await hooksBesidePlate()]] as const) {
+      const model = await loaded(mesh);
+      const tris = included(model);
+      const cut: CutBasis = { volume: model.volume, bodies: model.bodies };
+      const found = await detectExisting(model.mesh, tris, LATTICE, TEMPLATE, NO_PACE, undefined, cut);
+      expect(found, name).toEqual({ mount: await detectMounts(model.mesh, tris, LATTICE, NO_PACE), recess: await detectRecesses(model.mesh, tris, TEMPLATE, NO_PACE, { cut }) });
+      expect(found.recess?.standsOn?.plane, name).toEqual({ n: [0, -1, 0], d: 10 });
+      // Without them nothing else of the answer differs.
+      expect({ mount: found.mount, recess: { ...found.recess, standsOn: null } }, name).toEqual(await detectExisting(model.mesh, tris, LATTICE, TEMPLATE, NO_PACE));
+      if (name !== 'hooks beside a plate') continue;
+      // The hooks' wall and the plate's back are one plane, and one cut there takes both: four connectors and the plate.
+      expect(found.mount).toMatchObject({ tier: 'sure', surface: { plane: { n: [0, -1, 0], d: 10 } } });
+      const off = await cutAt(await manifold(), model, { n: [0, -1, 0], d: 10 }, NO_PACE);
+      expect(off).toMatchObject({ blocked: null, pieces: 5 });
+      expect(off.depth).toBeCloseTo(10.6, 5);
+    }
   });
 });

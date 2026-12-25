@@ -96,7 +96,7 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
     if (scanHeld(s, f)) return 'wait';
     // A sure find asks first, on a card of its own: until the user keeps the connectors, removes them, has confirmed
     // the side or is on the detour. `found` is written only by the chunk, so this card never comes before it.
-    if (s.phase === 'ready' && !f.fixing && s.found?.model === s.model && s.found.mount?.tier === 'sure' && !s.found.kept && !s.model?.removed && s.back?.candidates.length && !s.back.confirmed) return 'found';
+    if (s.phase === 'ready' && !f.fixing && s.found?.model === s.model && s.found.lead?.tier === 'sure' && !s.found.kept && !s.model?.removed && s.back?.candidates.length && !s.back.confirmed) return 'found';
     return 'seat';
   }
   if (shown === 'use') return 'use';

@@ -206,7 +206,8 @@ export class OldMount {
     if (!card || !model || !plane || card.working !== null || card.failed || !card.preview?.removed) return;
     const n = ++this.seq;
     const { restore } = this.host.store.get();
-    // Only a cut at the found wall carries the way its lips hung (§6.7): on another surface those lips did not stand.
+    // Only a cut at the found wall carries the way its lips hung (§6.7): on another surface those lips did not stand,
+    // and a slotted plate has no lips.
     const find = foundOf(this.host.store.get());
     const down = find && samePlane(plane, find.surface.plane) ? find.down : null;
     this.write(n, { working: 'remove' });

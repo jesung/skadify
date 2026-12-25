@@ -84,7 +84,22 @@ import {
   withThroughHoles,
   withVertexOn,
 } from '../fixtures/gen';
-import { withMulticonnectBacker, withMulticonnectSlots, withSkadisHooks } from './mountFixtures';
+import {
+  hooksAcrossPlate,
+  hooksBesidePlate,
+  plateAsBody,
+  plateAsShell,
+  plateOnBedFace,
+  plateOnBinLaid,
+  plateOnNarrowSlab,
+  plateOnSmallSlab,
+  plateOnThinBin,
+  plateUnderPost,
+  steppedSlots,
+  withMulticonnectBacker,
+  withMulticonnectSlots,
+  withSkadisHooks,
+} from './mountFixtures';
 import { holdOutParts, zooParts } from '../fixtures/zoo';
 
 /** Edges used other than exactly once in each direction: none for a closed, consistently wound mesh. */
@@ -125,6 +140,33 @@ describe('test fixtures (DESIGN §11.1)', () => {
     expect(model.bodies).toMatchObject([{ solid: true, included: true }]);
     expect(model.volume).toBeCloseTo(120969.419, 2);
     expect(boundsOf(model.mesh)).toEqual(boundsOf(made));
+  });
+
+  // skadify's own slotted plate on a generated slab, for the browser tests, by the same rule (§8.1, §8.4): on the slab
+  // the plate's back is a surface of the marking card's list; on the narrow slab it is not, and the card's extra chip
+  // names it.
+  it.each([
+    ['withMulticonnectBacker.stl', () => withMulticonnectBacker('multiboard', 'slab'), 844, 128768.64, { min: [-50, -16.5, -30], max: [50, 10, 30] }],
+    ['plateOnNarrowSlab.stl', plateOnNarrowSlab, 844, 64939.36, { min: [-25, -16.5, -30], max: [25, 10, 30] }],
+  ])('static/%s is its function’s part written out', async (name, make, triangles, volume, bounds) => {
+    const path = fileURLToPath(new URL(`../fixtures/static/${name}`, import.meta.url));
+    const made = await make();
+    if (process.env.SKADIFY_RECORD === '1') writeFileSync(path, binaryStl(made));
+    const bytes = new Uint8Array(readFileSync(path));
+    expect(bytes.byteLength).toBe(84 + 50 * triangles);
+    const session = createSession();
+    const ctx = { progress: () => {}, yield: async () => {}, check: () => {} };
+    const model = await session.load({ file: bytes.slice().buffer, name }, ctx);
+    expect(model.mesh.indices.length / 3).toBe(made.indices.length / 3);
+    expect(model.mesh.indices.length / 3).toBe(triangles);
+    expect(model.bodies).toMatchObject([{ solid: true, included: true }]);
+    expect(model.volume).toBeCloseTo(volume, 1);
+    expect(boundsOf(model.mesh)).toEqual(boundsOf(made));
+    const got = boundsOf(model.mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo(bounds.min[k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo(bounds.max[k] ?? NaN, 4);
+    }
   });
 
   it.each([
@@ -269,6 +311,40 @@ describe('test fixtures (DESIGN §11.1)', () => {
     const solid = await solidOf(mesh);
     expect(solid).toMatchObject({ status: 'NoError', components: 1 });
     expect(body - solid.volume).toBeCloseTo(missing, 2);
+  });
+
+  // The parts with a slotted plate on them, and the slots in a thick section (§8.1, §11.1): `shells` is the closed
+  // shells the mesh is made of, `volume` their solid's.
+  it.each([
+    ['plateOnBedFace [own]', plateOnBedFace, 828, { min: [-50, -30, -16.5], max: [50, 30, 10] }, 1, 152216.41],
+    ['plateOnBinLaid [own]', plateOnBinLaid, 862, { min: [-60, -60, -10.5], max: [60, 60, 60] }, 1, 205255.52],
+    ['plateOnThinBin [own]', plateOnThinBin, 860, { min: [-40, -36.5, -30], max: [40, 30, 30] }, 1, 33946.76],
+    ['plateOnSmallSlab [own]', plateOnSmallSlab, 436, { min: [-15, -16.5, -21], max: [15, 10, 21] }, 1, 27858.96],
+    ['plateOnNarrowSlab [own]', plateOnNarrowSlab, 844, { min: [-25, -16.5, -30], max: [25, 10, 30] }, 1, 64939.36],
+    ['plateAsShell() [own]', () => plateAsShell(), 432, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 2, 137055.77],
+    ['plateAsShell(0.5) [own]', () => plateAsShell(0.5), 432, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 2, 138555.77],
+    ['plateAsBody [own]', async () => (await plateAsBody()).mesh, 432, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 2, 137055.77],
+    ['plateUnderPost [own]', plateUnderPost, 444, { min: [-50, -20, -30], max: [50, 10, 30] }, 3, 143455.77],
+    ['steppedSlots(12) [own]', () => steppedSlots(12), 844, { min: [-60, -6, -45], max: [60, 15, 45] }, 1, 136111.53],
+    ['steppedSlots(30) [own]', () => steppedSlots(30), 844, { min: [-60, -15, -45], max: [60, 24, 45] }, 1, 190111.53],
+    ['hooksBesidePlate [own]', hooksBesidePlate, 920, { min: [-50, -20.6, -30], max: [200, 10, 30] }, 2, 250306.88],
+    ['hooksAcrossPlate [own]', hooksAcrossPlate, 920, { min: [-50, -20.6, -30], max: [200, 16.5, 30] }, 2, 250306.88],
+  ])('%s has its bounds and is closed', async (_name, make, triangles, bounds, shells, volume) => {
+    const mesh = await make();
+    expect(mesh.indices.length / 3).toBe(triangles);
+    const got = boundsOf(mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo(bounds.min[k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo(bounds.max[k] ?? NaN, 4);
+    }
+    expect(unpairedEdges(mesh)).toEqual([]);
+    const solid = await solidOf(mesh);
+    expect(solid).toMatchObject({ status: 'NoError', components: shells });
+    expect(solid.volume).toBeCloseTo(volume, 1);
+  });
+
+  it('plateAsBody: the part and its plate, as two bodies', async () => {
+    expect((await plateAsBody()).bodies).toEqual([{ name: 'Part', triStart: 0, triCount: 12 }, { name: 'Plate', triStart: 12, triCount: 420 }]);
   });
 
   it('the slot fixtures’ numbers are written out in gen.ts, and are the ones multiconnect.ts cuts with', () => {

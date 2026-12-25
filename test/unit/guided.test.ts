@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { answer, flowView } from '../../src/app/flow';
+import { foundState } from '../../src/app/foundMount';
 import { autoLayout, autoPick, autoStep, guidedDrawer, guidedFlags, guidedScreen, scanHeld, setGuidedFlags, takesSideClick, watchGuided } from '../../src/app/guided';
 import { autoReason } from '../../src/app/guidedLater';
 import { exampleKey, type HangsExample } from '../../src/app/side';
 import { initialState, type AppState, type BackState, type PlaceState, type RemovalState, type UpState } from '../../src/app/store';
 import type { BackCandidate, ModelData, MountContext } from '../../src/geom/types';
-import type { FoundMount } from '../../src/rpc/protocol';
+import type { FoundExisting, FoundMount, FoundRecess } from '../../src/rpc/protocol';
 import type { Suggestion } from '../../src/systems/types';
 
 const mesh = { positions: new Float32Array(), indices: new Uint32Array() };
@@ -34,8 +35,13 @@ const answered = (s: AppState, ...ids: Parameters<typeof answer>[1][]): AppState
 const flags = { fixing: false, manual: false };
 /** A find of the scan for old connectors, as the chunk writes it. */
 const find = (tier: FoundMount['tier']): FoundMount => ({ tier, surface: { plane: { n: [0, -1, 0], d: 0 } } }) as unknown as FoundMount;
+/** The scan's answer with a hook find and, where given, a recess find. */
+const said = (mount: FoundMount | null, recess: FoundRecess | null = null): FoundExisting => ({ mount, recess });
+/** A recess find with nothing the cut can take off, and one with the surface its plate stands on. */
+const SLOTS = { kind: 'slot', surface: { plane: { n: [0, -1, 0], d: 6.5 } }, tier: 'sure', standsOn: null } as unknown as FoundRecess;
+const PLATE = { ...SLOTS, standsOn: { plane: { n: [0, -1, 0], d: 0 }, area: 4000, depth: 6.5 } } as FoundRecess;
 /** The state with the scan of its model ended (nothing found, unless a find is given): the seat card waits for that. */
-const scanned = (s: AppState, mount: FoundMount | null = null): AppState => with_(s, { found: { model: s.model as ModelData, mount } });
+const scanned = (s: AppState, mount: FoundMount | null = null): AppState => with_(s, { found: foundState(s.model as ModelData, said(mount)) });
 const screen = (s: AppState): string => guidedScreen(s, flowView(s), flags);
 const auto = (s: AppState) => autoStep(s, flowView(s), flags);
 
@@ -116,7 +122,7 @@ describe('app/guided', () => {
     const failed = { fixing: false, manual: false, unscanned: true };
     for (const base of [atSide, atHangs]) {
       // No answer yet, and an answer of another part: the wait card stays.
-      for (const s of [base, with_(base, { found: null }), with_(base, { found: { model: other, mount: null } }), with_(base, { found: { model: other, mount: find('sure') } })]) {
+      for (const s of [base, with_(base, { found: null }), with_(base, { found: foundState(other, said(null)) }), with_(base, { found: foundState(other, said(find('sure'))) })]) {
         expect(scanHeld(s, flags)).toBe(true);
         expect(screen(s)).toBe('wait');
         // Only in the ready phase: a seat card under the error banner is not held.
@@ -190,10 +196,10 @@ describe('app/guided', () => {
       expect(screen(scanned(base, find('maybe')))).toBe('seat');
       expect(screen(scanned(base))).toBe('seat');
       // "Keep them": the seat card, for this part.
-      expect(screen(with_(sure, { found: { model, mount: find('sure'), kept: true } }))).toBe('seat');
+      expect(screen(with_(sure, { found: foundState(model, said(find('sure')), true) }))).toBe('seat');
       // After a removal what is still found is a line: the part has `removed`.
       const cut = { ...model, removed: { bodies: [0], plane: { n: [0, -1, 0], d: 0 } } } as unknown as ModelData;
-      expect(screen(with_(sure, { model: cut, found: { model: cut, mount: find('sure') } }))).toBe('seat');
+      expect(screen(with_(sure, { model: cut, found: foundState(cut, said(find('sure'))) }))).toBe('seat');
       // On the detour the line and its link are on the card.
       expect(guidedScreen(sure, flowView(sure), { fixing: true, manual: false })).toBe('seat');
       // Not in the error phase.
@@ -203,7 +209,23 @@ describe('app/guided', () => {
       expect(screen(marking)).toBe('old-mount');
       expect(screen(with_(marking, { removal: null }))).toBe('found');
       // An answer of another part is no answer: the wait.
-      expect(screen(with_(sure, { found: { model: { ...model } as ModelData, mount: find('sure') } }))).toBe('wait');
+      expect(screen(with_(sure, { found: foundState({ ...model } as ModelData, said(find('sure'))) }))).toBe('wait');
+
+      // A slotted plate the cut can take off leads as a sure find does (§8.4): the same card, by the same rule.
+      const plate = with_(base, { found: foundState(model, said(null, PLATE)) });
+      expect(plate.found?.lead).toMatchObject({ kind: 'recess', tier: 'sure' });
+      expect(screen(plate)).toBe('found');
+      expect(screen(with_(plate, { found: foundState(model, said(null, PLATE), true) }))).toBe('seat');
+      expect(screen(with_(plate, { model: cut, found: foundState(cut, said(null, PLATE)) }))).toBe('seat');
+      expect(screen(with_(plate, { back: back({ confirmed: true }), flow: { ...plate.flow, open: 'hangs' } }))).toBe('seat');
+      expect(guidedScreen(plate, flowView(plate), { fixing: true, manual: false })).toBe('seat');
+      // Slots with nothing the cut can take off say nothing: the plain seat card.
+      const slots = with_(base, { found: foundState(model, said(null, SLOTS)) });
+      expect(slots.found).toMatchObject({ mount: null, recess: SLOTS, lead: null });
+      expect(screen(slots)).toBe('seat');
+      // Hedged hooks give way to a plate, and alone they stay a line on the seat card, with or without such slots.
+      expect(screen(with_(base, { found: foundState(model, said(find('maybe'), PLATE)) }))).toBe('found');
+      expect(screen(with_(base, { found: foundState(model, said(find('maybe'), SLOTS)) }))).toBe('seat');
     }
     // A side that was confirmed and is opened again: the seat card, with the line.
     const again = scanned(with_(atHangs, { back: back({ confirmed: true }), flow: { ...atHangs.flow, open: 'hangs' } }), find('sure'));
@@ -297,7 +319,7 @@ describe('app/guided', () => {
     const sure = scanned(atHangs, find('sure'));
     expect(screen(sure)).toBe('found');
     expect(takes(sure)).toBe(false);
-    const kept = with_(sure, { found: { model, mount: find('sure'), kept: true } });
+    const kept = with_(sure, { found: foundState(model, said(find('sure')), true) });
     expect(screen(kept)).toBe('seat');
     expect(takes(kept)).toBe(true);
     // And on no other step.
