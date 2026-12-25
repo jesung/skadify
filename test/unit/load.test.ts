@@ -112,6 +112,27 @@ describe('io/load', () => {
     await expect(loadModel(bytes, 'x.stl', tick)).rejects.toMatchObject({ code: 'empty-model' });
   });
 
+  it('says why a file gave no triangle where the reader knows, and keeps the code (io/refusals.ts)', async () => {
+    const cloud = plyFile('ascii', plyElements(slabMesh).slice(0, 1));
+    await expect(loadModel(cloud, 'cloud.ply', tick)).rejects.toMatchObject({
+      code: 'empty-model',
+      message: 'This file is a point cloud: it has points but no surface.',
+      detail: { say: expect.stringContaining('point cloud to mesh') as string },
+    });
+    // No cause is known of a GLB with no mesh: the error is the one it was, with no detail.
+    const none: unknown = await loadModel(glbOf(slabMesh, { nodes: [{}] }), 'x.glb', tick).catch((e: unknown) => e);
+    expect(none).toMatchObject({ code: 'empty-model', message: 'The file contains no triangles.' });
+    expect((none as { detail?: unknown }).detail).toBeUndefined();
+  });
+
+  it('tells a .gltf by its name and its first character, and refuses it as any unknown file', async () => {
+    const gltf = { code: 'unsupported-format', message: expect.stringContaining('glTF file in its text form (.gltf)') as string, detail: { say: 'Export it as binary glTF (.glb) and drop that.' } };
+    await expect(loadModel(strToU8('{"asset":{"version":"2.0"}}'), 'x.GLTF', tick)).rejects.toMatchObject(gltf);
+    await expect(loadModel(garbage(), 'x.gltf', tick)).rejects.toMatchObject({ code: 'unsupported-format', message: 'The file type is not recognised.' });
+    // By content first: an STL named .gltf is an STL.
+    expect((await loadModel(slabStl, 'slab.gltf', tick)).format).toBe('stl');
+  });
+
   describe('notes (io/notes.ts)', () => {
     const N1 = 'A triangle with a corner that has no valid position was left out.';
     const N2 = 'A face or strip in the file has fewer than 3 corners. It has no surface and was left out.';

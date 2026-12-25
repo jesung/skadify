@@ -13,10 +13,11 @@ import { det3, fromBasis, multiply, transformPoints } from '../geom/mat4';
 import { PACE_EVERY, type Pace } from '../geom/pace';
 import type { Body, Mat4, Vec3 } from '../geom/types';
 import { AppError } from '../rpc/protocol';
-import { dropTriangles, matchesAt, MAX_BODIES, meshWithBodies, newBody, parseFailed, textOf, tooLarge, type ParseResult } from './common';
+import { dropTriangles, matchesAt, MAX_BODIES, meshWithBodies, newBody, parseFailed, textOf, type ParseResult } from './common';
 import type { MemoryRule } from './limits';
 import { MEMORY, refuseOverMemory } from './memory';
 import { UnreadNames, type ImportNote } from './notes';
+import { compressedWith, needsUnread, outsideFile, overBodies, overJson, overTriangles } from './refusals';
 
 const HEADER_BYTES = 12;
 const CHUNK_HEADER_BYTES = 8;
@@ -113,10 +114,6 @@ interface Instance {
   plan: MeshPlan;
   /** Null for the one copy at the node itself. */
   copies: Copies | null;
-}
-
-function compressed(): AppError {
-  return new AppError('compressed-glb', 'The GLB is Draco or meshopt compressed.');
 }
 
 function objectOf(value: unknown): Json {
@@ -306,10 +303,13 @@ class Gltf {
   private bufferView(index: unknown): { offset: number; length: number; stride: unknown } {
     const bufferView = objectOf(this.bufferViews[integerOf(index, this.bufferViews.length)]);
     // Before the buffer check: a meshopt fallback buffer is one this reader refuses, and the file is compressed.
-    if (hasExtension(bufferView, MESHOPT)) throw compressed();
+    if (hasExtension(bufferView, MESHOPT)) throw compressedWith('meshopt');
     // Buffer 0 without a uri is the BIN chunk; any other buffer's data is outside the file.
-    if (integerOf(bufferView['buffer'], this.buffers.length) !== 0 || this.binLength < 0) throw parseFailed();
-    if (objectOf(this.buffers[0])['uri'] !== undefined) throw parseFailed();
+    // A buffer with a `uri` is said in its own words (io/refusals.ts); the look at it is soft and refuses nothing more.
+    const buffer = integerOf(bufferView['buffer'], this.buffers.length);
+    if (buffer !== 0 || this.binLength < 0) throw outsideFile(soft(this.buffers[buffer])?.['uri']) ?? parseFailed();
+    const uri = objectOf(this.buffers[0])['uri'];
+    if (uri !== undefined) throw outsideFile(uri) ?? parseFailed();
     const offset = bufferView['byteOffset'] === undefined ? 0 : integerOf(bufferView['byteOffset']);
     const length = integerOf(bufferView['byteLength']);
     if (offset + length > this.binLength) throw parseFailed();
@@ -333,7 +333,7 @@ class Gltf {
    */
   view(index: unknown, type: string, componentTypes: readonly number[], draco: boolean, sparse: boolean): View {
     const accessor = objectOf(this.accessors[integerOf(index, this.accessors.length)]);
-    if (accessor['bufferView'] === undefined && (draco || accessor['sparse'] === undefined)) throw draco ? compressed() : parseFailed();
+    if (accessor['bufferView'] === undefined && (draco || accessor['sparse'] === undefined)) throw draco ? compressedWith('Draco') : parseFailed();
     if (accessor['sparse'] !== undefined && !sparse) throw parseFailed();
     const componentType = accessor['componentType'];
     if (accessor['type'] !== type || typeof componentType !== 'number' || !componentTypes.includes(componentType)) throw parseFailed();
@@ -455,7 +455,7 @@ function readContainer(bytes: Uint8Array, data: DataView): { root: Json; binStar
     if (start + chunkLength > length) throw parseFailed({ offset });
     if (json === null) {
       if (type !== JSON_CHUNK) throw parseFailed({ offset });
-      if (chunkLength > MAX_JSON_BYTES) throw tooLarge({ jsonBytes: chunkLength, limit: MAX_JSON_BYTES });
+      if (chunkLength > MAX_JSON_BYTES) throw overJson(chunkLength, MAX_JSON_BYTES);
       json = [start, start + chunkLength];
     } else if (type === BIN_CHUNK && binLength < 0) {
       [binStart, binLength] = [start, chunkLength];
@@ -527,12 +527,12 @@ function copiesOf(node: Json, gltf: Gltf): Copies | null {
 }
 
 /**
- * The extensions the file uses or requires that are neither read nor passed over, as a note. Paced
- * every `PACE_EVERY` entries, and those taken in one go: a list can hold tens of millions.
+ * The extensions `lists` name that are neither read nor passed over, as a note; what is no list is
+ * passed over. Paced every `PACE_EVERY` entries, and those taken in one go: a list can hold tens of millions.
  */
-async function unreadExtensions(root: Json, pace: Pace): Promise<ImportNote | null> {
+async function unreadExtensions(lists: readonly unknown[], pace: Pace): Promise<Extract<ImportNote, { kind: 'extensions' }> | null> {
   const unread = new UnreadNames(KNOWN_EXTENSIONS);
-  for (const list of [root['extensionsUsed'], root['extensionsRequired']]) {
+  for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (let from = 0; from < list.length; from += PACE_EVERY) {
       await pace();
@@ -607,8 +607,31 @@ export async function parseGlb(
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const { root, binStart, binLength } = readContainer(bytes, data);
   const required = arrayOf(root['extensionsRequired']);
-  if (required.includes(DRACO) || required.includes(MESHOPT)) throw compressed();
-  const extensions = await unreadExtensions(root, pace);
+  if (required.includes(DRACO)) throw compressedWith('Draco');
+  if (required.includes(MESHOPT)) throw compressedWith('meshopt');
+  try {
+    return await readScene(bytes, data, root, binStart, binLength, maxTriangles, pace, memory);
+  } catch (error) {
+    // A file that could not be parsed and has no words of its own: when it requires an extension
+    // that is not read, the refusal names it. One paced scan of one list, after the refusal.
+    if (!(error instanceof AppError) || error.code !== 'parse-failed' || error.detail?.['say'] !== undefined) throw error;
+    const unread = await unreadExtensions([required], pace);
+    throw unread ? needsUnread(error, unread) : error;
+  }
+}
+
+/** The scene of a container that is not refused as compressed. */
+async function readScene(
+  bytes: Uint8Array,
+  data: DataView,
+  root: Json,
+  binStart: number,
+  binLength: number,
+  maxTriangles: number,
+  pace: Pace,
+  memory: MemoryRule,
+): Promise<ParseResult> {
+  const extensions = await unreadExtensions([root['extensionsUsed'], root['extensionsRequired']], pace);
   const gltf = new Gltf(root, binStart, binLength);
   const { nodes } = gltf;
   const animated = await animatedNodes(root, nodes.length, pace);
@@ -656,8 +679,8 @@ export async function parseGlb(
     if (n === 0) continue;
     triangles += n * plan.triangles;
     vertices += n * plan.vertices;
-    if (triangles > maxTriangles) throw tooLarge({ limit: maxTriangles });
-    if (instances.length >= MAX_BODIES) throw tooLarge({ bodies: instances.length + 1, limit: MAX_BODIES });
+    if (triangles > maxTriangles) throw overTriangles(maxTriangles);
+    if (instances.length >= MAX_BODIES) throw overBodies(instances.length + 1, MAX_BODIES);
     const name = [node['name'], plan.name].find((n) => typeof n === 'string' && n !== '');
     instances.push({ name: typeof name === 'string' ? name : `Body ${instances.length + 1}`, toModel: multiply(TO_MODEL, world), plan, copies });
     // The node gives a body. Its transform above is applied as written, with a skin or without.

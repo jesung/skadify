@@ -4,12 +4,13 @@ import { pacer, type Pace } from '../geom/pace';
 import { extentOf } from '../geom/tolerances';
 import type { ModelData } from '../geom/types';
 import { AppError } from '../rpc/protocol';
-import type { ParseResult, Tick } from './common';
+import { startsWith, type ParseResult, type Tick } from './common';
 import { parseGlb } from './glb';
 import { LIMITS, type Limits } from './limits';
 import { sayNotes } from './notes';
 import { parseObj } from './obj';
 import { parsePly } from './ply';
+import { noSurface, textGltf } from './refusals';
 import { sniff } from './sniff';
 import { parseStl } from './stl';
 import { parse3mf } from './threemf/read';
@@ -28,7 +29,11 @@ export async function loadModel(
   }
   const format = sniff(bytes, name);
   if (format === 'f3d-archive') throw new AppError('f3d-archive', 'The file is a Fusion archive.');
-  if (format === 'unknown') throw new AppError('unsupported-format', 'The file type is not recognised.');
+  if (format === 'unknown') {
+    // A .gltf by its name and its first character: said in its own words, and refused as any unknown file is.
+    if (/\.gltf$/i.test(name) && startsWith(bytes, '{')) throw textGltf();
+    throw new AppError('unsupported-format', 'The file type is not recognised.');
+  }
   if (format === 'step' || format === 'iges' || format === 'brep') {
     // Recognised, but the CAD readers arrive with L6.
     throw new AppError('unsupported-format', 'There is no reader for this file type yet.', { detail: { format } });
@@ -44,7 +49,7 @@ export async function loadModel(
   await tick();
 
   const { mesh, bodies, declaredUnit, scaleToMm, nanDropped } = parsed;
-  if (mesh.indices.length === 0) throw new AppError('empty-model', 'The file contains no triangles.');
+  if (mesh.indices.length === 0) throw noSurface(format, parsed) ?? new AppError('empty-model', 'The file contains no triangles.');
   const { min, max } = await extentOf(mesh, pace);
   const bbox = { min, max };
   return {

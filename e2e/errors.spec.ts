@@ -69,11 +69,66 @@ test('a file of no known format cannot be read, and the drop card stays', async 
   await expect(page.getByTestId('status')).toHaveAttribute('data-phase', 'empty');
 });
 
-test('a compressed GLB says so, and how to export it again', async ({ page }) => {
+test('a compressed GLB says so, and how to export it again', async ({ page, baseURL }) => {
+  const requests = requestsOf(page);
   await dropFile(page, 'compressed.glb', glbOf(await slab(), { extensionsRequired: ['KHR_draco_mesh_compression'], extensionsUsed: ['KHR_draco_mesh_compression'] }));
-  await expectError(page, 'This GLB file is compressed (Draco or meshopt), which skadify cannot read.', 'Export it again without Draco or meshopt compression.');
+  await expectError(page, 'This GLB file is compressed with Draco, which skadify cannot read.', 'Export it again with compression switched off.');
   await expect(page.getByTestId('model-size')).toHaveCount(0);
   await expect(page.getByTestId('g-drop')).toBeVisible();
+  // Its words come from the worker in the error (io/refusals.ts): every request from the drop on is a GET to the page's own origin.
+  expect(requests.filter((r) => r !== `GET ${new URL(baseURL ?? '').origin}`)).toEqual([]);
+});
+
+// The refusals that say their cause (io/refusals.ts). Their words come from the worker in the error; saying them asks
+// for nothing: every request from the drop on is a GET to the page's own origin.
+test('a PLY of points alone is called a point cloud, and the drop card stays', async ({ page, baseURL }) => {
+  const [vertices] = plyElements(await slab());
+  if (!vertices) throw new Error('plyElements gives two elements');
+  const requests = requestsOf(page);
+  await dropFile(page, 'cloud.ply', plyFile('binary_little_endian', [vertices]));
+  await expectError(
+    page,
+    'This file is a point cloud: it has points but no surface.',
+    'skadify needs a surface. Turn the points into a mesh in the program that made the file (often called “point cloud to mesh” or surface reconstruction), then export it again.',
+  );
+  await expect(page.getByTestId('status-text')).toHaveText('ERROR: This file is a point cloud: it has points but no surface.');
+  await expect(page.getByTestId('model-size')).toHaveCount(0);
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+  await page.getByTestId('load-error-dismiss').click();
+  await expect(page.getByTestId('load-error')).toHaveCount(0);
+  await expect(page.getByTestId('status')).toHaveAttribute('data-phase', 'empty');
+  expect(requests.filter((r) => r !== `GET ${new URL(baseURL ?? '').origin}`)).toEqual([]);
+});
+
+test('a GLB whose geometry is in another file says so, and fetches nothing', async ({ page, baseURL }) => {
+  const requests = requestsOf(page);
+  await dropFile(page, 'outside.glb', glbOf(await slab(), { buffers: [{ uri: 'https://example.invalid/box.bin', byteLength: 240 }] }));
+  await expectError(
+    page,
+    'This GLB file keeps its geometry in a separate file, which skadify cannot see: it reads only the file you drop and fetches nothing.',
+    'Export it again as a single .glb file with everything inside.',
+  );
+  await expect(page.getByTestId('load-error')).not.toContainText('example.invalid');
+  await expect(page.getByTestId('model-size')).toHaveCount(0);
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+  // The next file is read as any other.
+  await dropFile(page, 'slab.stl', binaryStl(await slab()));
+  await expect(page.getByTestId('model-size')).toHaveText(SLAB_SIZE);
+  expect(requests.filter((r) => r !== `GET ${new URL(baseURL ?? '').origin}`)).toEqual([]);
+});
+
+test('a .gltf file is told to come back as a .glb', async ({ page, baseURL }) => {
+  const document = { asset: { version: '2.0' }, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], buffers: [{ uri: 'box.bin', byteLength: 240 }] };
+  const requests = requestsOf(page);
+  await dropFile(page, 'scene.gltf', new TextEncoder().encode(JSON.stringify(document)));
+  await expectError(
+    page,
+    'This is a glTF file in its text form (.gltf). skadify reads only the binary form (.glb), which holds everything in one file.',
+    'Export it as binary glTF (.glb) and drop that.',
+  );
+  await expect(page.getByTestId('model-size')).toHaveCount(0);
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+  expect(requests.filter((r) => r !== `GET ${new URL(baseURL ?? '').origin}`)).toEqual([]);
 });
 
 test('a PLY cut short could not be read', async ({ page }) => {

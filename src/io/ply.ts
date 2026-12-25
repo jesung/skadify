@@ -16,7 +16,6 @@ import {
   parseFailed,
   readCoordinate,
   textOf,
-  tooLarge,
   uintBuilder,
   type ParseResult,
 } from './common';
@@ -24,6 +23,7 @@ import { cutPolygons } from './polygon';
 import type { MemoryRule } from './limits';
 import { MEMORY, refuseOverMemory } from './memory';
 import type { ImportNote } from './notes';
+import { overTriangles } from './refusals';
 
 const LF = 0x0a;
 const CR = 0x0d;
@@ -245,7 +245,7 @@ export async function parsePly(
             maxIndexAt = source.where();
           }
           if (run >= 2) {
-            if (++triangles > maxTriangles) throw tooLarge({ limit: maxTriangles });
+            if (++triangles > maxTriangles) throw overTriangles(maxTriangles);
             const odd = strips && (run & 1) === 1;
             indices.push(first);
             indices.push(odd ? index : previous);

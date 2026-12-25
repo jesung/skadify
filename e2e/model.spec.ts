@@ -6,7 +6,7 @@
 // rendered hidden, is read for its text only. Where a test changes Model's units or bodies more than once, the file
 // carries a notice too, so the drawer stays open through the changes as it does at `/` for such a file.
 import { readFileSync } from 'node:fs';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { strFromU8, strToU8 } from 'fflate';
 import { binaryStl, garbage, glbOf, inches, join, objFile, open, plyElements, plyFile, reversed, scaled, slab, soup, translated, TWO_BODIES, twoBodies, type PlyElement } from '../test/fixtures/gen.ts';
 import { SETTINGS_KEY, today } from '../src/app/settings.ts';
@@ -552,7 +552,7 @@ test('a second file that fails leaves the first file’s notes, in the drawer st
   const cloud = plyFile('ascii', [vertices, { name: 'edge', properties: [{ name: 'vertex1', type: 'int' }, { name: 'vertex2', type: 'int' }], rows: [[0, 1]] }]);
   for (const [name, bytes, message] of [
     ['garbage.bin', garbage(), 'skadify can’t read this file.'],
-    ['lines.ply', cloud, 'This file has no usable triangles: it has none, or each one has no area, is too thin or repeats another.'],
+    ['lines.ply', cloud, 'This file has only lines, which have no surface.'],
   ] as const) {
     await dropFile(page, name, bytes);
     await expect(page.getByTestId('load-error-message')).toHaveText(message);
@@ -727,6 +727,80 @@ test.describe('in a window 600 px high', () => {
 
   test('the 12 lines of a GLB are in order, and every line can be scrolled clear of Continue @phone', async ({ page }) => {
     await everyNoteRead(page);
+  });
+});
+
+// The longest refusal a file can make (io/refusals.ts): a GLB that cannot be read and requires extensions that are
+// not, three names of 40 characters shown and a fourth behind "and others". The names are the file's text.
+async function longestRefusal(page: Page, info: TestInfo, short: boolean): Promise<void> {
+  const check = ownOriginOnly(page);
+  const required = ['W'.repeat(40), 'M'.repeat(40), `<img src=x onerror=1>${'m'.repeat(19)}`, 'VENDOR_one_more'];
+  // The slab, with its one node reached twice.
+  const bytes = glbOf(await slab(), { extensionsRequired: required, scenes: [{ nodes: [0, 0] }] });
+  await pickBoardCard(page);
+  await dropFile(page, 'needs.glb', bytes);
+  // Each name has a place to break after every 12th character, which the text read here carries.
+  const broken = (name: string): string => (name.match(/.{1,12}/g) ?? []).join('\u200b');
+  const names = ['W'.repeat(40), 'M'.repeat(40), `?img?src?x?onerror?1?${'m'.repeat(19)}`].map((name) => `“${broken(name)}”`).join(', ');
+  const message = `This GLB file could not be read. It says it needs glTF features skadify does not read: ${names} and others.`;
+  await expect(page.getByTestId('load-error-message')).toHaveText(message);
+  await expect(page.getByTestId('load-error-action')).toHaveText('Export it again without those features, or as STL or 3MF.');
+  await expect(page.getByTestId('status-text')).toHaveText(`ERROR: ${message}`);
+  // A name is text, whatever it holds: no element is made from it.
+  const banner = page.getByTestId('load-error');
+  await expect(banner.locator('img')).toHaveCount(0);
+  expect(await page.getByTestId('load-error-message').evaluate((el) => el.children.length)).toBe(0);
+
+  // The banner is read in full without scrolling sideways, and neither it nor the status strip widens the page.
+  expect(await banner.evaluate((el) => [el.scrollWidth <= el.clientWidth, el.clientWidth > 0])).toEqual([true, true]);
+  const width = page.viewportSize()?.width ?? 0;
+  const box = await banner.boundingBox();
+  const dismiss = await page.getByTestId('load-error-dismiss').boundingBox();
+  if (!box || !dismiss) throw new Error('the banner is not laid out');
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  expect(dismiss.x).toBeGreaterThanOrEqual(box.x);
+  expect(dismiss.x + dismiss.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  // The whole banner is inside the window, top to bottom, and Dismiss is what a press at its centre meets.
+  const height = page.viewportSize()?.height ?? 0;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+  const topAt = (id: string): Promise<boolean> =>
+    page.getByTestId(id).evaluate((el) => {
+      const { left, top, width: w, height: h } = el.getBoundingClientRect();
+      const met = document.elementFromPoint(left + w / 2, top + h / 2);
+      return met !== null && el.contains(met);
+    });
+  expect(await topAt('load-error-dismiss')).toBe(true);
+  const choose = await page.getByTestId('g-choose').boundingBox();
+  if (!choose) throw new Error('the drop card is not laid out');
+  // In a window 844 px high the banner, at its longest, lies over the drop card's title, and Choose a file and the
+  // samples stay clear of it. In one 600 px high it lies over Choose a file too, until it is dismissed (TODO.md).
+  if (!short) expect(box.y + box.height).toBeLessThanOrEqual(choose.y);
+  await expect(page.getByTestId('g-samples')).toBeVisible();
+  info.annotations.push({ type: 'sizes', description: `banner ${box.width} × ${box.height} at ${box.y} in ${width} × ${height}, Choose a file at ${choose.y}` });
+
+  // Dismiss is reached, Choose a file is then what a press at its centre meets, and the drop card takes the next file.
+  const button = page.getByTestId('load-error-dismiss');
+  await (info.project.name === 'phone' ? button.tap() : button.click());
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+  expect(await topAt('g-choose')).toBe(true);
+  await dropFile(page, 'slab.stl', binaryStl(await slab()));
+  await expect(page.getByTestId('model-size')).toHaveText('100 × 20 × 60 mm');
+  check();
+}
+
+test('a GLB that cannot be read names the features it requires: the whole banner is inside the screen, and Dismiss works @phone', async ({ page }, info) => {
+  await longestRefusal(page, info, false);
+});
+
+test.describe('the longest refusal in a window 600 px high', () => {
+  test.use({ viewport: { width: 390, height: 600 } });
+
+  test('the banner is inside the screen over Choose a file, and Dismiss clears it @phone', async ({ page }, info) => {
+    await longestRefusal(page, info, true);
   });
 });
 

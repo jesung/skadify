@@ -165,6 +165,10 @@ export class UnreadNames {
   }
 }
 
+/** The names of an `extensions` note as a sentence writes them: each in “ ”, then " and others" when there were more. */
+export const quotedNames = ({ names, more }: Extract<ImportNote, { kind: 'extensions' }>): string =>
+  `${names.map((name) => `“${name}”`).join(', ')}${more ? ' and others' : ''}`;
+
 const counted = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
 
 function say(note: ImportNote): string | null {
@@ -200,8 +204,7 @@ function say(note: ImportNote): string | null {
   }
   if (note.kind === 'animation') return 'This file has animation for the part. The part is read as it stands before any animation plays.';
   if (note.names.length < 1) return null;
-  const names = note.names.map((name) => `“${name}”`).join(', ');
-  return `This file uses glTF features skadify does not read: ${names}${note.more ? ' and others' : ''}. The part may differ from what other programs show.`;
+  return `This file uses glTF features skadify does not read: ${quotedNames(note)}. The part may differ from what other programs show.`;
 }
 
 /**

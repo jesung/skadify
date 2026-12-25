@@ -637,6 +637,10 @@ describe('io/ply', () => {
       const faces = [[0, 1, 2, 3], [0, 1, 2]];
       expect((await read(squareFile(format, faces), 3)).mesh.indices.length).toBe(9);
       await expect(read(squareFile(format, faces), 2)).rejects.toMatchObject({ name: 'AppError', code: 'too-large', detail: { limit: 2 } });
+      // In its own words (io/refusals.ts): the limit, and nothing of the count, which stops at the first triangle over.
+      const refused = await read(squareFile(format, faces), 2).then(() => null, (e: unknown) => e as AppError);
+      expect(refused?.message).toBe('This model has more than 2 triangles, the most skadify reads.');
+      expect(refused?.detail).toEqual({ limit: 2, say: 'Export it with less detail.' });
       // ASCII meets the limit before the rest of the face is asked for; a binary list is checked whole first.
       const cut = squareFile(format, [[0, 1, 2, 3, 0, 1, 2, 3]]);
       const code = format === 'ascii' ? 'too-large' : 'parse-failed';

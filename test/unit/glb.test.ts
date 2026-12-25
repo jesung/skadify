@@ -19,6 +19,9 @@ const [BYTE, UBYTE, SHORT, USHORT, UINT, FLOAT] = [5120, 5121, 5122, 5123, 5125,
 const DRACO = 'KHR_draco_mesh_compression';
 const MESHOPT = 'EXT_meshopt_compression';
 const INSTANCING = 'EXT_mesh_gpu_instancing';
+/** The second line of a refusal for too many triangles (io/refusals.ts). */
+const LESS_DETAIL = 'Export it with less detail.';
+const compressedWith = (which: string): string => `This GLB file is compressed with ${which}, which skadify cannot read.`;
 
 type Json = Record<string, unknown>;
 
@@ -618,11 +621,11 @@ describe('io/glb', () => {
       const doc = new Doc();
       doc.node({ mesh: doc.meshOf(box()), ...instanced({ TRANSLATION: doc.attribute(SHIFTS, 'VEC3') }) });
       expect((await read(doc.file(), 36)).mesh.indices.length).toBe(3 * 36);
-      expect((await fails(doc.file(), 'too-large', 35)).detail).toEqual({ limit: 35 });
+      expect((await fails(doc.file(), 'too-large', 35)).detail).toEqual({ limit: 35, say: LESS_DETAIL });
       // A count with nothing behind it but its sparse entries: refused by arithmetic.
       doc.json.accessors.push({ componentType: FLOAT, count: 2 ** 40, type: 'VEC3', sparse: doc.sparse([[5, [1, 2, 3]]], UINT) });
       doc.json.nodes[0] = { mesh: 0, ...instanced({ TRANSLATION: doc.json.accessors.length - 1 }) };
-      expect((await fails(doc.file(), 'too-large')).detail).toEqual({ limit: LIMITS.maxTriangles });
+      expect((await fails(doc.file(), 'too-large')).detail).toEqual({ limit: LIMITS.maxTriangles, say: LESS_DETAIL });
     });
 
     it('makes one body of more copies than there may be bodies', async () => {
@@ -799,10 +802,10 @@ describe('io/glb', () => {
     it('answers compressed-glb for a sparse view with the meshopt extension, and for a Draco primitive', async () => {
       const doc = sparseDoc(PATCHES);
       doc.json.bufferViews[1] = { ...doc.json.bufferViews[1], extensions: { [MESHOPT]: {} } };
-      await fails(doc.file(), 'compressed-glb');
+      expect((await fails(doc.file(), 'compressed-glb')).message).toBe(compressedWith('meshopt'));
       const draco = sparseDoc(FILLS, false);
       draco.json.meshes[0]?.primitives.splice(0, 1, { ...draco.json.meshes[0]?.primitives[0], extensions: { [DRACO]: {} } });
-      await fails(draco.file(), 'compressed-glb');
+      expect((await fails(draco.file(), 'compressed-glb')).message).toBe(compressedWith('Draco'));
     });
 
     it('refuses a sparse index accessor', async () => {
@@ -922,9 +925,9 @@ describe('io/glb', () => {
     it.each([DRACO, MESHOPT])('answers compressed-glb when %s is required', async (extension) => {
       const doc = boxDoc();
       doc.json['extensionsRequired'] = ['KHR_materials_unlit', extension];
-      await fails(doc.file(), 'compressed-glb');
+      expect((await fails(doc.file(), 'compressed-glb')).message).toBe(compressedWith(extension === DRACO ? 'Draco' : 'meshopt'));
       // Before anything else of the document is looked at.
-      await fails(glbFile({ extensionsRequired: [extension], nodes: 5, scene: 'x' }), 'compressed-glb');
+      expect((await fails(glbFile({ extensionsRequired: [extension], nodes: 5, scene: 'x' }), 'compressed-glb')).message).toBe(compressedWith(extension === DRACO ? 'Draco' : 'meshopt'));
     });
 
     it('answers compressed-glb for a Draco primitive whose accessors hold no data', async () => {
@@ -935,7 +938,9 @@ describe('io/glb', () => {
       const extensions = { [DRACO]: { bufferView: compressedView, attributes: { POSITION: 0 } } };
       doc.node({ mesh: doc.mesh([{ attributes: { POSITION }, indices, extensions }]) });
       doc.json['extensionsUsed'] = [DRACO];
-      await fails(doc.file(), 'compressed-glb');
+      const error = await fails(doc.file(), 'compressed-glb');
+      expect(error.message).toBe(compressedWith('Draco'));
+      expect(error.detail).toEqual({ say: 'Export it again with compression switched off.' });
 
       // The same accessors on a primitive without the extension are plain damage.
       doc.json.meshes[0]?.primitives.splice(0, 1, { attributes: { POSITION }, indices });
@@ -961,11 +966,11 @@ describe('io/glb', () => {
       const extensions = { [MESHOPT]: { buffer: 0, byteOffset: 0, byteLength: 10, byteStride: 12, count: 8, mode: 'ATTRIBUTES' } };
       doc.json.buffers.push({ byteLength: 96, extensions: { [MESHOPT]: { fallback: true } } });
       doc.json.bufferViews[0] = { buffer: 1, byteLength: 96, byteStride: 12, extensions };
-      await fails(doc.file(), 'compressed-glb');
+      expect((await fails(doc.file(), 'compressed-glb')).message).toBe(compressedWith('meshopt'));
       // On the index view alone, too.
       const indexed = boxDoc();
       indexed.json.bufferViews[1] = { ...indexed.json.bufferViews[1], extensions };
-      await fails(indexed.file(), 'compressed-glb');
+      expect((await fails(indexed.file(), 'compressed-glb')).message).toBe(compressedWith('meshopt'));
       // An unused meshopt view (a texture's, say) is not the geometry's business.
       const unused = boxDoc();
       unused.json.bufferViews.push({ buffer: 0, byteLength: 4, extensions });
@@ -989,16 +994,20 @@ describe('io/glb', () => {
       ['a data: uri', { uri: `data:application/octet-stream;base64,${'AAAA'.repeat(64)}`, byteLength: 192 }],
     ])('refuses %s and fetches nothing', async (_, buffer) => {
       const fetched = vi.spyOn(globalThis, 'fetch');
+      // In the words for where the geometry is (io/refusals.ts), whichever of the three files it is.
+      const words = buffer.uri.startsWith('data:')
+        ? 'This GLB file keeps its geometry as text inside the file (a data: URI), which skadify does not read.'
+        : 'This GLB file keeps its geometry in a separate file, which skadify cannot see: it reads only the file you drop and fetches nothing.';
       try {
         const doc = boxDoc();
         doc.json.buffers[0] = buffer;
-        await fails(doc.file(), 'parse-failed');
-        await fails(glbFile(doc.json), 'parse-failed');
+        expect((await fails(doc.file(), 'parse-failed')).message).toBe(words);
+        expect((await fails(glbFile(doc.json), 'parse-failed')).message).toBe(words);
         // As a second buffer beside the BIN chunk's.
         const second = boxDoc();
         second.json.buffers.push(buffer);
         second.json.bufferViews[0] = { ...second.json.bufferViews[0], buffer: 1 };
-        await fails(second.file(), 'parse-failed');
+        expect((await fails(second.file(), 'parse-failed')).message).toBe(words);
         expect(fetched).not.toHaveBeenCalled();
       } finally {
         fetched.mockRestore();
@@ -1172,7 +1181,7 @@ describe('io/glb', () => {
       view.setUint32(12, 64_000_004, true);
       view.setUint32(16, 0x4e4f534a, true);
       const error = await fails(bytes, 'too-large');
-      expect(error.detail).toEqual({ jsonBytes: 64_000_004, limit: 64_000_000 });
+      expect(error.detail).toEqual({ jsonBytes: 64_000_004, limit: 64_000_000, say: 'Export it again with fewer objects, or with its data stored as binary rather than as text.' });
       // At the limit the chunk is read, and is not JSON.
       view.setUint32(12, 64_000_000, true);
       await fails(bytes, 'parse-failed');
@@ -1241,7 +1250,7 @@ describe('io/glb', () => {
       const mesh = doc.meshOf(box());
       doc.node({ mesh });
       expect((await read(doc.file(), 12)).mesh.indices.length).toBe(36);
-      expect((await fails(doc.file(), 'too-large', 11)).detail).toEqual({ limit: 11 });
+      expect((await fails(doc.file(), 'too-large', 11)).detail).toEqual({ limit: 11, say: LESS_DETAIL });
       doc.node({ mesh });
       expect((await read(doc.file(), 24)).mesh.indices.length).toBe(72);
       await fails(doc.file(), 'too-large', 23);
@@ -1269,7 +1278,7 @@ describe('io/glb', () => {
       // Where HEAD answered too-large { vertices: 20, limit: 18 }.
       expect((await read(file, 6)).mesh.positions.length).toBe(60);
       // N × triangles over the limit is the triangle refusal, not the memory one.
-      expect((await fails(file, 'too-large', 5, { bytes: 1 })).detail).toEqual({ limit: 5 });
+      expect((await fails(file, 'too-large', 5, { bytes: 1 })).detail).toEqual({ limit: 5, say: LESS_DETAIL });
       // The two copies have 20 vertices and 6 triangles, the mesh alone 10 and 3.
       expect((await read(file, 6, ruleFor(file.length, 6, 20))).mesh.positions.length).toBe(60);
       const rule = ruleFor(file.length, 6, 19);
@@ -1351,7 +1360,7 @@ describe('io/glb', () => {
       expect(result.mesh.positions.length).toBe(3 * 16 * 8);
       expectValid(result);
       // Over the triangle limit too, the triangle refusal comes first, as before.
-      expect((await fails(file, 'too-large', 16 * 12 - 1, rule)).detail).toEqual({ limit: 16 * 12 - 1 });
+      expect((await fails(file, 'too-large', 16 * 12 - 1, rule)).detail).toEqual({ limit: 16 * 12 - 1, say: LESS_DETAIL });
     });
 
     it('does not count what gives no triangle', async () => {
@@ -1368,7 +1377,7 @@ describe('io/glb', () => {
       const mesh = doc.mesh([{ attributes: { POSITION: doc.positions([0, 0, 0, 1, 0, 0, 0, 1, 0]) } }]);
       doc.json.nodes = Array.from({ length: MAX_BODIES + 1 }, () => ({ mesh }));
       doc.json.scenes = [{ nodes: doc.json.nodes.map((_, i) => i) }];
-      expect((await fails(doc.file(), 'too-large')).detail).toEqual({ bodies: MAX_BODIES + 1, limit: MAX_BODIES });
+      expect((await fails(doc.file(), 'too-large')).detail).toEqual({ bodies: MAX_BODIES + 1, limit: MAX_BODIES, say: 'Join parts in the program that made it, or export fewer of them.' });
       doc.json.scenes[0]?.nodes.pop();
       const result = await read(doc.file());
       expect(result.bodies.length).toBe(MAX_BODIES);
