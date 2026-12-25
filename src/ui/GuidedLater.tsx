@@ -7,13 +7,15 @@ import { setBoardT } from '../app/boardThickness';
 import { boardTBuilt } from '../app/copy/boardThickness';
 import { autoPick, setGuidedFlags, type GuidedScreen } from '../app/guided';
 import { autoReason, layoutThumb, type LayoutThumb } from '../app/guidedLater';
-import { editView, lockLineNow } from '../app/hookEdit';
+import { apartNow, editView, lockLineNow } from '../app/hookEdit';
 import { hookAttention } from '../app/hookGround';
 import { layoutName, pickedSuggestion } from '../app/layoutPick';
 import type { AppState, Use } from '../app/store';
 import { BUILD_FAILURE, EXPORT_FAILED_SHORT, EXPORT_FORMAT_LABEL, NO_LAYOUT, WEIGHT_UNTESTED } from '../app/strings';
 import { USE_ANSWER, USE_QUESTION } from '../app/copy/use';
+import { betaLine } from '../app/copy/beta';
 import * as G from '../app/copy/guidedLater';
+import { BetaLine } from './Beta';
 import { BoardThicknessAgain } from './BoardThicknessAgain';
 import { DeviceNote } from './DeviceNote';
 import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
@@ -165,16 +167,21 @@ export function GuidedLater({
       // The drawer's summary reads the same (ui/steps/steps.tsx), so the two cannot differ.
       const lockLine = use === 'often' ? lockLineNow(state, state.phase === 'ready' ? editView(state) : null) : null;
       const thickHere = thickNote();
+      // Beta (copy/beta.ts): on a slot board the board's own line; on Skadis the line of a layout, as it stands, whose
+      // hooks or tabs are further apart than was printed. The drawer's summary reads the same `apartNow`.
+      const betaId = slots ? state.choice.system : apartNow(state) ? 'apart' : null;
+      const betaHere = betaId !== null && betaLine(betaId) !== undefined ? betaId : null;
       body = (
         <Card
           title={G.hooksTitle(slots)}
           help={attention ?? G.hooksLine(layoutName(place.result, state.choice.system, picked), autoReason(picked, use))}
           attention={attention !== null}
           notes={
-            (lockLine !== null || thickHere !== null) && (
+            (lockLine !== null || thickHere !== null || betaHere !== null) && (
               <>
                 {lockLine !== null && <LockNotes line={lockLine} testId="g-hooks-lock" />}
                 {thickHere}
+                {betaHere !== null && <BetaLine id={betaHere} />}
               </>
             )
           }

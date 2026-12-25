@@ -1,6 +1,7 @@
 // The board drawn behind the part (DESIGN §9.5, L4b-lite): from the registry, at the chosen layout's lattice offset.
 import { describe, expect, it } from 'vitest';
 import { boardMemo, boardSpec } from '../../src/app/board';
+import { BOARD_BETA, BOARD_CARDS } from '../../src/app/copy/board';
 import { initialState, type AppState, type PlaceState } from '../../src/app/store';
 import type { MountContext, Vec2 } from '../../src/geom/types';
 import type { Suggestion } from '../../src/systems/types';
@@ -137,5 +138,16 @@ describe('the board while the size question is open (B1; combined spec §3)', ()
     const open = memo(state([]));
     expect(memo(state([]))).toBe(open);
     expect(memo(state(['unit']))).not.toBe(open);
+  });
+});
+
+describe('the board cards’ Beta flag (TODO.md, "Beta until the owner prints")', () => {
+  it('Skadis is not Beta; Multiboard and openGrid are, until a part is printed and hung on each', () => {
+    expect(BOARD_CARDS.map((c) => [c.id, c.beta])).toEqual([
+      ['skadis', false],
+      ['multiboard', true],
+      ['opengrid', true],
+    ]);
+    expect(BOARD_BETA).toBe('Beta');
   });
 });

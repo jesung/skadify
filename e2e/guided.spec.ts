@@ -1668,3 +1668,245 @@ test('a card’s heading minimizes to its title and back, with its button in pla
   await expect(next.getByTestId('g-min')).toHaveAttribute('aria-expanded', 'true');
   await expect(next.locator('.g-help')).toBeVisible();
 });
+
+// ── Beta in the interface (DESIGN §7.1; owner, 2026-12-25): what has not been printed and tried is tagged where it is
+// chosen, with a line that says what was printed. Which sample layouts carry the tag is TODO.md's table ("Beta until the
+// owner prints"): every layout of the planter; of the headphone hanger every layout but "Top hooks only". The card of
+// the other arrangements carries no tag (it has no room for one on a short phone): the tag is the hooks card's, for the
+// layout in use.
+const BETA_APART = 'Beta: only two hooks 40 mm apart have been printed and tried. Here hooks or tabs are further apart than that.';
+const BETA_BOARD = {
+  multiboard: 'Beta: Multiboard’s slot test pieces were printed once. No part has been hung on a board yet.',
+  opengrid: 'Beta: nothing has been printed for openGrid yet.',
+} as const;
+const noSideways = async (page: Page): Promise<void> => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
+
+test('the board card: Skadis has no Beta tag; Multiboard and openGrid each have one @phone', async ({ page }) => {
+  await openGuided(page);
+  await expect(page.getByTestId('g-board')).toBeVisible();
+  await expect(page.getByTestId('g-board-skadis').locator('.g-beta')).toHaveCount(0);
+  await expect(page.getByTestId('g-board-skadis').locator('.g-board-name')).toHaveText('IKEA SKADIS');
+  for (const board of ['multiboard', 'opengrid'] as const) {
+    await expect(page.getByTestId(`g-board-${board}`).locator('.g-beta')).toHaveCount(1);
+    await expect(page.getByTestId(`g-board-${board}`).locator('.g-beta')).toHaveText('Beta');
+  }
+  await expect(page.getByTestId('g-board-multiboard').locator('.g-board-name')).toHaveText('MultiboardBeta');
+  await expect(page.getByTestId('g-board-opengrid').locator('.g-board-name')).toHaveText('openGridBeta');
+});
+
+test('Beta on the planter: its hooks are further apart than was printed, so the hooks card says so; the other arrangements’ card is as it was, and a tagged layout is picked and built like any other @phone', async ({ page }, info) => {
+  const phone = info.project.name === 'phone';
+  await openGuided(page);
+  await pickBoardCard(page);
+  await dropTo(page, 'planter');
+  await looksGood(page);
+  await answerUse(page, 'unsure');
+  await ready(page, 'g-hooks-good');
+  // The hooks card: the line under the help line, as a paragraph; the card's title, help and buttons as they were.
+  const card = page.getByTestId('g-hooks');
+  const line = card.getByTestId('beta-line-apart');
+  await expect(card.locator('#g-title')).toHaveText('Here’s where the hooks go');
+  await expect(card.locator('.g-help')).toHaveText('Top and bottom hooks.');
+  await expect(line).toHaveCount(1);
+  await expect(line).toHaveText(BETA_APART);
+  await expect(line).toBeVisible();
+  await expect(card.locator('.g-head-more [data-testid="beta-line-apart"]')).toHaveCount(1);
+  expect(await line.evaluate((el) => [el.tagName, el.getAttribute('role'), el.getAttribute('title')])).toEqual(['P', null, null]);
+  // No pill on this card: the line itself begins "Beta:".
+  await expect(card.locator('.g-beta')).toHaveCount(0);
+  await expect(page.getByTestId('g-hooks-good')).toBeEnabled();
+  await expect(page.getByTestId('g-hooks-good')).toBeInViewport({ ratio: 1 });
+  await noSideways(page);
+  if (phone) {
+    // The view's part is still seen between the card's heading and its bar.
+    const [head, bar] = [await card.locator('.g-head').boundingBox(), await card.locator('.g-bar').boundingBox()];
+    expect((bar?.y ?? 0) - ((head?.y ?? 0) + (head?.height ?? 0)), 'the view between the heading and the bar').toBeGreaterThanOrEqual(150);
+  }
+  // Minimized, the card hides the line with its other notes.
+  await card.getByTestId('g-min').click();
+  await expect(line).toBeHidden();
+  await card.getByTestId('g-min').click();
+  await expect(line).toBeVisible();
+
+  // "No, this isn't right": the other arrangements' card carries no tag, in a button or over them.
+  await page.getByTestId('g-hooks-no').click();
+  const alts = page.getByTestId('g-alts');
+  await expect(alts).toBeVisible();
+  await expect(alts.locator('.g-alt .g-alt-name')).toHaveText(['Top and bottom hooks', 'Hook and anti-swing foot', 'Hooks in every row', 'Top hooks only']);
+  await expect(alts.locator('[data-testid^="beta-"]')).toHaveCount(0);
+  await expect(alts.locator('.g-beta')).toHaveCount(0);
+  await expect(page.getByTestId('g-alt-1')).toHaveAccessibleName('Hook and anti-swing foot');
+  await expect(page.getByTestId('g-alt-0')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('g-hooks-good')).toBeInViewport({ ratio: 1 });
+  await noSideways(page);
+  // A layout with hooks further apart than was printed is picked like any other, and built: the tag disables nothing.
+  await page.getByTestId('g-alt-3').click();
+  await expect(page.getByTestId('g-alt-3')).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
+  await ready(page, 'g-hooks-good');
+  await page.getByTestId('g-hooks-good').click();
+  await built(page);
+  // The download card says nothing more of it.
+  await expect(page.getByTestId('g-download').locator('[data-testid^="beta-"]')).toHaveCount(0);
+});
+
+test('Beta on the headphone hanger: "Top hooks only" is two hooks 40 mm apart and carries no tag; picking another arrangement brings the line to the hooks card @phone', async ({ page }) => {
+  await openGuided(page);
+  await pickBoardCard(page);
+  await dropTo(page, 'headphone-hanger');
+  await looksGood(page);
+  // "It holds something light": skadify picks Top hooks only.
+  await answerUse(page, 'light');
+  await ready(page, 'g-hooks-good');
+  const card = page.getByTestId('g-hooks');
+  await expect(card.locator('.g-help')).toContainText('Top hooks only');
+  await expect(card.locator('[data-testid^="beta-"]')).toHaveCount(0);
+  await page.getByTestId('g-hooks-no').click();
+  const alts = page.getByTestId('g-alts');
+  await expect(alts.locator('.g-alt .g-alt-name')).toHaveText(['Top and bottom hooks', 'Hook and anti-swing foot', 'Hooks in every row', 'Top hooks only']);
+  await expect(page.getByTestId('g-alt-3')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('g-alt-3')).toHaveAccessibleName(/^Top hooks only\s*skadify’s pick$/);
+  await expect(alts.locator('[data-testid^="beta-"]')).toHaveCount(0);
+  // One with hooks further apart picked: back on the hooks card, the line stands for the layout now in use.
+  await page.getByTestId('g-alt-0').click();
+  await expect(page.getByTestId('g-alt-0')).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
+  await page.getByTestId('g-back').click();
+  await expect(card).toBeVisible();
+  await expect(card.locator('.g-help')).toContainText('Top and bottom hooks');
+  await expect(card.getByTestId('beta-line-apart')).toHaveText(BETA_APART);
+  // And the first one again: the line goes.
+  await page.getByTestId('g-hooks-no').click();
+  await page.getByTestId('g-alt-3').click();
+  await expect(page.getByTestId('g-alt-3')).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
+  await page.getByTestId('g-back').click();
+  await expect(card).toBeVisible();
+  await expect(card.locator('[data-testid^="beta-"]')).toHaveCount(0);
+});
+
+test('Beta on a 40 × 40 back: no arrangement has hooks further apart than was printed, so nothing is tagged on the hooks card or on the other arrangements’ card @phone', async ({ page }) => {
+  await openGuided(page);
+  await pickBoardCard(page);
+  await dropTo(page, { name: 'small.stl', bytes: binaryStl(await box(40, 20, 40)) });
+  await looksGood(page);
+  await answerUse(page, 'unsure');
+  await ready(page, 'g-hooks-good');
+  await expect(page.getByTestId('g-hooks').locator('[data-testid^="beta-"]')).toHaveCount(0);
+  await page.getByTestId('g-hooks-no').click();
+  const alts = page.getByTestId('g-alts');
+  await expect(alts).toBeVisible();
+  // More than one arrangement to choose from, as on the samples, and the card as it was before the tags.
+  expect(await alts.locator('.g-alt').count()).toBeGreaterThan(1);
+  await expect(alts.locator('.g-help')).toHaveText('Click one to see it on your part.');
+  await expect(alts.locator('[data-testid^="beta-"]')).toHaveCount(0);
+  await expect(alts.locator('.g-beta')).toHaveCount(0);
+});
+
+for (const board of ['multiboard', 'opengrid'] as const) {
+  test(`Beta on ${board}: the hooks card carries the board’s own line, and nothing about hooks far apart @phone`, async ({ page }) => {
+    await openGuided(page);
+    await pickBoardCard(page, board);
+    await dropTo(page, 'planter');
+    await looksGood(page);
+    await ready(page, 'g-hooks-good');
+    const card = page.getByTestId('g-hooks');
+    await expect(card.locator('#g-title')).toHaveText('Here’s where the slots go');
+    await expect(card.getByTestId(`beta-line-${board}`)).toHaveCount(1);
+    await expect(card.getByTestId(`beta-line-${board}`)).toHaveText(BETA_BOARD[board]);
+    await expect(card.getByTestId(`beta-line-${board}`)).toBeVisible();
+    await expect(card.locator('[data-testid^="beta-"]')).toHaveCount(1);
+    await expect(page.getByTestId('beta-line-apart')).toHaveCount(0);
+    await expect(card).not.toContainText(/hook/i);
+    await expect(page.getByTestId('g-hooks-good')).toBeInViewport({ ratio: 1 });
+    await noSideways(page);
+    // Said once, on this card: the download card says nothing more.
+    await page.getByTestId('g-hooks-good').click();
+    await built(page);
+    await expect(page.getByTestId('g-download').locator('[data-testid^="beta-"]')).toHaveCount(0);
+  });
+}
+
+// The other arrangements' card carries no Beta tag, and is laid out as it was before the tags (lead decision,
+// 2026-12-25): its heading hangs from the top of the view and its bar of buttons stands on the bottom, neither scrolls,
+// and on a short phone the card has no height to give. A pill in each button and a line over them put the bar over the
+// help line and a set thickness's warning at 390 × 667, and over the Minimize button at 390 × 600. The tag of the
+// layout in use is the hooks card's. Held here on the planter, every layout of which has hooks further apart than was
+// printed, after "I pull things out of it often" (skadify's pick is marked: the card's tallest bar) and with a set
+// board thickness named over the buttons (its tallest heading).
+for (const size of [null, { width: 390, height: 667 }, { width: 390, height: 600 }]) {
+  test(`the other arrangements’ card has no Beta tag and covers none of its own controls, ${size ? `at ${size.width} × ${size.height}` : 'at the project’s size'} @phone`, async ({ page }) => {
+    if (size) await page.setViewportSize(size);
+    const height = page.viewportSize()?.height ?? 0;
+    await openGuided(page);
+    await page.evaluate(
+      ([key, record]) => {
+        const now = new Date();
+        const pad = (n: number): string => String(n).padStart(2, '0');
+        localStorage.setItem(key, JSON.stringify({ ...record, changed: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` }));
+      },
+      [SETTINGS_KEY, { thickness: 4 }] as const,
+    );
+    await page.reload();
+    await engineReady(page);
+    await pickBoardCard(page);
+    await dropTo(page, 'planter');
+    await looksGood(page);
+    await answerUse(page, 'often');
+    await ready(page, 'g-hooks-good');
+    // The return visit's question of the stored thickness, over the first card that names it: kept.
+    await page.getByTestId('board-t-again-keep').click();
+    await expect(page.getByTestId('board-t-again')).toHaveCount(0);
+
+    /** Of a card: its controls whose centre is under something else, and its heading's lines that reach under its bar. */
+    const hidden = (id: string): Promise<{ untappable: (string | null)[]; covered: string[]; controls: number }> =>
+      page.getByTestId(id).evaluate((card) => {
+        const bar = (card.querySelector('.g-bar') as Element).getBoundingClientRect();
+        const controls = [...card.querySelectorAll('button, a[href]')].filter((el) => el.getBoundingClientRect().height > 0);
+        const hit = (el: Element): boolean => {
+          const r = el.getBoundingClientRect();
+          const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return at !== null && el.contains(at);
+        };
+        return {
+          controls: controls.length,
+          untappable: controls.filter((el) => !hit(el)).map((el) => el.getAttribute('data-testid')),
+          covered: [...card.querySelectorAll('.g-head :is(h2, p, li)')].filter((el) => el.getBoundingClientRect().height > 0 && el.getBoundingClientRect().bottom > bar.top).map((el) => el.textContent ?? ''),
+        };
+      });
+
+    // The hooks card, which carries the tag's line under the lock-plug notes and the thickness: nothing of it is under
+    // its bar at these sizes, and every control can be pressed.
+    const hooks = page.getByTestId('g-hooks');
+    await expect(hooks.getByTestId('g-board-t')).toBeVisible();
+    await expect(hooks.getByTestId('g-hooks-lock')).toBeVisible();
+    await expect(hooks.getByTestId('beta-line-apart')).toBeVisible();
+    expect(await hidden('g-hooks')).toMatchObject({ untappable: [], covered: [] });
+
+    await page.getByTestId('g-hooks-no').click();
+    const alts = page.getByTestId('g-alts');
+    await expect(alts).toBeVisible();
+    await expect(alts.locator('.g-alt .g-alt-name')).toHaveText(['Top and bottom hooks', 'Hook and anti-swing foot', 'Hooks in every row', 'Top hooks only']);
+    // No tag: no pill, no line, and a button holds its picture, its name and the pick's note, nothing else.
+    await expect(alts.locator('[data-testid^="beta-"]')).toHaveCount(0);
+    await expect(alts.locator('.g-beta')).toHaveCount(0);
+    await expect(alts).not.toContainText('Beta');
+    await expect(alts.locator('.g-alt > :not(.g-thumb, .g-alt-name, .g-alt-note)')).toHaveCount(0);
+    await expect(alts.locator('.g-alt-note')).toHaveCount(1);
+    await expect(alts.locator('.g-head-more > *')).toHaveCount(2);
+    await expect(alts.locator('.g-help')).toHaveText('Click one to see it on your part.');
+    await expect(alts.getByTestId('g-board-t')).toHaveText('Not the standard board: built for a board 4 mm thick.');
+    // Every control of the card can be pressed where it stands: the four arrangements, the link to place the hooks by
+    // hand, Back, "Looks good!" and the Minimize button.
+    const state = await hidden('g-alts');
+    expect(state.controls).toBe(8);
+    expect(state.untappable).toEqual([]);
+    for (const id of ['g-min', 'g-alt-0', 'g-alt-3', 'g-manual', 'g-back', 'g-hooks-good']) await expect(alts.getByTestId(id)).toBeVisible();
+    // The help line and the thickness's warning end above the bar from 667 px of height. At 600 the bar reached over
+    // them before the tags as well (the card's own limit: TODO.md, "Queued with this landing"); there only the controls
+    // are held.
+    if (height >= 667) expect(state.covered).toEqual([]);
+    await noSideways(page);
+    // Minimize is pressed, and the heading closes to its title.
+    await alts.getByTestId('g-min').click();
+    await expect(alts.getByTestId('g-min')).toHaveAttribute('aria-expanded', 'false');
+    await expect(alts.locator('.g-help')).toBeHidden();
+  });
+}

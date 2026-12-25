@@ -127,7 +127,7 @@ export async function pass(a: FlowA): Promise<void> {
         await expect(thickness).toBeHidden();
         await expect(line).toHaveCount(0);
         await page.getByTestId('board-t-open').click();
-        await expect(page.getByTestId('board-t-open')).toHaveText('Board thicker or thinner than usual?');
+        await expect(page.getByTestId('board-t-open')).toHaveText('Board thicker or thinner than usual? (Beta)');
         await expect(thickness).toHaveValue('5');
         await expect(thickness).toHaveAttribute('inputmode', 'decimal');
         await expect(page.getByTestId('board-t-reset')).toHaveCount(0);

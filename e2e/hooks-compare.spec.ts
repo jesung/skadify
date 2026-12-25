@@ -348,8 +348,11 @@ test('Multiboard: a single column, Slots on a backing plate, the same rows, and 
   await expect(page.getByTestId('hooks-primary')).toHaveCount(0);
   expect(await sideways(page)).toBeLessThanOrEqual(0);
   await shot(page, info, 'B3a', 'compare-multiboard');
+  // Beta's `apart` tag is Skadis's: no pill on the column, no line under the comparison or in the summary.
+  await expect(page.locator('.step-panel-hooks [data-testid^="beta-"]')).toHaveCount(0);
   await page.getByTestId('compare-pick-0').click();
   await expect(page.getByTestId('hooks-picked-name')).toHaveText('Slots on a backing plate');
+  await expect(page.locator('.step-panel-hooks [data-testid^="beta-"]')).toHaveCount(0);
   await expect(page.locator('.step-panel-hooks')).not.toContainText(/hook/i);
   await expect(page.getByTestId('hooks-primary')).toHaveText('These slots are right');
   await page.getByTestId('hooks-primary').click();
@@ -440,6 +443,129 @@ test('a wide part: the wide-spacing warning stays with its column and with the p
   await expect(await cell(page, warned, 'fits')).toHaveText(`Yes${spaced}`);
   // The column is drawn again at that Spacing: its filament cell is filled once more.
   await expect(await cell(page, warned, 'filament')).toHaveText(/^(about \d+ g|under 1 g)PLA, connectors only$/, { timeout: 60_000 });
+});
+
+// Beta in the interface (DESIGN §7.1; owner, 2026-12-25): a layout with hooks or tabs further apart than was printed and
+// tried carries the tag in its column, with the line said once under the comparison and again in the picked summary.
+const BETA_APART = 'Beta: only two hooks 40 mm apart have been printed and tried. Here hooks or tabs are further apart than that.';
+const BETA_APART_LISTED = 'Beta: only two hooks 40 mm apart have been printed and tried. In a layout marked Beta, hooks or tabs are further apart than that.';
+
+/** The comparison of `mesh` hung by its −Y side at y = −`d`, +Z up, as this process's own engine finds it. */
+async function comparisonOf(mesh: Awaited<ReturnType<typeof box>>, d: number) {
+  const tris = Uint32Array.from({ length: mesh.indices.length / 3 }, (_, i) => i);
+  const props = await bodyProps(mesh, { name: 'b', triStart: 0, triCount: tris.length, solid: true, included: true }, NO_PACE);
+  const mount = await mountContext(mesh, tris, { n: [0, -1, 0], d }, [0, 0, 1], props.com ?? [0, 0, 0], props.volume, NO_PACE);
+  const input = { mount, sat: await summedArea(mount.contact, NO_PACE), dt: await distanceToEdge(mount.contact, NO_PACE) };
+  const found = await suggest({ systemId: 'skadis', connectorId: 'auto', attach: 'auto', params: {} }, input, NO_PACE);
+  const result: SuggestResult = { connectorId: 'skadis.hook', attach: 'fused', suggestions: found.suggestions, failure: found.failure };
+  return comparison(result, 'skadis', 'unsure', () => undefined);
+}
+
+test('Beta: a column is tagged exactly when its layout’s hooks or tabs are further apart than was printed; the line is under the comparison once, and in the summary of a tagged pick @phone', async ({ page }) => {
+  test.setTimeout(120_000);
+  // A 70 × 90 back: two hooks 40 mm apart, a row 40 mm below them, and feet further down. One layout is beyond what
+  // was printed, two are within it, and one style is not built. Which is which is `beyondPrinted`'s to say.
+  const mesh = await box(70, 20, 90);
+  const expected = await comparisonOf(mesh, 10);
+  expect(expected.columns.map((c) => [c.kind, c.unfit !== null, c.beta])).toEqual([
+    ['balanced', false, false],
+    ['hook-tab', false, true],
+    ['top', false, false],
+    ['all-rows', true, false],
+  ]);
+  await openGuided(page);
+  await viewerReady(page);
+  await toCompare(page, 'unsure', 'narrow.stl', binaryStl(mesh));
+  const compare = page.getByTestId('compare');
+  await expect(page.locator('[data-testid^="compare-col-"]')).toHaveCount(expected.columns.length);
+  for (const [n, want] of expected.columns.entries()) {
+    const col = page.getByTestId(`compare-col-${n}`);
+    await expect(col).toHaveAttribute('data-kind', want.kind);
+    await expect(col).toHaveAttribute('data-fits', want.unfit === null ? '1' : '0');
+    // The name reads as it did: the pill is its sibling, not inside it.
+    await expect(page.locator(`#compare-name-${n}`)).toHaveText(want.name);
+    await expect(page.locator(`#compare-name-${n} .g-beta`)).toHaveCount(0);
+    const pill = col.getByTestId('beta-apart');
+    await expect(pill, `${want.kind} is ${want.beta ? '' : 'not '}tagged`).toHaveCount(want.beta ? 1 : 0);
+    if (!want.beta) continue;
+    await point(page, n);
+    await expect(pill).toHaveText('Beta');
+    await expect(pill).toBeVisible();
+    expect(await pill.evaluate((el) => el.previousElementSibling?.id), 'the pill follows the name').toBe(`compare-name-${n}`);
+    expect(await pill.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the word is whole').toBe(true);
+    // The button under the column is named by the layout alone, as before.
+    await expect(page.getByTestId(`compare-pick-${n}`)).toHaveAccessibleDescription(want.name);
+  }
+  // Said once under the comparison, above the supports line.
+  const listed = compare.getByTestId('beta-line-apart');
+  await expect(listed).toHaveCount(1);
+  await expect(listed).toHaveText(BETA_APART_LISTED);
+  expect(await listed.evaluate((el) => el.nextElementSibling?.getAttribute('data-testid'))).toBe('compare-supports');
+  await listed.scrollIntoViewIfNeeded();
+  await expect(listed).toBeVisible();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+  // The tagged layout picked: its summary carries the line for a layout in use; the facts and the primary as before.
+  const tagged = expected.columns.findIndex((c) => c.beta);
+  await point(page, tagged);
+  await page.getByTestId(`compare-pick-${tagged}`).click();
+  const summary = page.getByTestId('hooks-picked');
+  await expect(page.getByTestId('hooks-picked-name')).toHaveText('Hook and anti-swing foot');
+  await expect(summary.getByTestId('beta-line-apart')).toHaveCount(1);
+  await expect(summary.getByTestId('beta-line-apart')).toHaveText(BETA_APART);
+  await expect(page.getByTestId('hooks-picked-facts').locator('dt')).toHaveText(LABELS);
+  await expect(page.getByTestId('hooks-primary')).toBeEnabled({ timeout: 30_000 });
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  // A layout within what was printed, picked: no line.
+  await page.getByTestId('compare-again').click();
+  await expect(compare).toBeVisible();
+  await expect(summary).toHaveCount(0);
+  const within = expected.columns.findIndex((c) => c.kind === 'top');
+  await point(page, within);
+  await page.getByTestId(`compare-pick-${within}`).click();
+  await expect(page.getByTestId('hooks-picked-name')).toHaveText('Top hooks only');
+  await expect(summary.locator('[data-testid^="beta-"]')).toHaveCount(0);
+  // The guided hooks card reads the same: closed, the drawer leaves the card of a layout with no line.
+  await expect(page.getByTestId('hooks-primary')).toBeEnabled({ timeout: 30_000 });
+  await page.getByTestId('hooks-primary').click();
+  await built(page);
+});
+
+test('Beta on a 40 × 40 back: no layout is beyond what was printed, so no column is tagged and the line is not said under the comparison @phone', async ({ page }) => {
+  const mesh = await box(40, 20, 40);
+  const expected = await comparisonOf(mesh, 10);
+  expect(expected.columns.filter((c) => c.unfit === null).length).toBeGreaterThan(1);
+  expect(expected.columns.map((c) => c.beta)).toEqual(expected.columns.map(() => false));
+  await openGuided(page);
+  await viewerReady(page);
+  await toCompare(page, 'unsure', 'small.stl', binaryStl(mesh));
+  await expect(page.locator('[data-testid^="compare-col-"]')).toHaveCount(expected.columns.length);
+  for (const [n, want] of expected.columns.entries()) await expect(page.getByTestId(`compare-col-${n}`)).toHaveAttribute('data-kind', want.kind);
+  await expect(page.getByTestId('compare-supports')).toHaveCount(1);
+  await expect(page.locator('.step-panel-hooks [data-testid^="beta-"]')).toHaveCount(0);
+  await expect(page.locator('.step-panel-hooks .g-beta')).toHaveCount(0);
+});
+
+test('Beta on a wide part: every layout of a 200 mm part is tagged, beside the wide-spacing warning, which keeps its own words @phone', async ({ page }) => {
+  const mesh = await box(200, 20, 160);
+  const expected = await comparisonOf(mesh, 10);
+  expect(expected.columns.map((c) => c.beta)).toEqual(expected.columns.map(() => true));
+  await openGuided(page);
+  await viewerReady(page);
+  await toCompare(page, 'unsure', 'wide.stl', binaryStl(mesh));
+  await expect(page.locator('[data-testid^="compare-col-"]')).toHaveCount(expected.columns.length);
+  for (const [n, want] of expected.columns.entries()) {
+    await expect(page.getByTestId(`compare-col-${n}`)).toHaveAttribute('data-kind', want.kind);
+    await expect(page.getByTestId(`compare-col-${n}`).getByTestId('beta-apart')).toHaveCount(1);
+    await expect(page.locator(`#compare-name-${n}`)).toHaveText(want.name);
+    // The warning (owner decision 19) is the facts' own, untouched by the tag.
+    const fits = want.rows.find((r) => r.key === 'fits');
+    await expect(await cell(page, n, 'fits')).toHaveText(`${fits?.value ?? ''}${fits?.small ?? ''}`);
+  }
+  expect(expected.columns.some((c) => (c.rows.find((r) => r.key === 'fits')?.small ?? '').includes('apart: the outer ones may not go in'))).toBe(true);
+  await expect(page.getByTestId('compare').getByTestId('beta-line-apart')).toHaveCount(1);
+  await expect(page.getByTestId('compare').getByTestId('beta-line-apart')).toHaveText(BETA_APART_LISTED);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
 });
 
 // GF18: on a phone the comparison is in the hand-placement sheet (owner decision 60). Restored from the phone test GF1

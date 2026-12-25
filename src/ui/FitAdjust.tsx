@@ -1,4 +1,5 @@
 import { useId, useState } from 'preact/hooks';
+import { BETA } from '../app/copy/beta';
 import { ADJUST_LOOSE_END, ADJUST_TIGHT_END, adjustValueText, fitAdjusted, HOOK_ADJUST_LABEL, SLOT_ADJUST_LABEL } from '../app/copy/fitAdjust';
 import { FIT_NONE_HELP, pct } from '../app/copy/fitTestPieces';
 import { mm } from '../app/copy/fitWords';
@@ -58,6 +59,13 @@ export function FitAdjust({ board, value, note = null, onCommit }: { board: stri
           {fitValueText(board, shown)}
         </output>
       </div>
+      {/* Beta (copy/beta.ts): which hook widths the fit test's pieces were printed at. `.fit-note`, not ui/Beta.tsx's
+          line: the /fit-test/ page has this file's two stylesheets only. */}
+      {!slots && BETA.hookWidth !== undefined && (
+        <p class="fit-note" data-testid="beta-line-hookWidth">
+          {BETA.hookWidth}
+        </p>
+      )}
       <FitNote note={note} />
     </div>
   );

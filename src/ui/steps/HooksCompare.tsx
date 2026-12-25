@@ -11,6 +11,7 @@ import {
 } from '../../app/copy/hooks';
 import { changeSpacing } from '../../app/copy/spacing';
 import type { FactRow } from '../../app/layoutFacts';
+import { BetaLine, BetaTag } from '../Beta';
 import { Mark } from '../Mark';
 import { LockNotes } from './LockNotes';
 
@@ -126,6 +127,8 @@ function ColumnHead({ column, picked, n, Name }: { column: CompareColumn; picked
       <Name class="compare-name" id={`compare-name-${n}`}>
         {column.name}
       </Name>
+      {/* Beta (copy/beta.ts): the name's sibling, so the name reads as it did. */}
+      {column.beta && <BetaTag id="apart" />}
       {/* One mark a column: the user's own pick outranks the suggestion. */}
       {column.unfit !== null ? null : picked === column.kind ? (
         <Mark mark="you-chose" testId={`compare-mark-${n}`} />
@@ -324,6 +327,7 @@ export function HooksCompare(props: CompareProps) {
         </div>
       )}
       <SpacingNote spacing={props.spacing} />
+      {view.columns.some((c) => c.beta) && <BetaLine id="apart" listed />}
       {!view.slots && (
         <p class="step-note" data-testid="compare-supports">
           {COMPARE_SUPPORTS}

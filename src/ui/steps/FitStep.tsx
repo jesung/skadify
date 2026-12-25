@@ -30,6 +30,7 @@ import { holeWidth } from '../../app/fitHole';
 import type { Mark as MarkKind } from '../../app/flow';
 import { selectedSuggestion, type FitState, type PlaceState } from '../../app/store';
 import type { CouponState } from '../CouponButton';
+import { BetaTag } from '../Beta';
 import { BoardThickness } from '../BoardThickness';
 import { SlotFit } from '../controls/SlotFit';
 import { FitAdjust } from '../FitAdjust';
@@ -220,6 +221,8 @@ export function FitStep({
         <button type="button" class="fit-link" data-testid="fit-adjust-open" aria-expanded={adjusting} onClick={() => setAdjusting(!adjusting)}>
           {adjusting ? FIT_ADJUST_CLOSE : FIT_ADJUST}
         </button>
+        {/* Outside the button: its text and name stay as they were. Skadis only: a slot board is Beta as a whole. */}
+        {!slots && <BetaTag id="hookWidth" />}
       </p>
       {narrowed && !slots && (
         <p class="step-note" data-testid="fit-narrower">

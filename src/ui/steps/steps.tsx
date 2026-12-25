@@ -9,7 +9,7 @@ import type { Controller } from '../../app/controller';
 import { G_DONE } from '../../app/copy/guided';
 import { editAddTip, holeName } from '../../app/copy/hooksEdit';
 import type { PointerVerb } from '../../app/copy/pointer';
-import { editSummary, editView, holeMarks, lockLineNow, pointedHook, type HoleMarks } from '../../app/hookEdit';
+import { apartNow, editSummary, editView, holeMarks, lockLineNow, pointedHook, type HoleMarks } from '../../app/hookEdit';
 // The editing itself: this import brings it into the chunk, and it provides itself to the controller as it loads.
 import { hookEditorOf } from '../../app/hookEditing';
 import { boardTParams } from '../../app/boardThickness';
@@ -136,6 +136,7 @@ export function LaterSteps({
         }
         edited={hooksEdit ? editSummary(state, hooksEdit) : undefined}
         lockLine={lockLineNow(state, hooksEdit)}
+        apart={apartNow(state)}
         onRetry={() => void controller.retry()}
         onFill={() => void controller.fillCompare()}
         onPreview={(i, seen) => controller.previewLayout(i, seen)}

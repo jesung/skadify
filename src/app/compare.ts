@@ -9,7 +9,7 @@ import { addedVolume } from '../build/filament';
 import { LAYOUT_NAME, NARROW_TOP, SLOTS_NAME, UNFIT_REASON } from './copy/hooks';
 import { spreadWarningText } from './copy/spacing';
 import { autoReason } from './guidedLater';
-import { layoutFacts, lockRoomLine, styleFacts, type FactRow } from './layoutFacts';
+import { beyondPrinted, layoutFacts, lockRoomLine, styleFacts, type FactRow } from './layoutFacts';
 import { spreadWarning, withSpacing } from './spacing';
 import type { PlaceState, Use } from './store';
 import { kindOf, layoutName } from './layoutPick';
@@ -53,6 +53,8 @@ export interface CompareColumn {
   note: string | null;
   /** The codes of the engine's warnings for this layout; `warningWords` gives their words. */
   warnings: string[];
+  /** The layout's hooks or tabs are further apart than was printed (`beyondPrinted`): its Beta tag. False when not built. */
+  beta: boolean;
 }
 
 export interface Comparison {
@@ -119,6 +121,7 @@ export function comparison(result: SuggestResult, systemId: string, use: Use | n
       lockLine: s.lockFree === undefined ? null : lockRoomLine(s.lockFree),
       note: narrowTop(s.placement) ? NARROW_TOP : null,
       warnings: s.warnings.map((w) => w.code),
+      beta: beyondPrinted(s.placement),
     };
   });
   // The suggested column first; the rest keep the engine's order.
@@ -146,6 +149,7 @@ export function comparison(result: SuggestResult, systemId: string, use: Use | n
               lockLine: null,
               note: null,
               warnings: [],
+              beta: false,
             }),
           );
   const single = ordered.length === 1;

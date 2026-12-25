@@ -5,7 +5,7 @@ import { mountContext } from '../../src/analysis/mountFrame';
 import { comparison, kindOf, layoutName, narrowTop, pickedFacts, pickedSuggestion, volumeBehind, warningWords } from '../../src/app/compare';
 import { NOT_ON_CARDS, WARNING_TEXT } from '../../src/app/strings';
 import { LAYOUT_NAME, NARROW_TOP, SLOTS_NAME, UNFIT_REASON, USE_SUGGESTS } from '../../src/app/copy/hooks';
-import { FACT_LABELS, layoutFacts, lockRoomLine, styleFacts } from '../../src/app/layoutFacts';
+import { beyondPrinted, FACT_LABELS, layoutFacts, lockRoomLine, styleFacts } from '../../src/app/layoutFacts';
 import { spreadWarningText } from '../../src/app/copy/spacing';
 import { spreadWarning, withSpacing } from '../../src/app/spacing';
 import type { PlaceState } from '../../src/app/store';
@@ -187,6 +187,46 @@ describe('app/compare: the columns', () => {
     // The suggested style is not built: no mark anywhere.
     expect(view.columns.every((c) => c.suggested === null)).toBe(true);
     expect(view.others).toEqual([]);
+  });
+
+  it('Beta: a built column is tagged exactly when its layout is beyond what was printed; a greyed column never', async () => {
+    // The 200 × 160 back: its top hooks are 160 mm apart, so every layout is tagged.
+    const view = comparison(wide, 'skadis', 'often', none);
+    for (const c of view.columns) expect(c.beta, c.kind).toBe(beyondPrinted((wide.suggestions[c.index as number] as Suggestion).placement));
+    expect(view.columns.some((c) => c.beta)).toBe(true);
+    // Greyed: not built, so nothing of it was or was not printed.
+    const kept = wide.suggestions.filter((s) => s.style !== 'all-rows' && s.style !== 'balanced');
+    const some = comparison({ ...wide, suggestions: kept }, 'skadis', 'often', none);
+    expect(some.columns.filter((c) => c.unfit !== null).map((c) => c.beta)).toEqual([false, false]);
+    expect(comparison({ ...wide, suggestions: kept.slice(0, 1) }, 'skadis', 'often', none).others.every((c) => !c.beta)).toBe(true);
+    // A layout within what was printed is not tagged: the first layout cut down to its first hook, and to a pair
+    // 40 mm apart in one row.
+    const first = wide.suggestions[0] as Suggestion;
+    const [i = 0, j = 0] = first.placement.items[0]?.site ?? [];
+    const within = (sites: [number, number][]): Suggestion => ({ ...first, placement: { ...first.placement, items: sites.map((site) => ({ site, role: 'primary' as const })) } });
+    for (const s of [within([[i, j]]), within([[i, j], [i + 1, j]])]) {
+      expect(comparison({ ...wide, suggestions: [s] }, 'skadis', null, none).columns[0]).toMatchObject({ id: first.id, beta: false });
+    }
+    expect(comparison({ ...wide, suggestions: [within([[i, j], [i + 2, j]])] }, 'skadis', null, none).columns[0]?.beta).toBe(true);
+  });
+
+  it('Beta on real parts: a 70 × 90 back has one tagged column among untagged ones; a 40 × 40 back, with its one-hook column, none', async () => {
+    const tagged = async (w: number, h: number): Promise<[string, boolean | 'greyed'][]> => {
+      const result = await resultOf('skadis', await inputOf(await box(w, 20, h), BACK10));
+      const view = comparison(result, 'skadis', 'unsure', none);
+      for (const c of view.columns.filter((x) => x.index !== null)) expect(c.beta).toBe(beyondPrinted((result.suggestions[c.index as number] as Suggestion).placement));
+      return view.columns.map((c) => [c.kind, c.unfit !== null ? 'greyed' : c.beta]);
+    };
+    // Only the feet of "Hook and anti-swing foot" lie more than 40 mm from its top hooks.
+    expect(await tagged(70, 90)).toEqual([['balanced', false], ['hook-tab', true], ['top', false], ['all-rows', 'greyed']]);
+    const small = await resultOf('skadis', await inputOf(await box(40, 20, 40), BACK10));
+    expect(small.suggestions.find((s) => s.style === 'top')?.placement.items).toHaveLength(1);
+    expect(await tagged(40, 40)).toEqual([['balanced', false], ['hook-tab', false], ['top', false], ['all-rows', 'greyed']]);
+  });
+
+  it.each(['multiboard', 'opengrid'])('Beta: %s’s one column is never tagged', async (systemId) => {
+    const result = await resultOf(systemId, await inputOf(await binOnPlate(), { n: [0, -1, 0], d: 4 }));
+    expect(comparison(result, systemId, 'often', none).columns.map((c) => c.beta)).toEqual([false]);
   });
 
   it('only one layout fits: one column, the others listed with their reasons', () => {

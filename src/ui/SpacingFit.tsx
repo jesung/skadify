@@ -9,9 +9,11 @@ import {
   spacingValueText,
   spreadWarningText,
 } from '../app/copy/spacing';
+import { betaSuffix } from '../app/copy/beta';
 import { spreadWarning, withSpacing } from '../app/spacing';
 import { selectedSuggestion, type PlaceState } from '../app/store';
 import { clampSpacingPct, parseSpacingPct, SPACING_PCT, spacingLabel } from '../systems/spacing';
+import { BetaLine } from './Beta';
 
 /** The slider commits this long after it stops moving, as Slot fit's does: no rebuild per tick. */
 export const SPACING_SETTLE_MS = 400;
@@ -97,7 +99,7 @@ export function SpacingFit({ place, slots = false }: { place: PlaceState | null;
       }}
     >
       <summary class="spacing-summary" data-testid="spacing-open">
-        {spacingSummary(slots)}
+        {`${spacingSummary(slots)}${betaSuffix('spacing')}`}
       </summary>
       <label class="field-label" for="spacing-range">
         {SPACING_LABEL}
@@ -151,6 +153,7 @@ export function SpacingFit({ place, slots = false }: { place: PlaceState | null;
       <p class="step-note" id="spacing-help" data-testid="spacing-help">
         {spacingHelp(slots)}
       </p>
+      <BetaLine id="spacing" />
       {warning !== null && (
         <p class="card-warning" role="note" data-testid="spacing-warning">
           {warning}

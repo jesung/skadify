@@ -7,6 +7,7 @@ import { connectorOf, systemOf } from '../../systems/registry';
 import { comparison, kindOf, layoutName, pickedFacts, pickedSuggestion } from '../../app/compare';
 import { COMPARE_AGAIN, compareHelp, HOOKS_QUESTION, HOOKS_WAITING, hooksPrimary } from '../../app/copy/hooks';
 import type { FactRow } from '../../app/layoutFacts';
+import { BetaLine } from '../Beta';
 import { Mark } from '../Mark';
 import { Panel } from '../Panel';
 import { FactsList, HooksCompare, LayoutWarnings, SpacingNote, useComparePreviews, type CompareSource } from './HooksCompare';
@@ -44,6 +45,7 @@ export function HooksStep({
   edit,
   edited,
   lockLine,
+  apart,
   onRetry,
   onFill,
   onPreview,
@@ -80,6 +82,8 @@ export function HooksStep({
   edited?: { name: string | null; rows: ((previewMm3: number | undefined) => FactRow[]) | null; primary: string | null; blocked: boolean };
   /** The picked layout's lock-plug line as it stands (`lockLineNow`, as the guided hooks card reads it); null for none. */
   lockLine: string | null;
+  /** The picked layout as it stands has hooks or tabs further apart than was printed (`apartNow`, as the guided hooks card reads it). */
+  apart: boolean;
   onRetry: () => void;
   /** Draws the comparison's layouts not drawn yet, in the background. */
   onFill: () => void;
@@ -208,6 +212,7 @@ export function HooksStep({
       </h3>
       <FactsList rows={edited?.rows ? edited.rows(previews.get(picked.id)?.addedMm3) : pickedFacts(place, picked, previews.get(picked.id), spacing)} testId="hooks-picked-facts" />
       {lockLine !== null && <LockNotes line={lockLine} testId="hooks-picked-lock" />}
+      {apart && <BetaLine id="apart" />}
       <LayoutWarnings warnings={picked.warnings.map((w) => w.code)} testId="hooks-picked-warnings" />
       <SpacingNote spacing={spacing} />
       {edit}

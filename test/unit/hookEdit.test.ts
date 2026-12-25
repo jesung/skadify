@@ -8,7 +8,7 @@ import { emptyLine, statusLine } from '../../src/app/copy/hooks';
 import { fixFirst, hookName } from '../../src/app/copy/hooksEdit';
 import { hookEditorOf } from '../../src/app/hookEditing';
 import { flowView, reconcile, stepDone } from '../../src/app/flow';
-import { choicesOf, EDIT_FROM_BEHIND, editGround, editReady, editSummary, editView, holeMarks, holesOf, lockLineNow, MAX_EDIT_HOLES, placementOf, pointedHook, recordCheck, type EditView } from '../../src/app/hookEdit';
+import { apartNow, choicesOf, EDIT_FROM_BEHIND, editGround, editReady, editSummary, editView, holeMarks, holesOf, lockLineNow, MAX_EDIT_HOLES, placementOf, pointedHook, recordCheck, type EditView } from '../../src/app/hookEdit';
 import { lockRoomLine } from '../../src/app/layoutFacts';
 import { spreadOf } from '../../src/app/compare';
 import { createStore, initialState, type AppState, type Store } from '../../src/app/store';
@@ -677,6 +677,33 @@ describe('app/controller: hook edits (B3b)', () => {
     void hookEditorOf(controller).undoHooks();
     expect(editGround(store.get())?.edited).toBe(false);
     expect(lockLineNow(store.get(), editView(store.get()))).toBe(lockRoomLine(6));
+  });
+
+  it('apartNow (the Beta tag `apart`): the picked layout as it stands, a hand edit included; false while the comparison is open', async () => {
+    // Top hooks only: two hooks 40 mm apart in one row, as far apart as was printed.
+    const top = await picked(0);
+    expect(apartNow(top.store.get())).toBe(false);
+    // A hook added 80 mm from the first brings the tag at once, before its check answers; undone, it goes.
+    void hookEditorOf(top.controller).addHook([1, 2]);
+    expect(editGround(top.store.get())?.edited).toBe(true);
+    expect(apartNow(top.store.get())).toBe(true);
+    await derived(top.client);
+    expect(apartNow(top.store.get())).toBe(true);
+    void hookEditorOf(top.controller).undoHooks();
+    expect(apartNow(top.store.get())).toBe(false);
+    // Top and bottom hooks: rows 80 mm apart. With its lower hooks removed by hand, it is within what was printed.
+    const both = await picked(1);
+    expect(apartNow(both.store.get())).toBe(true);
+    void hookEditorOf(both.controller).removeHook([0, -2]);
+    await derived(both.client);
+    void hookEditorOf(both.controller).removeHook([1, -2]);
+    expect(apartNow(both.store.get())).toBe(false);
+    void hookEditorOf(both.controller).undoHooks();
+    expect(apartNow(both.store.get())).toBe(true);
+    // The comparison open: no layout stands picked.
+    both.controller.compareAgain();
+    expect(editGround(both.store.get())).toBeNull();
+    expect(apartNow(both.store.get())).toBe(false);
   });
 
   it('lockLineNow (GF14): the line of the layout as it stands; while its check has not answered, the picked one; none without room', async () => {

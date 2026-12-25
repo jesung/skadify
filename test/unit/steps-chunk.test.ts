@@ -50,6 +50,9 @@ const LATER = [
   // "Did you know?" on the after card (GF15): its component and its tips.
   'ui/GuidedTips.tsx',
   'app/copy/tips.ts',
+  // Beta in the interface: the list of what has not been printed, and its tag and line.
+  'app/copy/beta.ts',
+  'ui/Beta.tsx',
 ];
 
 const withoutComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');

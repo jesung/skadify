@@ -4,13 +4,14 @@ import { describe, expect, it } from 'vitest';
 import { mountContext } from '../../src/analysis/mountFrame';
 import { spreadWarning } from '../../src/app/spacing';
 import { spreadWarningText } from '../../src/app/copy/spacing';
-import { FACT_LABELS, layoutFacts, lockFreeHeight, lockRoomLine, steadinessOf, styleFacts, type FactRow } from '../../src/app/layoutFacts';
+import { beyondPrinted, FACT_LABELS, layoutFacts, lockFreeHeight, lockRoomLine, PRINTED_ACROSS, PRINTED_DOWN, steadinessOf, styleFacts, type FactRow } from '../../src/app/layoutFacts';
 import { bodyProps } from '../../src/geom/massprops';
 import { NO_PACE } from '../../src/geom/pace';
 import { distanceToEdge, summedArea } from '../../src/geom/raster';
 import type { Plane, TriMesh, Vec3 } from '../../src/geom/types';
 import { suggest, type SearchInput } from '../../src/placement/search';
-import { HOOK } from '../../src/systems/skadis';
+import { siteAt, type Points } from '../../src/systems/lattice';
+import { HOOK, SKADIS } from '../../src/systems/skadis';
 import type { Placement, Suggestion } from '../../src/systems/types';
 import { binOnPlate, box, invertedT, peakedTop, slab, slopedTop, tower } from '../fixtures/gen';
 
@@ -138,6 +139,131 @@ describe('app/layoutFacts', () => {
     const fits = layoutFacts({ placement: p, addedMm3: null, spread: spreadWarningText(w) }).find((r) => r.key === 'fits');
     expect(fits).toEqual({ key: 'fits', label: 'Fits your part?', value: 'Yes', small: expect.stringMatching(/^Hooks 160 mm apart: .* 0\.25 %/) });
     expect(layoutFacts({ placement: p, addedMm3: null }).find((r) => r.key === 'fits')).toEqual({ key: 'fits', label: 'Fits your part?', value: 'Yes' });
+  });
+
+  describe('beyondPrinted: hooks or tabs further apart than was printed and tried (the Beta tag `apart`)', () => {
+    // The Skadis lattice: site (i, j) is at x = 40 i + 20 j, z = 20 j. One column: (i, j) and (i − 1, j + 2).
+    const base: Placement = { kind: 'points', systemId: 'skadis', connectorId: 'skadis.hook', attach: 'fused', params: {}, standoff: 0, t: [20, 0], items: [] };
+    const at = (...items: [number, number, 'primary' | 'secondary'][]): Placement => ({ ...base, items: items.map(([i, j, role]) => ({ site: [i, j], role })) });
+
+    it('40 mm is what was printed, across and down', () => {
+      expect([PRINTED_ACROSS, PRINTED_DOWN]).toEqual([40, 40]);
+    });
+
+    it('one connector, or two no further apart than 40 mm: not tagged', () => {
+      expect(beyondPrinted(at([0, 0, 'primary']))).toBe(false);
+      // Two hooks 40 mm apart in a row.
+      expect(beyondPrinted(at([0, 0, 'primary'], [1, 0, 'primary']))).toBe(false);
+      // Test piece G: one column, rows 40 mm apart.
+      expect(beyondPrinted(at([0, 0, 'primary'], [-1, 2, 'primary']))).toBe(false);
+      // The fit test's piece: a hook and a tab 40 mm below it.
+      expect(beyondPrinted(at([-1, 2, 'primary'], [0, 0, 'secondary']))).toBe(false);
+      // Neighbouring rows: 20 mm across and 20 mm down.
+      expect(beyondPrinted(at([0, 0, 'primary'], [0, 1, 'primary']))).toBe(false);
+      // No connector at all (a hand edit with every hook removed): nothing to tag, and no throw.
+      expect(beyondPrinted(at())).toBe(false);
+    });
+
+    it('60 mm or more across or down: tagged, hooks and tabs alike', () => {
+      expect(beyondPrinted(at([0, 0, 'primary'], [2, 0, 'primary']))).toBe(true);
+      // 60 mm across, between rows 20 mm apart.
+      expect(beyondPrinted(at([0, 0, 'primary'], [1, 1, 'primary']))).toBe(true);
+      // One column, rows 60 mm apart is no lattice site pair; rows 60 mm apart, 20 mm across.
+      expect(beyondPrinted(at([0, 0, 'primary'], [-1, 3, 'primary']))).toBe(true);
+      // One hook with two tabs 80 mm apart below it.
+      expect(beyondPrinted(at([0, 2, 'primary'], [0, 0, 'secondary'], [2, 0, 'secondary']))).toBe(true);
+      // A hand edit: a hook added 80 mm away brings the tag, and taking it away removes it.
+      const pair = at([0, 0, 'primary'], [1, 0, 'primary']);
+      const added: Placement = { ...pair, items: [...pair.items, { site: [2, 0], role: 'primary', user: true }] };
+      expect(beyondPrinted(added)).toBe(true);
+      expect(beyondPrinted({ ...added, items: added.items.slice(0, 2) })).toBe(false);
+    });
+
+    it('each axis alone (the rule’s stated limit): a block of four, 40 mm across and 40 mm down, is not tagged though its corners are 56.6 mm apart', () => {
+      // Sites (0, 0), (1, 0) and, 40 mm above them in the same columns, (−1, 2), (0, 2).
+      const block = at([0, 0, 'primary'], [1, 0, 'primary'], [-1, 2, 'primary'], [0, 2, 'primary']);
+      expect(beyondPrinted(block)).toBe(false);
+      // Two connectors alone on its diagonal: 40 across, 40 down, 56.6 mm apart.
+      expect(beyondPrinted(at([1, 0, 'primary'], [-1, 2, 'primary']))).toBe(false);
+    });
+
+    it('one number an axis: across governs the span along a row, down the span between rows (TODO.md raises one at a time)', () => {
+      // Two hooks 80 mm apart in one row; and one column with rows 80 mm apart.
+      const row = at([0, 0, 'primary'], [2, 0, 'primary']);
+      const column = at([0, 0, 'primary'], [-2, 4, 'primary']);
+      // As it stands, both are tagged.
+      expect([beyondPrinted(row), beyondPrinted(column)]).toEqual([true, true]);
+      // Across raised to 80 after its print: the row is cleared, the column is not.
+      expect([beyondPrinted(row, 80, PRINTED_DOWN), beyondPrinted(column, 80, PRINTED_DOWN)]).toEqual([false, true]);
+      // Down raised to 80 after its print: the column is cleared, the row is not.
+      expect([beyondPrinted(row, PRINTED_ACROSS, 80), beyondPrinted(column, PRINTED_ACROSS, 80)]).toEqual([true, false]);
+      // The defaults are the two constants.
+      expect(beyondPrinted(row, 80)).toBe(beyondPrinted(row, 80, PRINTED_DOWN));
+    });
+
+    it('no width or height clears every layout skadify offers: three top hooks span more than `maxSpacing`, tabs go below `maxRowSpan`', async () => {
+      const { maxSpacing, maxRowSpan } = HOOK.rules;
+      expect([maxSpacing, maxRowSpan]).toEqual([160, 120]);
+      const spans = (s: Suggestion): [number, number] => {
+        const sites = s.placement.items.map((it) => siteAt(SKADIS.lattice as Points, s.placement.t, it.site));
+        const [xs, zs] = [sites.map((p) => p[0]), sites.map((p) => p[1])];
+        return [Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
+      };
+      const widest = async (w: number, h: number): Promise<[number, number]> => {
+        const all = (await cards('skadis', await inputOf(await box(w, 20, h), BACK10))).map(spans);
+        return [Math.max(...all.map((x) => x[0])), Math.max(...all.map((x) => x[1]))];
+      };
+      // A 400 × 200 back: "Top hooks only" is three hooks 320 mm from the first to the last.
+      const [across400] = await widest(400, 200);
+      expect(across400).toBeGreaterThan(maxSpacing as number);
+      expect(across400).toBe(320);
+      // A 250 × 250 back: a layout's tabs are more than 120 mm below its top hooks.
+      const [, down250] = await widest(250, 250);
+      expect(down250).toBeGreaterThan(maxRowSpan as number);
+      // So `PRINTED_ACROSS` at 160 and `PRINTED_DOWN` at 120 would still leave layouts to tag: the entry stays.
+      const all = await cards('skadis', await inputOf(await box(400, 20, 200), BACK10));
+      expect(all.some((s) => beyondPrinted(s.placement, 160, 120))).toBe(true);
+    }, 60_000);
+
+    it('however many items: no limit on the list (a loop, not a spread)', () => {
+      const many = (far: number): Placement => ({ ...base, items: Array.from({ length: 200_000 }, (_, k) => ({ site: [k === 0 ? far : 0, 0] as [number, number], role: 'primary' as const })) });
+      expect(beyondPrinted(many(1))).toBe(false);
+      expect(beyondPrinted(many(2))).toBe(true);
+    });
+
+    it('only a backing plate is exempt by its attach: a slot board’s placement is always one (`isSlots`)', async () => {
+      const input = await inputOf(await box(100, 60, 20), { n: [0, 0, 1], d: 10 }, [0, 1, 0]);
+      for (const systemId of ['multiboard', 'opengrid']) for (const s of await cards(systemId, input)) expect(s.placement.attach, `${systemId} ${s.id}`).toBe('backer');
+    });
+
+    it('the sites are the board’s: Fit’s Spacing and the lattice offset change nothing', () => {
+      const pair = at([0, 0, 'primary'], [1, 0, 'primary']);
+      expect(beyondPrinted({ ...pair, params: { spacing: 1.5 } })).toBe(false);
+      expect(beyondPrinted({ ...pair, t: [3.5, 11] })).toBe(false);
+      expect(beyondPrinted({ ...at([0, 0, 'primary'], [2, 0, 'primary']), t: [3.5, 11] })).toBe(true);
+    });
+
+    it.each(['multiboard', 'opengrid'])('%s: a slot board is never tagged, however far apart its slots', async (systemId) => {
+      const input = await inputOf(await box(100, 60, 20), { n: [0, 0, 1], d: 10 }, [0, 1, 0]);
+      const top = (await cards(systemId, input))[0] as Suggestion;
+      const [col = 0, row = 0] = top.placement.items[0]?.site ?? [];
+      // Three slots two sites apart each: 100 mm (Multiboard) or 112 mm (openGrid) from the first to the last.
+      const placement: Placement = { ...top.placement, items: [0, 2, 4].map((k) => ({ site: [col + k, row], role: 'primary' as const })) };
+      expect(placement.attach).toBe('backer');
+      expect(beyondPrinted(placement)).toBe(false);
+    });
+
+    it('a system that is not known, or has no point lattice, is not tagged and does not throw', () => {
+      const far = at([0, 0, 'primary'], [4, 0, 'primary']);
+      expect(beyondPrinted({ ...far, systemId: 'no-such-board' })).toBe(false);
+      expect(beyondPrinted({ ...far, systemId: '' })).toBe(false);
+    });
+
+    it('the 200 × 160 back: every layout the engine returns is tagged (its top hooks are 160 mm apart)', async () => {
+      const all = await cards('skadis', await inputOf(await box(200, 20, 160), BACK10));
+      expect(all.length).toBeGreaterThan(0);
+      expect(all.map((s) => beyondPrinted(s.placement))).toEqual(all.map(() => true));
+    });
   });
 
   it('lock free height: rounded down to 0.5 mm, as the room line says it (GF14)', () => {

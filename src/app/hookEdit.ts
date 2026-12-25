@@ -11,7 +11,7 @@ import { layoutName, spreadOf } from './compare';
 import { editedName, emptyLine, issueLine, statusLine } from './copy/hooks';
 import { fixFirst } from './copy/hooksEdit';
 import { blockOf, checkFor, drawnFor, EDIT_FROM_BEHIND, editGround, editReady, fromLeft, type EditGround, type Ground } from './hookGround';
-import { layoutFacts, lockRoomLine, type FactRow } from './layoutFacts';
+import { beyondPrinted, layoutFacts, lockRoomLine, type FactRow } from './layoutFacts';
 import { pickedSuggestion } from './layoutPick';
 import type { AppState } from './store';
 
@@ -260,6 +260,16 @@ export function lockLineNow(s: ViewState & Pick<AppState, 'choice' | 'spacing'>,
   if (edited) return edited.lockLine ?? null;
   const picked = pickedSuggestion(s);
   return picked?.lockFree === undefined ? null : lockRoomLine(picked.lockFree);
+}
+
+/**
+ * The picked layout as it stands, a hand edit included, has hooks or tabs further apart than was printed
+ * (`beyondPrinted`; copy/beta.ts's `apart`). The Hooks summary and the guided hooks card both read it, so they cannot
+ * differ. False before a pick, while the comparison is open, and on a slot board.
+ */
+export function apartNow(s: Ground): boolean {
+  const ground = editGround(s);
+  return ground !== null && beyondPrinted(ground.placement);
 }
 
 /** A mark of the view's hole layer (`viewer/holeLayer.ts`). */
