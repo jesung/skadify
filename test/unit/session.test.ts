@@ -13,10 +13,11 @@ import type { Points } from '../../src/systems/lattice';
 import { SKADIS } from '../../src/systems/skadis';
 import { builtSites } from '../../src/systems/spacing';
 import { createSession } from '../../src/workers/session';
+import { leadOf } from '../../src/app/foundMount';
 import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
-import { hooksAcrossPlate, hooksBesidePlate, plateAsBody, withMulticonnectBacker, withMulticonnectSlots } from './mountFixtures';
+import { hooksAcrossPlate, hooksBesidePlate, hooksOnTwoWalls, loneHookAcrossPlate, plateAsBody, withMulticonnectBacker, withMulticonnectSlots, withSkadisHook } from './mountFixtures';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
 import { intersect } from '../../src/geom/bvh';
@@ -1518,6 +1519,7 @@ describe('workers/session: analyze.existing (§8.1)', () => {
       ['slotted', await withMulticonnectSlots([[-12.5, 10], [12.5, 10]], { below: 41 }), false, true],
       ['a backer', await withMulticonnectBacker('multiboard', 'slab'), false, true],
       ['plain', await slab(), false, false],
+      ['a hook alone', await withSkadisHook(), true, false],
     ];
     for (const [name, mesh, mount, recess] of parts) {
       const session = createSession({ pacer: (tick) => tick });
@@ -1612,5 +1614,94 @@ describe('workers/session: analyze.existing (§8.1)', () => {
     expect(whole.recess?.standsOn).toBeNull();
     await apart.setBodies({ included: [true, false] }, context());
     expect((await apart.existing({}, context())).recess).toBeNull();
+  });
+
+  /** What hooks by themselves say (§8.1 step 7b). */
+  const HOOK = { tier: 'maybe', confidence: 0.7, matched: 1, others: 0 };
+  const round4 = (v: readonly number[] | null | undefined): number[] => (v ?? [NaN]).map((x) => Math.round(x * 1e4) / 1e4 + 0);
+
+  it('23. one hook of skadify’s own comes off with its way down, and nothing is found after', async () => {
+    const session = await loadedStl(await withSkadisHook());
+    const { mount, recess } = await session.existing({}, context());
+    expect(mount).toMatchObject(HOOK);
+    expect(recess).toBeNull();
+    if (!mount?.down) throw new Error('no way down');
+    expect(leadOf(mount, recess)).toEqual({ kind: 'mount', surface: mount.surface, tier: 'maybe', down: mount.down });
+    expect(leadOf(mount, recess)?.surface).toBe(mount.surface);
+    const { plane } = mount.surface;
+    const preview = await session.removal({ plane }, context());
+    expect([preview.blocked, preview.pieces, Math.round(preview.depth * 100) / 100]).toEqual([null, 1, 9.8]);
+    const cleaned = await session.removeMount({ plane, down: mount.down }, context());
+    expect(cleaned.mesh.indices.length / 3).toBe(12);
+    expect(cleaned.volume).toBeCloseTo(36_000, 3);
+    expect(cleaned.removed?.bodies).toEqual([0]);
+    expect(round4(cleaned.removed?.down)).toEqual([0, 0, -1]);
+    // The cut side is the first side, and the lips' top the first way up on it.
+    const back = (await session.back({}, context())).candidates[0];
+    if (!back) throw new Error('no side');
+    expect(round4(back.plane.n)).toEqual([0, -1, 0]);
+    expect(back.plane.d).toBeCloseTo(10, 6);
+    expect(round4((await session.up({ plane: back.plane }, context())).candidates[0]?.u)).toEqual([0, 0, 1]);
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('24. the whole way round: a part with one own hook is re-made for Multiboard, and that plate is found and comes off', async () => {
+    const session = await loadedStl(await withSkadisHook());
+    const first = await session.existing({}, context());
+    const lead = leadOf(first.mount, first.recess);
+    expect([lead?.kind, lead?.tier]).toEqual(['mount', 'maybe']);
+    if (!lead?.down) throw new Error('no way down');
+    await session.removeMount({ plane: lead.surface.plane, down: lead.down }, context());
+    const back = (await session.back({}, context())).candidates[0];
+    if (!back) throw new Error('no side');
+    const up = (await session.up({ plane: back.plane }, context())).candidates[0];
+    if (!up) throw new Error('no way up');
+    const mount = await session.setFrame({ plane: back.plane, upM: up.u, pad: null }, context());
+    const frame = { plane: mount.frame.planeM, upM: mount.frame.upM };
+    const { suggestions } = await session.suggest({ frame, systemId: 'multiboard', connectorId: 'auto', attach: 'auto', params: {} }, context());
+    const card = suggestions[0];
+    if (!card) throw new Error('no card');
+    expect([card.patternId, card.placement.items.length]).toEqual(['one', 1]);
+    const file = await session.encode({ frame, build: { placement: card.placement, removal: null, pad: null, margin: 0, orientation: 'original' }, format: 'stl', orientation: 'original', baseName: 'p.stl' }, context());
+
+    // The file skadify wrote, dropped again: the plate is found, leads, and comes off at the surface it stands on.
+    const again = createSession();
+    const plated = await again.load({ file: fileOf(file.bytes), name: file.fileName }, context());
+    expect(plated.mesh.indices.length / 3).toBe(436);
+    expect(plated.volume).toBeCloseTo(38658.958, 2);
+    const second = await again.existing({}, context());
+    expect(second.mount).toBeNull();
+    expect(second.recess).toMatchObject({ tier: 'sure', standsOn: { plane: { n: [0, -1, 0], d: 10 } } });
+    expect(second.recess?.slots).toHaveLength(1);
+    const plate = leadOf(second.mount, second.recess);
+    expect(plate).toMatchObject({ kind: 'recess', tier: 'sure', down: null });
+    expect(plate?.surface).toBe(second.recess?.standsOn);
+    if (!plate) throw new Error('no lead');
+    const bare = await again.removeMount({ plane: plate.surface.plane }, context());
+    expect(bare.mesh.indices.length / 3).toBe(12);
+    expect(bare.volume).toBeCloseTo(36_000, 1);
+    expect(await again.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('25. hooks alone never come before a plate, and hooks alone on two walls are not answered', async () => {
+    for (const sys of ['multiboard', 'opengrid'] as const) {
+      const session = await loadedStl(await loneHookAcrossPlate(sys));
+      const { mount, recess } = await session.existing({}, context());
+      expect(mount, sys).toMatchObject(HOOK);
+      expect(round4(mount?.surface.plane.n), sys).toEqual([0, -1, 0]);
+      expect(recess?.standsOn ?? null, sys).not.toBeNull();
+      const lead = leadOf(mount, recess);
+      expect(lead, sys).toMatchObject({ kind: 'recess', tier: 'sure', down: null });
+      expect(lead?.surface, sys).toBe(recess?.standsOn);
+      expect(round4(lead?.surface.plane.n), sys).toEqual([0, 1, 0]);
+      if (!lead) throw new Error('no lead');
+      // With the plate off, the hook on the other face is what is left to say, hedged.
+      await session.removeMount({ plane: lead.surface.plane }, context());
+      const after = await session.existing({}, context());
+      expect(after.mount, sys).toMatchObject(HOOK);
+      expect(after.recess, sys).toBeNull();
+    }
+    const both = await loadedStl(await hooksOnTwoWalls());
+    expect(await both.existing({}, context())).toEqual({ mount: null, recess: null });
   });
 });

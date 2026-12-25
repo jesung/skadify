@@ -1513,3 +1513,40 @@ test('slots in a part’s own wall: nothing is said (fork 3)', async ({ page }) 
   await expect(asks(page)).toHaveCount(0);
   expect(await scans(page)).toBe(1);
 });
+
+// One hook of skadify's own by itself (§8.1 step 7b): built by the registry, so a committed file (fixtures.test pins it
+// to `withSkadisHook()`). It is said hedged on the seat card, and the link and "Remove them" do the rest.
+test('one hook of skadify’s own: the seat card says it may have connectors, the link shows the hook in red, and Remove them takes it off', async ({ page }) => {
+  test.setTimeout(90_000);
+  const canvas = canvasOf(page);
+  await dropped(page, staticPart('withSkadisHook.stl'));
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await found(page, 'maybe');
+  await expect(asks(page)).toHaveCount(0);
+  await expect(said(page)).toHaveText(withBeta(MAYBE));
+  await expect(note(page).locator('.g-beta')).toHaveText('Beta');
+  await expect(show(page)).toHaveText(LINK);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '416');
+  expect(await scans(page)).toBe(1);
+
+  // The link opens the marking card on the wall the hook stands on, the list's one row, with the hook in red.
+  await showFound(page);
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(chip(page, 1)).toHaveCount(0);
+  await expect(chip(page, 'picked')).toHaveCount(0);
+  await expect(status(page)).toHaveText('This removes 1 piece that sticks out 9.8 mm.');
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '400');
+  await expect(go(page)).toBeEnabled();
+
+  // The cut part is the bare box, scanned in its turn with nothing found; the side the hook stood on is on the board.
+  await go(page).click();
+  await expect(page.getByTestId('g-removed')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('g-removed')).toHaveText('skadify removed the old connectors. Put them back');
+  await expect(canvas).toHaveAttribute('data-model-triangles', '12');
+  await found(page, 'none');
+  expect(await scans(page)).toBe(2);
+  await expect(said(page)).toHaveText('');
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+});

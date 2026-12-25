@@ -106,6 +106,8 @@ const WALL: MarkedSurface = { plane: { n: [0, -1, 0], d: 10 }, area: 6000, depth
 const said = (mount: FoundMount | null, recess: FoundRecess | null = null): FoundExisting => ({ mount, recess });
 const SURE: FoundMount = { surface: WALL, tier: 'sure', confidence: 0.9, matched: 4, others: 0, down: null };
 const MAYBE: FoundMount = { surface: WALL, tier: 'maybe', confidence: 0.6, matched: 2, others: 1, down: null };
+/** One hook by itself: a maybe that has a way down. */
+const ALONE_HOOK: FoundMount = { surface: WALL, tier: 'maybe', confidence: 0.7, matched: 1, others: 0, down: [0, 0, -1] };
 /** The surface a slotted plate stands on, and the recess finds with and without it. */
 const BACK: MarkedSurface = { plane: { n: [0, -1, 0], d: 10 }, area: 4042.9, depth: 6.5 };
 const SLOTS: FoundRecess = { kind: 'slot', surface: { plane: { n: [0, -1, 0], d: 16.5 }, area: 1900, depth: 0 }, tier: 'sure', confidence: 0.9, slots: [], pitch: null, others: 0, standsOn: null };
@@ -343,6 +345,15 @@ describe('app/foundMount: both finds in one answer', () => {
       expect(lead).toEqual({ kind: 'mount', surface: WALL, tier: 'maybe', down: null });
       expect(lead?.surface).toBe(MAYBE.surface);
     }
+    // Hooks by themselves (§8.1 step 7b) are a maybe with a way down: it reaches the lead, and a plate still leads.
+    const lone = leadOf(ALONE_HOOK, null);
+    expect(lone).toEqual({ kind: 'mount', surface: WALL, tier: 'maybe', down: [0, 0, -1] });
+    expect(lone?.surface).toBe(ALONE_HOOK.surface);
+    expect(lone?.down).toBe(ALONE_HOOK.down);
+    const overPlate = leadOf(ALONE_HOOK, PLATE);
+    expect(overPlate).toEqual({ kind: 'recess', surface: BACK, tier: 'sure', down: null });
+    expect(overPlate?.surface).toBe(PLATE.standsOn);
+    expect(leadOf(ALONE_HOOK, SLOTS)).toEqual({ kind: 'mount', surface: WALL, tier: 'maybe', down: [0, 0, -1] });
   });
 
   it('foundState: the answer as given with its lead, and `kept` only when kept', () => {

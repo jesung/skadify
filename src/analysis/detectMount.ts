@@ -1,6 +1,8 @@
-// Finding the connectors a part already has (DESIGN §8.1): the wall a part's own Skadis-style connectors stand on, or
-// nothing. It only finds: it cuts nothing, selects nothing and changes nothing, and what it answers is previewed
-// before a cut (§8.3). There is no mount frame here: this runs before Side is answered, and the hooked side of a part
+// Finding the connectors a part already has (DESIGN §8.1): the wall a part's own Skadis-style connectors stand on, or,
+// where no such set is sure on any wall and one wall alone has them, the hooks that stand on it by themselves, said as
+// a maybe; or nothing. It only finds: it cuts nothing, selects nothing and changes nothing, and what it answers is
+// previewed before a cut (§8.3).
+// There is no mount frame here: this runs before Side is answered, and the hooked side of a part
 // is often not among the sides the analysis offers, so the candidate walls are the list's own (surface.ts's
 // `wallLevels`). Pure and paced, no manifold-3d and nothing of src/build, so it may run unasked on a part of any size
 // and stop softly at any pace point (§4.4).
@@ -690,13 +692,44 @@ export function ahead(a: Ranked, b: Ranked): boolean {
   return (a.confidence - b.confidence || a.matched - b.matched || a.wall.area - b.wall.area || b.wall.tri - a.wall.tri) > 0;
 }
 
+/** §8.1 step 7b: what hooks by themselves are worth: a `maybe`, said hedged, under every row of the evidence table
+ *  that is `sure` and over the table's own `maybe`. */
+export const ALONE: Pick<FoundMount, 'confidence' | 'tier'> = { confidence: 0.7, tier: 'maybe' };
+
+/** Hooks by themselves: their places in the slot-like pieces given, and the way their lips hang. */
+export interface HooksAlone {
+  members: number[];
+  down: Vec2;
+}
+
+/**
+ * §8.1 step 7b, asked of every wall's slot-like pieces: those that are hooks by themselves, one or more. A hook is a
+ * piece with a lip of DETECT_LIP_STRONG or more to one side (`strongLip`, and a `sense`). They are an answer only when
+ * their narrow axes are one direction, within DETECT_PARALLEL_DEG of the first's, and their lips hang one way
+ * (`lipsDown`): hooks that could not go into one board together are none. The wall's other slot-like pieces are no
+ * members. Null when there is no hook, or when they disagree.
+ */
+export function hooksAlone(slots: readonly Measures[]): HooksAlone | null {
+  const members = slots.flatMap((m, k) => (strongLip(m) && (m.sense[0] !== 0 || m.sense[1] !== 0) ? [k] : []));
+  const first = slots[members[0] ?? -1];
+  if (!first) return null;
+  const hooks = members.map((k) => slots[k] as Measures);
+  if (hooks.some((m) => Math.abs(m.axis[0] * first.axis[0] + m.axis[1] * first.axis[1]) < PARALLEL_COS)) return null;
+  const down = lipsDown(hooks);
+  return down && { members, down };
+}
+
 /**
  * The wall the connectors of the included triangles `tris` stand on (§8.1), or null: Skadis-style connectors, by
- * `lattice` (the board's point lattice). On each candidate wall (`scanWalls`) the slot-like pieces are fitted to the
- * lattice (`latticeFit`) and the fit is rated by the evidence table (`confidenceOf`); `others` is every other piece
- * standing on that wall. A wall with more than DETECT_MAX_PIECES slot-like pieces is not fitted: the fit is quadratic. The wall chosen is the one `ahead` of the others; it is then fitted exactly as a click on it
- * would be (`surfaceAt`), and when that gives no surface the answer is null: no other wall is tried. `matched` and
- * `others` are what the scan saw on the level's own plane: the cut's count is the preview's (build.removal).
+ * `lattice` (the board's point lattice); or, where no such set is sure on any wall and one wall alone has them, the
+ * hooks that stand on it by themselves, said as a maybe (`hooksAlone`). On each candidate wall (`scanWalls`) the
+ * slot-like pieces are fitted to the lattice (`latticeFit`) and the fit is rated by the evidence table
+ * (`confidenceOf`); `others` is every other piece standing on that wall. A wall with more than DETECT_MAX_PIECES
+ * slot-like pieces is not fitted: the fit is quadratic. The wall chosen is the one `ahead` of the others; it is then
+ * fitted exactly as a click on it would be (`surfaceAt`), and when that gives no surface the answer is null: no other wall is tried, but one: where
+ * hooks by themselves came before a set that is a maybe and their wall gives no surface, the set is answered as it
+ * was before them. `matched` and `others` are what the scan saw on the level's own plane: the cut's count is the
+ * preview's (build.removal).
  *
  * `progress`, when given, is told how far the scan is at its pace points, by SCAN_SHARE: a fraction in [0, 1) that
  * never goes back. The answer is the end; it is the same with and without. `basis` is `scanWalls`'.
@@ -709,7 +742,10 @@ export async function detectMounts(
   progress?: (frac: number) => void,
   basis?: WallBasis,
 ): Promise<FoundMount | null> {
-  let best: (Omit<FoundMount, 'surface' | 'down'> & { wall: Wall; lips: Vec2 | null }) | null = null;
+  type Candidate = Omit<FoundMount, 'surface' | 'down'> & { wall: Wall; lips: Vec2 | null };
+  let best: Candidate | null = null;
+  let alone: Candidate | null = null;
+  let aloneWalls = 0;
   const scan = await scanWalls(mesh, tris, pace, progress, basis);
   const scanned = SCAN_SHARE.passes + SCAN_SHARE.walls;
   for (const [k, { wall, pieces }] of scan.entries()) {
@@ -722,13 +758,25 @@ export async function detectMounts(
     const fitPace = progress ? counting(pace, (calls) => progress(scanned + (SCAN_SHARE.fit * (k + visited(calls, pairs) / pairs)) / scan.length)) : pace;
     const fit = await latticeFit(seats, lattice, fitPace);
     const rated = fit && confidenceOf(fit.members.length, fit.lip, fit.spread);
+    // Hooks by themselves (step 7b), one or more: kept apart from the sets on the lattice, and counted by wall.
+    const hooks = hooksAlone(slots.map(({ measures }) => measures as Measures));
+    if (hooks) {
+      aloneWalls++;
+      alone = { ...ALONE, matched: hooks.members.length, others: pieces.length - hooks.members.length, wall, lips: hooks.down };
+    }
     if (!fit || !rated) continue;
     const lips = lipsDown(fit.members.map((m) => slots[m]?.measures as Measures));
     const found = { ...rated, matched: fit.members.length, others: pieces.length - fit.members.length, wall, lips };
     if (!best || ahead(found, best)) best = found;
   }
+  // Step 7b's place in the order: after a set that is sure on any wall, before a set that is a maybe. Hooks alone on
+  // two walls could not go into one board together: they are no answer, and what the sets say stands. A wall is a
+  // level, so hooks that stand past a second level of their wall's facing (a raised pad, a step, a back rough by more
+  // than a level) are counted on both and are no answer either: §8.1's limits of step 7b. The set they come before is
+  // kept: it is answered after all when the hooks' wall gives no surface.
+  let behind: Candidate | null = null;
+  if (best?.tier !== 'sure' && alone && aloneWalls === 1) [behind, best] = [best, alone];
   if (!best) return null;
-  const { wall, lips, ...rest } = best;
   // The surface's three shares, by pace points, in `surfaceAt`'s order: it paces once per PACE_EVERY of the mesh's
   // triangles three times and of its vertices once (the normals and the vertex stars), of the mesh's triangles once
   // more (the edge neighbours), and of the included triangles twice (the wall). Its walk over the wall and its pass
@@ -742,8 +790,11 @@ export async function detectMounts(
         const [stars, neighbours, wall] = [Math.min(calls, 3 * all + points), Math.min(Math.max(calls - 3 * all - points, 0), all), Math.min(Math.max(calls - 4 * all - points, 0), 2 * own - 1)];
         progress(scanned + SCAN_SHARE.fit + (SCAN_SHARE.stars * stars) / (3 * all + points) + (SCAN_SHARE.neighbours * neighbours) / all + (SCAN_SHARE.wall * wall) / (2 * own));
       });
-  const surface = await surfaceAt(mesh, tris, wall.tri, surfacePace);
+  let surface = await surfaceAt(mesh, tris, best.wall.tri, surfacePace);
+  // The second fit's pace points are past the first's: the fraction is held at its bound.
+  if (!surface && behind) [best, surface] = [behind, await surfaceAt(mesh, tris, behind.wall.tri, surfacePace)];
   if (!surface) return null;
+  const { wall, lips, ...rest } = best;
   // The lips' way in M: out of the wall's plane coordinates, and into the plane the answer carries.
   let down: Vec3 | null = null;
   if (lips) {

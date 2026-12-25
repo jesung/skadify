@@ -5,13 +5,13 @@ import { applyBuild } from '../../src/build/apply';
 import { Arena, manifold, meshOfManifold, toManifold } from '../../src/geom/manifoldBridge';
 import { NO_PACE } from '../../src/geom/pace';
 import { distanceToEdge, summedArea } from '../../src/geom/raster';
-import type { Body, Plane, TriMesh, Vec3 } from '../../src/geom/types';
+import type { Body, Plane, TriMesh, Vec2, Vec3 } from '../../src/geom/types';
 import { suggest } from '../../src/placement/search';
 import type { OpContext } from '../../src/rpc/server';
 import { slotCut } from '../../src/systems/multiconnect';
-import type { Placement } from '../../src/systems/types';
+import type { Params, PlacedItem, Placement } from '../../src/systems/types';
 import { createSession } from '../../src/workers/session';
-import { binaryStl, binOnPlate, box, join, meshOf, slab, translated, withOldHooks } from '../fixtures/gen';
+import { binaryStl, binOnPlate, box, hookAlone, join, lippedHook, meshOf, slab, translated, withOldHooks } from '../fixtures/gen';
 import { posed } from '../fixtures/zoo';
 
 const ctx: OpContext = { progress: () => {}, yield: async () => {}, check: () => {} };
@@ -40,17 +40,41 @@ const SKADIS_HOOKS: Placement = {
  * (SUPPORT_MARGIN): the hooks are 4.6 wide as given, and 4.2, 4.4, 4.0, 4.9 and 4.5 at the other five settings.
  */
 export async function withSkadisHooks(fitXy = 0, margin = 0): Promise<TriMesh> {
+  return skadisBuilt(await slab(), SLAB_BACK, SKADIS_HOOKS.items, SKADIS_HOOKS.t, fitXy === 0 ? {} : { fitXy }, margin);
+}
+
+/**
+ * [own] `base` with the Skadis placement of `items` at `t` on `plane` (up +Z), built by `skadis.ts` itself through
+ * build.apply. `params` is the placement's own: `{}` for the defaults, as `withSkadisHooks` passes at fit 0.
+ */
+export async function skadisBuilt(base: TriMesh, plane: Plane, items: PlacedItem[], t: Vec2, params: Params = {}, margin = 0): Promise<TriMesh> {
   const session = createSession();
-  await session.load({ file: binaryStl(await slab()).slice().buffer, name: 'slab.stl' }, ctx);
-  await session.setFrame({ plane: { n: [0, -1, 0] as Vec3, d: 10 }, upM: [0, 0, 1], pad: null }, ctx);
+  await session.load({ file: binaryStl(base).slice().buffer, name: 'base.stl' }, ctx);
+  await session.setFrame({ plane, upM: [0, 0, 1], pad: null }, ctx);
   const s = session.state();
   if (!s?.mount) throw new Error('no mount');
-  const placement: Placement = fitXy === 0 ? SKADIS_HOOKS : { ...SKADIS_HOOKS, params: { fitXy } };
+  const placement: Placement = { kind: 'points', systemId: 'skadis', connectorId: 'skadis.hook', attach: 'fused', params, standoff: 0, t, items };
   const { parts } = await applyBuild(await manifold(), s.model, s.bodyProps, s.mount, { placement, removal: null, pad: null, margin }, NO_PACE);
   const mesh = parts[0]?.mesh;
   if (!mesh) throw new Error('no part');
   return mesh;
 }
+
+const HOOK_AT: PlacedItem = { site: [-1, 1], role: 'primary' };
+/** [own] `box(30, 20, 60)` with the "One hook" card's placement on its −Y face (d = 10): one hook, site (−1, 1), t (20, 7.5). 416 triangles, 36 369.249 mm³. */
+export const withSkadisHook = async (fitXy = 0, margin = 0): Promise<TriMesh> => skadisBuilt(await box(30, 20, 60), SLAB_BACK, [HOOK_AT], [20, 7.5], fitXy === 0 ? {} : { fitXy }, margin);
+/** [own] The same box with the `single` card's hook and tab: (−1, 1) primary, (0, −1) secondary. 440 triangles, 36 484.709 mm³. */
+export const withSkadisHookAndTab = async (fitXy = 0, margin = 0): Promise<TriMesh> =>
+  skadisBuilt(await box(30, 20, 60), SLAB_BACK, [HOOK_AT, { site: [0, -1], role: 'secondary' }], [20, 7.5], fitXy === 0 ? {} : { fitXy }, margin);
+/** [own] `slab` with a top row of two hooks, 80 apart before Spacing spreads them by `pct` per cent. */
+export const withSkadisSpread = async (pct: number): Promise<TriMesh> =>
+  skadisBuilt(await slab(), SLAB_BACK, [{ site: [-2, 1], role: 'primary' }, { site: [0, 1], role: 'primary' }], [20, 0], { spacing: pct });
+/** [own + by hand] `hookAlone()` (one by-hand hook on −Y) with skadify's own two-slot plate on +Y. */
+export const loneHookAcrossPlate = async (systemId: 'multiboard' | 'opengrid' = 'multiboard'): Promise<TriMesh> =>
+  plated(hookAlone(), { systemId, plane: { n: [0, 1, 0], d: 10 }, upM: [0, 0, 1], slots: 2 });
+/** [own + by hand] `withSkadisHook()` with one by-hand hook on the opposite face (+Y), half a turn about Z from −Y's. 436 triangles. */
+export const hooksOnTwoWalls = async (): Promise<TriMesh> =>
+  join(await withSkadisHook(), posed(lippedHook({ x0: -2.3, x1: 2.3, z0: 0, stem: 6.3 }), [[-1, 0, 0], [0, -1, 0], [0, 0, 1]], [0, 0, 0]));
 
 /**
  * [own] A plate (`slab`'s 100 × 20 × 60 unless given, centred) with a Multiconnect slot cut into its −Y face at each

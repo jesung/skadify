@@ -569,6 +569,11 @@ describe('app/oldMount: Remove them', () => {
     // On another chip the found lips did not stand on the cut: nothing of them is sent, not even a key.
     expect(await sent(foundState(part, both(find([0, 0, -1]))), 1)).toStrictEqual({ plane: B.plane });
     expect(await sent(foundState(part, both(find([0, 0, -1]))), 2)).toStrictEqual({ plane: C.plane });
+    // A hedged find that has a way down (hooks by themselves, §8.1 step 7b): the same at its wall, the same on another.
+    const hedged: FoundMount = { ...find([0, 0, -1]), tier: 'maybe', confidence: 0.7, matched: 1 };
+    expect(foundState(part, both(hedged)).lead).toMatchObject({ kind: 'mount', tier: 'maybe', down: [0, 0, -1] });
+    expect(await sent(foundState(part, both(hedged)))).toStrictEqual({ plane: A.plane, down: [0, 0, -1] });
+    expect(await sent(foundState(part, both(hedged)), 1)).toStrictEqual({ plane: B.plane });
     // Lips that say no way, a find of another part, nothing found, and a scan that has not ended.
     expect(await sent(foundState(part, both(find(null))))).toStrictEqual({ plane: A.plane });
     expect(await sent(foundState(model(), both(find([0, 0, -1]))))).toStrictEqual({ plane: A.plane });
@@ -1557,10 +1562,14 @@ describe('a slotted plate leads: the cards read the find that is said (§8.4)', 
     // A plate leads: the card on its back, and the cut carries no lips, not even a key.
     const plate = foundState(part, both(null, PLATE));
     expect(await sent(plate, plate.lead?.surface)).toStrictEqual({ plane: BACK.plane });
-    // Hedged hooks under a plate have no way down to lose.
+    // Hedged hooks under a plate: a set on the lattice has no way down to lose, and hooks by themselves (§8.1 step 7b)
+    // have one, which a cut at the plate's back does not carry: their lips did not stand there.
     const hedged = foundState(part, both({ ...hooks(), tier: 'maybe', confidence: 0.6 }, PLATE));
     expect(hedged.lead?.kind).toBe('recess');
     expect(await sent(hedged, hedged.lead?.surface)).toStrictEqual({ plane: BACK.plane });
+    const alone = foundState(part, both({ ...hooks([0, 0, -1]), tier: 'maybe', confidence: 0.7, matched: 1 }, PLATE));
+    expect(alone.lead).toMatchObject({ kind: 'recess', down: null });
+    expect(await sent(alone, alone.lead?.surface)).toStrictEqual({ plane: BACK.plane });
     // Sure hooks with lips lead: a cut at their wall carries the lips, a cut at the plate's back on another plane none.
     const both_ = foundState(part, both(hooks([0, 0, -1]), PLATE));
     expect(both_.lead).toMatchObject({ kind: 'mount', down: [0, 0, -1] });

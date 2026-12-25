@@ -329,6 +329,10 @@ export async function withOldHooksShells(): Promise<TriMesh> {
   return shells.reduce(join);
 }
 
+/** `withOldHooksRough`'s connectors as [x cell, z cell, reach]: the pegs in z ∈ [14, 26], the tabs in z ∈ [−24, −16], at
+ *  x ∈ ±[37.7, 42.3]. */
+const ROUGH_PIECES = [[1, 4, 10.6], [10, 4, 10.6], [1, 1, 5], [10, 1, 5]] as const;
+
 /**
  * `withOldHooks` with a wall that is flat only to tolerance, built by hand (no manifold-3d, so the wall's triangles
  * are these): the −Y wall is a grid on the lines x = ±50, ±42.3, ±37.7, ±30, ±20, ±10, 0 and z = −30, −24, −16, 0, 14,
@@ -338,9 +342,10 @@ export async function withOldHooksShells(): Promise<TriMesh> {
  * −9.97), so a cut through the wall's highest vertices leaves a 0.06 stub of each of those two. One closed solid, 218
  * triangles, volume 121 524.38; every wall triangle is within 0.7° of −Y (0.51° at most), and the wall's mean normal
  * is −Y exactly: the pattern is the same along both edges of each pair of opposite edges and around each connector.
- * `rough` is the ± 0.03 (mm): a rougher wall for §8.1's limits, the numbers above being those of 0.03.
+ * `rough` is the ± 0.03 (mm): a rougher wall for §8.1's limits, the numbers above being those of 0.03. `pieces` are the
+ * connectors as [x cell, z cell, reach]; none leaves the rough slab alone.
  */
-export function withOldHooksRough(rough = 0.03): TriMesh {
+export function withOldHooksRough(rough = 0.03, pieces: readonly (readonly [number, number, number])[] = ROUGH_PIECES): TriMesh {
   const X = [-50, -42.3, -37.7, -30, -20, -10, 0, 10, 20, 30, 37.7, 42.3, 50];
   const Z = [-30, -24, -16, 0, 14, 26, 30];
   const SX = [1, -1, -1, 1, -1, 1, -1, 1, -1, 1, 1, 1, 1];
@@ -353,8 +358,6 @@ export function withOldHooksRough(rough = 0.03): TriMesh {
   const w = (i: number, j: number): number => wall[i]?.[j] ?? 0;
   const tri = (a: number, b: number, c: number): void => void indices.push(a, b, c);
   const quad = (a: number, b: number, c: number, d: number): void => (tri(a, b, c), tri(a, c, d));
-  // [x cell, z cell, reach]: the pegs in z ∈ [14, 26], the tabs in z ∈ [−24, −16], at x ∈ ±[37.7, 42.3].
-  const pieces = [[1, 4, 10.6], [10, 4, 10.6], [1, 1, 5], [10, 1, 5]] as const;
   for (let i = 0; i < nx; i++) {
     for (let j = 0; j < nz; j++) if (!pieces.some(([pi, pj]) => pi === i && pj === j)) quad(w(i, j), w(i + 1, j), w(i + 1, j + 1), w(i, j + 1));
   }
@@ -1462,4 +1465,55 @@ function bigStl({ positions, indices }: TriMesh, header: string): Uint8Array {
     }
   }
   return bytes;
+}
+
+/** [by hand] `slab` with one lipped hook `w` (4.6) wide about x = 0 on its −Y face: z0 0, stem 6.3, the rest `lippedHook`'s. */
+export function hookAlone(shape: Partial<HookShape> & { w?: number } = {}): TriMesh {
+  const { w = 4.6, ...rest } = shape;
+  return withLippedHooks([{ x0: -w / 2, x1: w / 2, z0: 0, stem: 6.3, ...rest }]);
+}
+
+/** [by hand] `slab` with one such hook, 4.6 wide, about each x of `xs` (none: the bare slab); `shape(k)` changes the k-th. */
+export function hooksApart(xs: readonly number[], shape: (k: number) => Partial<HookShape> = () => ({})): TriMesh {
+  return withLippedHooks(xs.map((x, k) => ({ x0: x - 2.3, x1: x + 2.3, z0: 0, stem: 6.3, ...shape(k) })));
+}
+
+/** [by hand] One lipped hook 4.6 wide, stem 6.3, turned `deg` about the wall's normal through (x, 0), the middle of its
+ *  stem: a shell on y = −10. */
+function hookTurned(x: number, deg: number): TriMesh {
+  const h = lippedHook({ x0: -2.3, x1: 2.3, z0: -3.15, stem: 6.3 });
+  const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+  const positions = Float32Array.from(h.positions);
+  for (let i = 0; i < positions.length; i += 3) {
+    const [px, pz] = [h.positions[i] as number, h.positions[i + 2] as number];
+    positions[i] = x + c * px - s * pz;
+    positions[i + 2] = s * px + c * pz;
+  }
+  return { positions, indices: h.indices };
+}
+
+/** [by hand] `slab` with two lipped hooks 33 apart on −Y, 4.6 wide, stem 6.3, the second turned `deg` about the wall's normal. */
+export function hooksTurned(deg: number): TriMesh {
+  return join(join(shells([SLAB_BOX]), hookTurned(-16.5, 0)), hookTurned(16.5, deg));
+}
+
+/** [by hand] A look-alike: `slab` with a row of three prongs on −Y, 5.0 wide, 30 apart, reaching 15, their tips rising 5:
+ *  a key rack's, no connector. */
+export function prongRow(): TriMesh {
+  return withLippedHooks([-30, 0, 30].map((x) => ({ x0: x - 2.5, x1: x + 2.5, z0: 0, stem: 5, reach: 15, lip: 3, hang: 5, rise: true })));
+}
+
+/** [by hand] A back in two coplanar regions: two feet 42 × 20 × 60, 16 apart, on a bar behind them (y ∈ [10, 20]), with
+ *  one lipped hook 4.6 wide, stem 6.3, on each foot's −Y face, 33 apart: a spread pair that fits one board. */
+export function hooksOnTwoFeet(): TriMesh {
+  const feet = shells([[[-50, -10, -30], [-8, 10, 30]], [[8, -10, -30], [50, 10, 30]], [[-50, 10, -30], [50, 20, 30]]]);
+  return [-16.5, 16.5].reduce((mesh, x) => join(mesh, lippedHook({ x0: x - 2.3, x1: x + 2.3, z0: 0, stem: 6.3 })), feet);
+}
+
+/** [by hand] `withOldHooksRough`'s slab without its connectors, its −Y wall rough by ± 0.1 (one level of 138 mm² to the
+ *  scan, and a click on it marks no surface), with one lipped hook 4.6 wide on that wall and two plain pegs 4.6 × 12,
+ *  40 apart, on its +X face, their long sides along Y so that their own −Y faces are the lighter level. 230 triangles. */
+export function hookOnRoughWall(): TriMesh {
+  const hook = lippedHook({ x0: -2.3, x1: 2.3, z0: 0, stem: 6.3 });
+  return join(join(withOldHooksRough(0.1, []), hook), shells([[[49.4, -6, 17.7], [60, 6, 22.3]], [[49.4, -6, -22.3], [60, 6, -17.7]]]));
 }

@@ -19,6 +19,9 @@ import {
   facetedWithBall,
   gridCube,
   gussetShelf,
+  hookAlone,
+  hookOnRoughWall,
+  hooksApart,
   hooksDoubled,
   hooksFine,
   hooksMeasuredWidths,
@@ -28,8 +31,10 @@ import {
   hooksOpposed,
   hooksRisen,
   hooksOnThinSide,
+  hooksOnTwoFeet,
   hooksShortStem,
   hooksSlotWide,
+  hooksTurned,
   inches,
   lippedHook,
   notchSlab,
@@ -38,6 +43,7 @@ import {
   open,
   pegBox,
   pegField,
+  prongRow,
   quartered,
   refanned,
   roundDish,
@@ -87,6 +93,8 @@ import {
 import {
   hooksAcrossPlate,
   hooksBesidePlate,
+  hooksOnTwoWalls,
+  loneHookAcrossPlate,
   plateAsBody,
   plateAsShell,
   plateOnBedFace,
@@ -98,7 +106,10 @@ import {
   steppedSlots,
   withMulticonnectBacker,
   withMulticonnectSlots,
+  withSkadisHook,
+  withSkadisHookAndTab,
   withSkadisHooks,
+  withSkadisSpread,
 } from './mountFixtures';
 import { holdOutParts, zooParts } from '../fixtures/zoo';
 
@@ -140,6 +151,29 @@ describe('test fixtures (DESIGN §11.1)', () => {
     expect(model.bodies).toMatchObject([{ solid: true, included: true }]);
     expect(model.volume).toBeCloseTo(120969.419, 2);
     expect(boundsOf(model.mesh)).toEqual(boundsOf(made));
+  });
+
+  // `withSkadisHook()`, one hook of the registry's own on a generated box, for the browser journey of a hook by itself
+  // (§8.1 step 7b), by the same rule.
+  it('static/withSkadisHook.stl is withSkadisHook() written out', async () => {
+    const path = fileURLToPath(new URL('../fixtures/static/withSkadisHook.stl', import.meta.url));
+    const made = await withSkadisHook();
+    if (process.env.SKADIFY_RECORD === '1') writeFileSync(path, binaryStl(made));
+    const bytes = new Uint8Array(readFileSync(path));
+    expect(bytes.byteLength).toBe(84 + 50 * 416);
+    const session = createSession();
+    const ctx = { progress: () => {}, yield: async () => {}, check: () => {} };
+    const model = await session.load({ file: bytes.slice().buffer, name: 'withSkadisHook.stl' }, ctx);
+    expect(model.mesh.indices.length / 3).toBe(made.indices.length / 3);
+    expect(model.mesh.indices.length / 3).toBe(416);
+    expect(model.bodies).toMatchObject([{ solid: true, included: true }]);
+    expect(model.volume).toBeCloseTo(36369.249, 2);
+    expect(boundsOf(model.mesh)).toEqual(boundsOf(made));
+    const got = boundsOf(model.mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo([-15, -19.8, -30][k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo([15, 10, 30][k] ?? NaN, 4);
+    }
   });
 
   // skadify's own slotted plate on a generated slab, for the browser tests, by the same rule (§8.1, §8.4): on the slab
@@ -329,6 +363,16 @@ describe('test fixtures (DESIGN §11.1)', () => {
     ['steppedSlots(30) [own]', () => steppedSlots(30), 844, { min: [-60, -15, -45], max: [60, 24, 45] }, 1, 190111.53],
     ['hooksBesidePlate [own]', hooksBesidePlate, 920, { min: [-50, -20.6, -30], max: [200, 10, 30] }, 2, 250306.88],
     ['hooksAcrossPlate [own]', hooksAcrossPlate, 920, { min: [-50, -20.6, -30], max: [200, 16.5, 30] }, 2, 250306.88],
+    // The parts with hooks by themselves (§8.1 step 7b): one own hook on the 30-wide box, with its tab, an own top row
+    // spread by Spacing, a by-hand hook across an own plate, and an own hook with a by-hand one on the opposite face.
+    ['withSkadisHook [own]', () => withSkadisHook(), 416, { min: [-15, -19.8, -30], max: [15, 10, 30] }, 1, 36369.25],
+    ['withSkadisHookAndTab [own]', () => withSkadisHookAndTab(), 440, { min: [-15, -19.8, -30], max: [15, 10, 30] }, 1, 36484.71],
+    ['withSkadisHookAndTab(0.1, 0.4) [own]', () => withSkadisHookAndTab(0.1, 0.4), 440, { min: [-15, -19.8, -30], max: [15, 10, 30] }, 1, 36420.46],
+    ['withSkadisSpread(0.9) [own]', () => withSkadisSpread(0.9), 820, { min: [-50, -19.8, -30], max: [50, 10, 30] }, 1, 120738.5],
+    ['withSkadisSpread(1.5) [own]', () => withSkadisSpread(1.5), 820, { min: [-50, -19.8, -30], max: [50, 10, 30] }, 1, 120738.5],
+    ['loneHookAcrossPlate(multiboard) [own + by hand]', () => loneHookAcrossPlate(), 868, { min: [-50, -20, -30], max: [50, 16.5, 30] }, 1, 129205.64],
+    ['loneHookAcrossPlate(opengrid) [own + by hand]', () => loneHookAcrossPlate('opengrid'), 868, { min: [-50, -20, -30], max: [50, 16.5, 30] }, 1, 130079.24],
+    ['hooksOnTwoWalls [own + by hand]', hooksOnTwoWalls, 436, { min: [-15, -19.8, -30], max: [15, 20, 30] }, 2, 36806.25],
   ])('%s has its bounds and is closed', async (_name, make, triangles, bounds, shells, volume) => {
     const mesh = await make();
     expect(mesh.indices.length / 3).toBe(triangles);
@@ -744,6 +788,17 @@ describe('test fixtures (DESIGN §11.1)', () => {
       ['hooksOpposed', hooksOpposed(), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
       ['hooksRisen', hooksRisen(), 12 + 2 * 20, [-50, -20, -20], [50, 70, 20]],
       ['withRidge', withRidge(), 12 + 8, [-50, -16, -30], [50, 10, 30]],
+      // Hooks by themselves (§8.1 step 7b): one, two 33 apart, none (the bare slab), two with the second turned, and
+      // a look-alike's row of three prongs reaching 15.
+      ['hookAlone', hookAlone(), 12 + 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksApart, two', hooksApart([-16.5, 16.5]), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksApart, none', hooksApart([]), 12, [-50, -10, -30], [50, 10, 30]],
+      ['hooksTurned(10)', hooksTurned(10), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['prongRow', prongRow(), 12 + 3 * 20, [-50, -25, -30], [50, 10, 30]],
+      // Two feet and the bar behind them, a hook on each foot; and the rough slab (186 triangles) with a hook on its
+      // rough wall and two pegs on its +X face.
+      ['hooksOnTwoFeet', hooksOnTwoFeet(), 3 * 12 + 2 * 20, [-50, -20, -30], [50, 20, 30]],
+      ['hookOnRoughWall', hookOnRoughWall(), 186 + 20 + 2 * 12, [-50, -20, -30], [60, 10, 30]],
     ];
     for (const [name, mesh, triangles, min, max] of parts) {
       expect(mesh.indices.length / 3, name).toBe(triangles);

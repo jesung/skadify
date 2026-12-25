@@ -124,14 +124,16 @@ export interface FoundMount {
   surface: MarkedSurface;
   /** `sure` is said as a statement, `maybe` as a hedged sentence (§8.1's evidence table). */
   tier: 'sure' | 'maybe';
-  /** The evidence table's value: 0.90, 0.80, 0.75 or 0.60. */
+  /** The evidence table's value: 0.90, 0.80, 0.75 or 0.60; 0.70 for hooks by themselves, a `maybe` (§8.1 step 7b). */
   confidence: number;
-  /** Pieces of slot width that sit together on one Skadis lattice. */
+  /** Pieces of slot width that sit together on one Skadis lattice; or, where no such set is sure on any wall, the
+   *  hooks that stand on one wall by themselves, one or more. */
   matched: number;
   /** Other pieces standing on the same wall. A cut there takes them too. */
   others: number;
   /** The way down on the board as the matched pieces' lips hang: unit, in M, in `surface.plane`. Null when no
-   *  matched piece has a lip to one side, or when two of them disagree. Always null on a `maybe` find. */
+   *  matched piece has a lip to one side, or when two of them disagree. Null on a `maybe` set on the lattice; a `maybe`
+   *  of hooks by themselves always has one. */
   down: Vec3 | null;
 }
 
