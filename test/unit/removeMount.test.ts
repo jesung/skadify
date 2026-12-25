@@ -13,6 +13,7 @@ import type { OpContext } from '../../src/rpc/server';
 import type { ManifoldApi } from '../../src/systems/types';
 import {
   binaryStl,
+  binOnPlate,
   boundsOf,
   gridCube,
   join,
@@ -30,7 +31,7 @@ import {
   withOldHooksShells,
   withOldHooksTwoBodies,
 } from '../fixtures/gen';
-import { withSkadisHooks } from './mountFixtures';
+import { withMulticonnectBacker, withSkadisHooks } from './mountFixtures';
 
 // Every WebAssembly instance's memory, patched before the bridge initialises (as apply.test).
 const memories: WebAssembly.Memory[] = [];
@@ -612,6 +613,41 @@ describe('build/removeMount: cutAt (§8.3)', () => {
       expect(bridge.liveHandles(), name).toBe(0);
     }
   }, 60_000);
+
+  // The number is the R1c1 plan's acceptance item: what taking skadify's own Multiconnect plate off a part relies on.
+  it('14. skadify’s own Multiconnect backer plate comes off at the back: one piece, and the part as it was [own]', async () => {
+    for (const [systemId, on, plane, bare] of [
+      ['multiboard', 'slab', BACK, await slab()],
+      ['opengrid', 'slab', BACK, await slab()],
+      ['multiboard', 'binOnPlate', { n: BACK.n, d: 4 }, await binOnPlate()],
+    ] as const) {
+      const name = `${systemId} on ${on}`;
+      const model = await stlModel(withMulticonnectBacker(systemId, on));
+      const before = snapshot(model);
+      const result = done(await cut(model, plane));
+      const [kept, removed, whole, part] = [await solidOf(result.mesh), await solidOf(result.removed), await solidOf(model.mesh), await solidOf(bare)];
+      // The plate is one piece, BACKER_T (6.5) deep, slots and all.
+      expect(result.pieces, name).toBe(1);
+      expect(removed.components, name).toBe(1);
+      expect(result.depth, name).toBeCloseTo(6.5, 5);
+      // What is kept is the part before the plate was built on it.
+      expect(kept.status, name).toBe('NoError');
+      expect(kept.components, name).toBe(1);
+      expect(Math.abs(kept.volume - part.volume), name).toBeLessThan(1e-4 * part.volume);
+      expect(Math.abs(kept.volume + removed.volume - whole.volume), name).toBeLessThan(1e-4 * whole.volume);
+      expect(boundsOf(result.mesh), name).toEqual(boundsOf(bare));
+      expect(past(result.mesh, plane), name).toBeLessThanOrEqual(1e-3);
+      expect(result.cut, name).toEqual([0]);
+      expectUntouched(model, before);
+      expect(bridge.liveHandles(), name).toBe(0);
+    }
+    // On `slab` with Multiboard: 120 000 mm³ kept and the plate's 8 768.64 off, the slab's 12 triangles left.
+    const model = await stlModel(withMulticonnectBacker('multiboard', 'slab'));
+    const result = done(await cut(model, BACK));
+    expect(await volumeOf(result.mesh)).toBeCloseTo(SLAB_VOLUME, 2);
+    expect(await volumeOf(result.removed)).toBeCloseTo(8768.64, 1);
+    expect(result.mesh.indices.length / 3).toBe(12);
+  });
 
   it('concatMeshes: runs in order, indices offset', () => {
     const a: TriMesh = { positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2) };

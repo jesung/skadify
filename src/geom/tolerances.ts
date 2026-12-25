@@ -363,3 +363,31 @@ export const DETECT_SHALLOW_DEG = 15;
  *  sliver's normal is coarser (0.03° in the file poses, 0.17° at 400 mm), which only keeps a point of its face. The
  *  least real turn is a 48-sided pin's 7.5°. A round of 3 600 sides or more would have no corner left. */
 export const DETECT_FLAT_DEG = 0.1;
+
+/** §8.1, a slot cut into the part: how far a ray's hit, a floor's width or its depth may be from the template (mm). */
+export const RECESS_TOL = 0.15;
+/** §8.1: a run of passing stations must span this much (mm). Five stations span 5.0 and four 3.75: the gate lies on
+ *  neither. */
+export const RECESS_MIN_STRAIGHT = 4.5;
+/** §8.1: the distance between stations along a slot's axis (mm). */
+export const RECESS_STATION = 1.25;
+/** §8.1: the first station is this far below the seat (mm). A station at the seat itself would fire along the mesh
+ *  edge where the channel meets the revolved end. */
+export const RECESS_START = 0.5;
+/** §8.1: `intersect`'s `eps` for the profile's rays, so that a ray through an edge or a vertex is not lost between
+ *  two triangles. */
+export const RECESS_RAY_EPS = 1e-6;
+/** §8.1: the slack on a floor's width against the template's range of scales (mm). A flat floor's width is exact, and
+ *  the scales 0.985 and 0.99 are 0.1 mm apart. */
+export const RECESS_EDGE = 0.02;
+/** §8.1: a ray along the wall's normal starts this far above the floor (mm). */
+export const RECESS_LIFT = 0.05;
+/** §8.1: how far off the centre line a ray starts, times the slot's scale (mm). A detent on the centre line is 3
+ *  across (a cone of r 1.5, §7.3). */
+export const RECESS_OFF_CENTRE = 3;
+/** §8.1: the floor triangles, and the band triangles, of one wall; a wall with more is left. */
+export const RECESS_MAX_TRIS = 50_000;
+/** §8.1: the floor groups looked at on one wall. */
+export const RECESS_MAX_FLOORS = 64;
+/** §8.1: the triangles round one floor group that the rays are tried against, one by one; a group with more fails. */
+export const RECESS_MAX_LOCAL = 5_000;

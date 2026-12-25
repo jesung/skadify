@@ -901,6 +901,201 @@ export function withRidge(): TriMesh {
   return join(shells([SLAB_BOX]), { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
 }
 
+// Parts with a slot to hang by (DESIGN §8.1, §11.1): a recess of the Multiconnect slot's published profile cut into a
+// plate's −Y face, its look-alikes, and plain pockets and holes. Every number is a literal here and nothing is built
+// by src/systems, so what finds a slot is not tested against our own cut alone.
+
+/** A slot's half-profile in (x, e): x from the centre line, e the depth behind the wall; from (0, 0) out along the
+ *  mouth, down the side and back along the floor to (0, depth). */
+export type HalfProfile = readonly (readonly [x: number, e: number])[];
+
+/**
+ * The Multiconnect slot's half-profile as published (§7.3's numbers, written out): a mouth 7.65 from the centre line
+ * to 0.438 deep, a 45° undercut out to 10.15 at 2.938, and the floor at 4.15. Scaled by `across` in x and by `deep`
+ * in e: (0.9) and (1.2) are the profile outside the scales a slot is made at, (1, 0.5) the profile at half depth,
+ * (1.075, 1) the widest slot with its depth left as it was.
+ */
+export const slotHalf = (across = 1, deep = across): HalfProfile =>
+  ([[0, 0], [7.65, 0], [7.65, 0.438], [10.15, 2.938], [10.15, 4.15], [0, 4.15]] as const).map(([x, e]) => [x * across, e * deep] as const);
+
+/** A T-slot of the same mouth, floor and depth: the side steps out square at 2.938 where the published one slopes. */
+export const T_SLOT_HALF: HalfProfile = [[0, 0], [7.65, 0], [7.65, 2.938], [10.15, 2.938], [10.15, 4.15], [0, 4.15]];
+
+/** A straight channel `w` wide and `depth` deep: no undercut. 20.3 is the published slot's floor, 15.3 its mouth. */
+export const channelHalf = (w: number, depth = 4.15): HalfProfile => [[0, 0], [w / 2, 0], [w / 2, depth], [0, depth]];
+
+/** `withProfileSlot`'s choices. */
+export interface ProfileSlot {
+  /** From the seat (the round top's centre) down to the lower end: to its flat face, or to the centre of a ramp or of
+   *  a second round end (mm). Not read when the slot is `open` or a `rail`. */
+  length?: number;
+  /** The channel runs out of the plate's lower edge (−Z). */
+  open?: boolean;
+  /** Segments per full turn of a round end, of the ramp and of a detent. */
+  segments?: number;
+  /** The lower end is an on-ramp: a frustum about the end's centre, as wide as the floor at the floor and 11.9 / 10.15
+   *  of that at the mouth. */
+  ramp?: boolean;
+  /** The lower end is a second round end, the first one's mirror image. */
+  round?: boolean;
+  /** No round end at all: the channel runs out of the plate's upper and lower edges. */
+  rail?: boolean;
+  /** Detent cones standing on the floor on the centre line: 1 at the seat, 2 with a second 10 below it. */
+  detents?: 0 | 1 | 2;
+  /** A detent's radius at the floor; it is 1.5 tall. */
+  detentR?: number;
+  /** The seat, (x, z) on the plate's −Y face. */
+  at?: readonly [x: number, z: number];
+  /** The plate, centred: X × Y × Z. */
+  plate?: Vec3;
+  /** Boxes (lo, hi) unioned to the plate before the slot is cut. */
+  add?: readonly (readonly [lo: Vec3, hi: Vec3])[];
+  /** The plate's lower edge is a chevron: a prism under it that falls from the edge's two ends to a point under
+   *  x = 0, at this angle to the edge (degrees). An `open` slot, or a `rail`, runs out past the point. 0: none. */
+  point?: number;
+  /** A plate this thick over the slot's mouth, standing on the wall and reaching 0.2 into it, from 3 above the slot's
+   *  tip to 1 past the plate's lower edge and 3 wider than the slot's floor on each side. 0: none. */
+  cover?: number;
+}
+
+/**
+ * The slot's void in the part's frame: the wall at y = `yBack` facing −Y, the seat at (at[0], yBack, at[1]), the
+ * channel running down −Z between the plate's edges `zLow` and `zHigh`. The mouth is carried 0.01 past the wall, so
+ * no face of the cut lies on it.
+ */
+function slotVoid(
+  { Manifold }: ManifoldToplevel,
+  keep: (m: Manifold) => Manifold,
+  half: HalfProfile,
+  { length = 25, open = false, segments = 32, ramp = false, round = false, rail = false, detents = 0, detentR = 1.5, at = [0, 20] }: ProfileSlot,
+  yBack: number,
+  zLow: number,
+  zHigh: number,
+): Manifold {
+  const mouth = 0.01;
+  const depth = Math.max(...half.map(([, e]) => e));
+  const R = Math.max(...half.map(([x]) => x));
+  // In (x, e): up the right side from the mouth to the floor, then the left side back; counter-clockwise.
+  const side = half.filter(([x]) => x > 0).map(([x, e]): [number, number] => [x, e === 0 ? -mouth : e]);
+  const section: [number, number][] = [...side, ...[...side].reverse().map(([x, e]): [number, number] => [-x, e])];
+  const turn: [number, number][] = [[0, -mouth], ...side, [0, depth]];
+  // About the seat: x across, y = e, z along the slot.
+  const z1 = rail ? zHigh - at[1] + 1 : 0;
+  const z0 = rail || open ? zLow - at[1] - 1 : -length;
+  let cut = keep(keep(Manifold.extrude([section], z1 - z0)).translate([0, 0, z0]));
+  // revolve: (X, Y) → (X cos θ, X sin θ, Y), θ ∈ [0°, 180°]; then (X, Y, Z) → (−X, Z, Y), a rotation: the axis is the
+  // depth through the seat and the half turn lies at z ≥ 0.
+  const end = (): Manifold => keep(keep(Manifold.revolve([turn], segments, 180)).transform([-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]));
+  if (!rail) cut = keep(cut.add(end()));
+  if (!rail && !open && round) cut = keep(cut.add(keep(keep(end().rotate([0, 180, 0])).translate([0, 0, -length]))));
+  if (!rail && !open && ramp) {
+    // A cylinder along Z turned to run along +y from the mouth (the wider end) to the floor.
+    const grow = (R * (11.9 / 10.15) - R) / depth;
+    const frustum = keep(Manifold.cylinder(depth + mouth, R + grow * (depth + mouth), R, segments));
+    cut = keep(cut.add(keep(keep(frustum.rotate([-90, 0, 0])).translate([0, -mouth, -length]))));
+  }
+  for (let k = 0; k < detents; k++) {
+    // A cone 1.5 tall on the floor, its base carried 0.5 under the floor at the same slope, its tip towards the mouth.
+    const cone = keep(Manifold.cylinder(2, (detentR * 2) / 1.5, 0, segments));
+    cut = keep(cut.subtract(keep(keep(cone.rotate([90, 0, 0])).translate([0, depth + 0.5, -10 * k]))));
+  }
+  return keep(cut.translate([at[0], yBack, at[1]]));
+}
+
+/**
+ * A plate 60 × 8 × 80 (centred, unless `plate` is given) with one slot of the half-profile `half` cut into its −Y
+ * face (the wall n = −Y, d = plate[1] / 2): the profile extruded from the seat `at` (0, 20) down −Z for `length` (25)
+ * and, above the seat, the half-profile revolved a half turn of `segments` (32) a full turn, the round top. The lower
+ * end is flat as given; `open` runs the channel out of the plate's lower edge, `round` closes it with a second round
+ * end and `ramp` with an on-ramp, each centred `length` below the seat; `rail` has no round end and runs out of both
+ * edges. With `point` the plate's lower edge is a chevron, and an open slot runs out of its point. With `slotHalf()`
+ * it is a slot as another maker would cut it; with the other profiles it is a look-alike.
+ *
+ * The on-ramp (a frustum of radius 11.9 at the mouth and 10.15 at the floor) is a reading of the published
+ * generator's numbers that was not checked against it. The detents are cones of radius `detentR` (1.5; one published
+ * version has 1.0) and height 1.5 left standing on the floor on the centre line, at the seat and 10 below it: their
+ * place is unverified too. One solid by manifold.
+ */
+export function withProfileSlot(half: HalfProfile, shape: ProfileSlot = {}): Promise<TriMesh> {
+  const { plate = [60, 8, 80], add = [], cover = 0, at = [0, 20], point = 0 } = shape;
+  const [yBack, zLow, zHigh] = [-plate[1] / 2, -plate[2] / 2, plate[2] / 2];
+  // How far the chevron's point lies under the plate's lower edge.
+  const tip = point > 0 ? (plate[0] / 2) * Math.tan((point * Math.PI) / 180) : 0;
+  return meshOf((top, keep) => {
+    let body = add.map(([lo, hi]) => boxAt(top, keep, [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], lo)).reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube(plate, true)));
+    if (tip > 0) {
+      // In (x, z), from 1 inside the plate; extruded along +Z and turned so that it runs along −Y from the plate's +Y face.
+      const under: [number, number][] = [[-plate[0] / 2, zLow + 1], [-plate[0] / 2, zLow], [0, zLow - tip], [plate[0] / 2, zLow], [plate[0] / 2, zLow + 1]];
+      body = keep(body.add(keep(keep(top.Manifold.extrude([under], plate[1])).rotate([90, 0, 0])).translate([0, plate[1] / 2, 0])));
+    }
+    const cut = keep(body.subtract(slotVoid(top, keep, half, shape, yBack, zLow - tip, zHigh)));
+    if (cover <= 0) return cut;
+    const R = Math.max(...half.map(([x]) => x));
+    return keep(cut.add(boxAt(top, keep, [2 * R + 6, cover + 0.2, at[1] + R + 3 - (zLow - 1)], [at[0] - R - 3, yBack - cover, zLow - 1])));
+  });
+}
+
+/** A slot of the published profile, open to the lower edge, in a plate 23 × 8 × 40: the floor (730 mm²) is larger
+ *  than what the slot leaves of the face it is cut into (400 mm²). */
+export const slotFloorHeavier = (): Promise<TriMesh> => withProfileSlot(slotHalf(), { open: true, at: [0, 8], plate: [23, 8, 40] });
+
+/** A closed slot of the published profile with a peg 4.6 × 12 standing 10 past the slot's wall at (20, −20), fused 0.6 in. */
+export const slotWithPeg = (): Promise<TriMesh> => withProfileSlot(slotHalf(), { add: [[[17.7, -14, -26], [22.3, -3.4, -14]]] });
+
+/** A closed slot of the published profile under a flange 60 × 6 along the wall's top edge (z ∈ [34, 40]) that reaches
+ *  8 past the wall, fused 0.6 in. */
+export const slotWithFlange = (): Promise<TriMesh> => withProfileSlot(slotHalf(), { add: [[[-30, -12, 34], [30, -3.4, 40]]] });
+
+/**
+ * A slot of the published profile, open to the lower edge, in the face of a boss 30 × 60 (y = −4) on a body with two
+ * larger faces the same way round: a step 60 × 60 at y = −1 (x ∈ [−80, −20]) and the body's own face at y = 2, 70 × 60
+ * of it bare. The slot's wall is the outermost of the three and the smallest: 1 800 mm² less the mouth.
+ */
+export const slotWallThird = (): Promise<TriMesh> =>
+  withProfileSlot(slotHalf(), { open: true, at: [0, 10], plate: [30, 8, 60], add: [[[-80, 2, -30], [80, 14, 30]], [[-80, -1, -30], [-20, 14, 30]]] });
+
+/**
+ * `withProfileSlot(slotHalf(), shape)` with a wall that is flat only to tolerance, after `withOldHooksRough`'s way:
+ * the part is made by manifold with a flat wall, and then every vertex on the wall's plane (the plate's four corners
+ * there and the vertices of the mouth's rim) is moved along Y by hand, by `rough` · cos(πx / 30) · cos(πz / 20): the
+ * corners of the default plate by −`rough` (0.03), the rim by up to ±`rough`. Each moved vertex stays in its other
+ * faces' planes (the plate's sides and the mouth's sides run along Y), so the solid stays closed and the slot's sides
+ * and floor are as they were; only the wall's triangles lean, and the rim follows them.
+ */
+export async function withProfileSlotRough(rough = 0.03, shape: ProfileSlot = {}): Promise<TriMesh> {
+  const { positions, indices } = await withProfileSlot(slotHalf(), shape);
+  const yBack = -(shape.plate?.[1] ?? 8) / 2;
+  const out = Float32Array.from(positions);
+  for (let i = 0; i < out.length; i += 3) {
+    if (Math.abs((out[i + 1] ?? 0) - yBack) > 1e-4) continue;
+    out[i + 1] = yBack + rough * Math.cos((Math.PI * (out[i] ?? 0)) / 30) * Math.cos((Math.PI * (out[i + 2] ?? 0)) / 20);
+  }
+  return { positions: out, indices };
+}
+
+/**
+ * `slab` with a box pocket `w` (X) × `h` (Z) centred at each (x, z) of `sites` cut `depth` into its −Y face; by default
+ * a pocket 4.6 × 12, 6 deep: `withPegsAt`'s peg as a hole. One solid of 12 + 16 triangles per site while no two
+ * pockets touch and none reaches the slab's edge; volume 120 000 − w · h · depth per site.
+ */
+export function withPocketsAt(sites: readonly (readonly [x: number, z: number])[], { w = 4.6, h = 12, depth = 6 }: { w?: number; h?: number; depth?: number } = {}): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    sites.map(([x, z]) => boxAt(top, keep, [w, depth + 0.6, h], [x - w / 2, -10.6, z - h / 2])).reduce((a, b) => keep(a.subtract(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/**
+ * `slab` with a round hole of `dia` (`segments` sides, 48 unless given) through it along Y at each (x, z) of `sites`:
+ * a screw hole, or a board's own hole. One solid while no two holes touch and none reaches the slab's edge.
+ */
+export function withThroughHoles(sites: readonly (readonly [x: number, z: number])[], dia: number, segments = 48): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    sites
+      .map(([x, z]) => keep(keep(keep(top.Manifold.cylinder(22, dia / 2, dia / 2, segments, true)).rotate([90, 0, 0])).translate([x, 0, z])))
+      .reduce((a, b) => keep(a.subtract(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
 /** The mesh moved by `d` (float32). */
 export function translated({ positions, indices }: TriMesh, d: Vec3): TriMesh {
   return { positions: positions.map((x, i) => x + (d[i % 3] ?? 0)), indices };

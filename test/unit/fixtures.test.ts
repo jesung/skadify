@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { TriMesh } from '../../src/geom/types';
+import { MULTICONNECT_PITCHES, SLOT_HALF } from '../../src/systems/multiconnect';
 import { createSession } from '../../src/workers/session';
 import {
   big,
@@ -12,6 +13,7 @@ import {
   binOnPlate,
   box,
   boundsOf,
+  channelHalf,
   cubby,
   cup,
   facetedWithBall,
@@ -40,8 +42,14 @@ import {
   shelfLip,
   shells,
   slab,
+  slotFloorHeavier,
+  slotHalf,
+  slotWallThird,
+  slotWithFlange,
+  slotWithPeg,
   solidOf,
   soup,
+  T_SLOT_HALF,
   topHeavy,
   tray,
   trayDrafted,
@@ -64,13 +72,17 @@ import {
   withLeaningPins,
   withLippedHooks,
   withPegsAt,
+  withPocketsAt,
+  withProfileSlot,
+  withProfileSlotRough,
   withRidge,
   withRoundPins,
   withStackedTabs,
   withThirdPartyPegs,
+  withThroughHoles,
   withVertexOn,
 } from '../fixtures/gen';
-import { withSkadisHooks } from './mountFixtures';
+import { withMulticonnectBacker, withMulticonnectSlots, withSkadisHooks } from './mountFixtures';
 import { holdOutParts, zooParts } from '../fixtures/zoo';
 
 /** Edges used other than exactly once in each direction: none for a closed, consistently wound mesh. */
@@ -198,6 +210,106 @@ describe('test fixtures (DESIGN §11.1)', () => {
     const solid = await solidOf(mesh);
     expect(solid).toMatchObject({ status: 'NoError', components: 1 });
     expect(solid.volume - 120_000).toBeCloseTo(past, 2);
+  });
+
+  // The parts with a slot to hang by, their look-alikes, pockets and holes (§8.1, §11.1). `body` is the part before
+  // the slot is cut (the plate and what is added to it) and `missing` what the cut takes; a cover adds to the part.
+  const PLATE = { min: [-30, -4, -40], max: [30, 4, 40] };
+  const SLAB = { min: [-50, -10, -30], max: [50, 10, 30] };
+  it.each([
+    ['withMulticonnectSlots, one closed slot in 60 × 8 × 80 [own]', () => withMulticonnectSlots([[0, 20]], { plate: [60, 8, 80] }), 420, PLATE, 38_400, 2444.23],
+    ['withMulticonnectSlots, two exit slots in slab [own]', () => withMulticonnectSlots([[-12.5, 10], [12.5, 10]], { below: 41 }), 828, SLAB, 120_000, 7162.62],
+    ['withMulticonnectBacker(multiboard, slab) [own]', () => withMulticonnectBacker('multiboard', 'slab'), 844, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 120_000, -8768.64],
+    ['withMulticonnectBacker(opengrid, slab) [own]', () => withMulticonnectBacker('opengrid', 'slab'), 844, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 120_000, -9642.24],
+    ['withMulticonnectBacker(multiboard, binOnPlate) [own]', () => withMulticonnectBacker('multiboard', 'binOnPlate'), 876, { min: [-60, -10.5, -60], max: [60, 60, 60] }, 125_868, -12408.64],
+    ['withMulticonnectBacker(opengrid, binOnPlate) [own]', () => withMulticonnectBacker('opengrid', 'binOnPlate'), 876, { min: [-60, -10.5, -60], max: [60, 60, 60] }, 125_868, -13719.04],
+    ['withProfileSlot, closed [third-party]', () => withProfileSlot(slotHalf()), 164, PLATE, 38_400, 2441.1],
+    ['withProfileSlot, open to the edge', () => withProfileSlot(slotHalf(), { open: true }), 164, PLATE, 38_400, 5094.28],
+    ['withProfileSlot, two detents', () => withProfileSlot(slotHalf(), { detents: 2 }), 296, PLATE, 38_400, 2434.08],
+    ['withProfileSlot, two detents of r 1.0', () => withProfileSlot(slotHalf(), { detents: 2, detentR: 1 }), 296, PLATE, 38_400, 2437.98],
+    ['withProfileSlot, closed with the on-ramp', () => withProfileSlot(slotHalf(), { ramp: true }), 260, PLATE, 38_400, 3309.04],
+    ['withProfileSlot, two round ends', () => withProfileSlot(slotHalf(), { round: true }), 284, PLATE, 38_400, 2987.08],
+    ['withProfileSlot, 1.075 across, the depth unscaled', () => withProfileSlot(slotHalf(1.075, 1)), 164, PLATE, 38_400, 2668.2],
+    ['withProfileSlot, the profile at 0.9', () => withProfileSlot(slotHalf(0.9)), 164, PLATE, 38_400, 1933.07],
+    ['withProfileSlot, the profile at 1.2', () => withProfileSlot(slotHalf(1.2)), 164, PLATE, 38_400, 3672.43],
+    ['withProfileSlot, the profile at half depth', () => withProfileSlot(slotHalf(1, 0.5)), 164, PLATE, 38_400, 1220.55],
+    ['withProfileSlot, a T-slot', () => withProfileSlot(T_SLOT_HALF), 164, PLATE, 38_400, 2202.1],
+    ['withProfileSlot, a straight channel 15.3 wide', () => withProfileSlot(channelHalf(15.3)), 88, PLATE, 38_400, 1966.43],
+    ['withProfileSlot, a straight channel 20.3 wide', () => withProfileSlot(channelHalf(20.3)), 88, PLATE, 38_400, 2773.4],
+    // The profile's area, 75.805 mm², over the plate's 80.
+    ['withProfileSlot, a rail open at both ends', () => withProfileSlot(slotHalf(), { rail: true }), 44, PLATE, 38_400, 6064.4],
+    ['withProfileSlot, 3 mm of straight profile', () => withProfileSlot(slotHalf(), { length: 3 }), 164, PLATE, 38_400, 773.39],
+    ['withProfileSlot, 6.5 mm of straight profile', () => withProfileSlot(slotHalf(), { length: 6.5 }), 164, PLATE, 38_400, 1038.71],
+    // The cover, 26.3 × 2.2 × 74.15, less its 0.2 in the wall where the wall is not mouth.
+    ['withProfileSlot, a plate over the mouth', () => withProfileSlot(slotHalf(), { open: true, cover: 2 }), 188, { min: [-30, -6, -41], max: [30, 4, 40] }, 38_400, 986.86],
+    // The chevron under the lower edge adds 60 · 30 tan 30° / 2 · 8 to the plate; the channel runs 17.32 farther.
+    ['withProfileSlot, open to a pointed edge of 30°', () => withProfileSlot(slotHalf(), { open: true, point: 30 }), 168, { min: [-30, -4, -40 - 30 * Math.tan(Math.PI / 6)], max: [30, 4, 40] }, 38_400 + 240 * 30 * Math.tan(Math.PI / 6), 6205.29],
+    ['withProfileSlot, an on-ramp 14 under the seat', () => withProfileSlot(slotHalf(), { ramp: true, length: 14 }), 260, PLATE, 38_400, 2475.18],
+    ['withProfileSlot, an on-ramp 15 under the seat', () => withProfileSlot(slotHalf(), { ramp: true, length: 15 }), 260, PLATE, 38_400, 2550.99],
+    // Two pads 19 × 80 × 0.1 on the wall; the slot is cut as it was.
+    ['withProfileSlot, pads 0.1 proud beside the slot', () => withProfileSlot(slotHalf(), { add: [[[-30, -4.1, -40], [-11, 0, 40]], [[11, -4.1, -40], [30, 0, 40]]] }), 180, { min: [-30, -4.1, -40], max: [30, 4, 40] }, 38_400 + 2 * 19 * 80 * 0.1, 2441.1],
+    ['slotFloorHeavier', slotFloorHeavier, 164, { min: [-11.5, -4, -20], max: [11.5, 4, 20] }, 7360, 2668.52],
+    ['slotWithPeg', slotWithPeg, 180, { min: [-30, -14, -40], max: [30, 4, 40] }, 38_400 + 4.6 * 12 * 10, 2441.1],
+    ['slotWithFlange', slotWithFlange, 172, { min: [-30, -12, -40], max: [30, 4, 40] }, 38_400 + 60 * 6 * 8, 2441.1],
+    ['slotWallThird', slotWallThird, 188, { min: [-80, -4, -30], max: [80, 14, 30] }, 136_800, 3578.18],
+    ['withPocketsAt, two pockets', () => withPocketsAt([[-20, 0], [20, 0]]), 44, SLAB, 120_000, 2 * 4.6 * 12 * 6],
+    ['withThroughHoles, Ø 5, 40 apart', () => withThroughHoles([[-20, 0], [20, 0]], 5), 404, SLAB, 120_000, 783.16],
+    ['withThroughHoles, Ø 12, 25 apart', () => withThroughHoles([[-12.5, 0], [12.5, 0]], 12), 404, SLAB, 120_000, 4510.99],
+  ])('%s has its bounds and is one closed solid', async (_name, make, triangles, bounds, body, missing) => {
+    const mesh = await make();
+    expect(mesh.indices.length / 3).toBe(triangles);
+    const got = boundsOf(mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo(bounds.min[k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo(bounds.max[k] ?? NaN, 4);
+    }
+    expect(unpairedEdges(mesh)).toEqual([]);
+    const solid = await solidOf(mesh);
+    expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+    expect(body - solid.volume).toBeCloseTo(missing, 2);
+  });
+
+  it('the slot fixtures’ numbers are written out in gen.ts, and are the ones multiconnect.ts cuts with', () => {
+    // gen.ts imports nothing of src/systems (below), so the published profile is there as literals: the same numbers.
+    expect(slotHalf()).toEqual(SLOT_HALF);
+    expect(slotHalf(1.075, 1)[3]).toEqual([10.15 * 1.075, 2.938]);
+    expect(MULTICONNECT_PITCHES).toEqual([25, 28]);
+  });
+
+  it('withProfileSlotRough: a slot in a wall flat only to tolerance, its wall moved by hand', async () => {
+    const flat = await withProfileSlot(slotHalf());
+    const mesh = await withProfileSlotRough();
+    expect(mesh.indices).toEqual(flat.indices);
+    expect(unpairedEdges(mesh)).toEqual([]);
+    const got = boundsOf(mesh);
+    expect(got.min[1]).toBeCloseTo(-4.03, 5);
+    expect([got.min[0], got.min[2], ...got.max]).toEqual([-30, -40, 30, 4, 40]);
+    const solid = await solidOf(mesh);
+    expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+    expect(solid.volume).toBeCloseTo(36033.99, 2);
+    // Only the 23 vertices on the wall's plane moved, each along Y and by 0.03 at most: 21 outwards, 2 inwards.
+    const moved: number[] = [];
+    for (let i = 0; i < flat.positions.length; i++) {
+      if (flat.positions[i] === mesh.positions[i]) continue;
+      expect(i % 3).toBe(1);
+      expect(flat.positions[i]).toBeCloseTo(-4, 5);
+      moved.push((mesh.positions[i] ?? NaN) + 4);
+    }
+    expect(moved).toHaveLength(23);
+    expect(moved.filter((dy) => dy < 0)).toHaveLength(21);
+    expect(Math.max(...moved.map(Math.abs))).toBeCloseTo(0.03, 5);
+    // The wall's 23 triangles (all three corners within 0.03 of y = −4) lean up to 0.26° from −Y.
+    const leans: number[] = [];
+    const { positions: P, indices: I } = mesh;
+    for (let t = 0; t < I.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => [0, 1, 2].map((j) => P[3 * (I[t + k] ?? 0) + j] ?? 0)) as [number[], number[], number[]];
+      const [u, w] = [a.map((x, j) => (b[j] ?? 0) - x), a.map((x, j) => (c[j] ?? 0) - x)] as [number[], number[]];
+      const n = [(u[1] ?? 0) * (w[2] ?? 0) - (u[2] ?? 0) * (w[1] ?? 0), (u[2] ?? 0) * (w[0] ?? 0) - (u[0] ?? 0) * (w[2] ?? 0), (u[0] ?? 0) * (w[1] ?? 0) - (u[1] ?? 0) * (w[0] ?? 0)];
+      if ([a, b, c].every((p) => Math.abs((p[1] ?? 0) + 4) < 0.031)) leans.push((Math.acos(Math.min(1, -(n[1] ?? 0) / Math.hypot(...n))) * 180) / Math.PI);
+    }
+    expect(leans).toHaveLength(23);
+    expect(Math.max(...leans)).toBeGreaterThan(0.2);
+    expect(Math.max(...leans)).toBeLessThan(0.3);
   });
 
   it('the old-connector fixtures of several shells or bodies', async () => {

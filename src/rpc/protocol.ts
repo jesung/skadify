@@ -132,6 +132,39 @@ export interface FoundMount {
   others: number;
 }
 
+/** One Multiconnect slot found cut into a wall (§8.1). */
+export interface RecessSlot {
+  /** On the wall plane: the round top's centre (the seat) when `up`, else the floor's centre. M, mm. */
+  at: Vec3;
+  /** Unit, in the wall plane, along the slot; towards the round top when `up`. */
+  axis: Vec3;
+  /** One end is the round top and the other is not: the slot has a way up. */
+  up: boolean;
+  /** The floor's width over the template's. */
+  scale: number;
+  /** The floor's length (mm). */
+  length: number;
+  /** The slot runs out of the part's edge at its lower end. */
+  open: boolean;
+}
+
+/**
+ * What analyze.recesses returns (§8.1): the wall Multiconnect slots are cut into, found without being shown. Only a
+ * finding: nothing is filled, cut or selected by it.
+ */
+export interface FoundRecess {
+  kind: 'slot';
+  /** The wall, as analyze.surfaceAt fits it. */
+  surface: MarkedSurface;
+  tier: 'sure';
+  confidence: 0.9;
+  slots: RecessSlot[];
+  /** The board pitch every pair of parallel slots fits (mm); null with one slot, or when none or both fit. */
+  pitch: number | null;
+  /** Floors at a slot's depth on this wall that are not slots. */
+  others: number;
+}
+
 /** What export.encode makes of the build `build` describes, on the session's mount, which must be `frame`'s (§10). */
 export interface ExportRequest {
   frame: FrameRef;
@@ -194,6 +227,8 @@ export interface GeomOps {
   'analyze.surfaceAt': (a: { tri: number }) => MarkedSurface | null;
   /** The wall the included bodies' own Skadis-style connectors stand on (§8.1); null when none is found. Changes nothing. */
   'analyze.mounts': (a: Record<string, never>) => FoundMount | null;
+  /** The wall the included bodies have Multiconnect slots cut into (§8.1); null when none is found. Changes nothing. */
+  'analyze.recesses': (a: Record<string, never>) => FoundRecess | null;
   /** What a cut at `plane` would take off the included bodies, or why it is refused (§8.3). Changes nothing. */
   'build.removal': (a: { plane: Plane }) => RemovalPreview;
   /** Cuts off what stands past `plane` and replaces the session's model with the result (§8.3). */

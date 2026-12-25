@@ -39,19 +39,12 @@ import { SKADIS } from '../../src/systems/skadis';
 import { createSession } from '../../src/workers/session';
 import {
   big,
-  bigMesh,
   bigWithPegs,
   binaryStl,
   binOnPlate,
   box,
-  cubby,
-  cup,
-  edgeSharingCubes,
   facetedWithBall,
   gridCube,
-  gussetShelf,
-  holder,
-  hollowCube,
   hooksDoubled,
   hooksFine,
   hooksMeasuredWidths,
@@ -59,40 +52,28 @@ import {
   hooksShortStem,
   hooksSlotWide,
   inches,
-  invertedT,
   join,
   lippedHook,
   meshOf,
   mulberry32,
-  notchSlab,
   objFile,
   open,
   oldHooksBridging,
   oldHooksBridgingLoose,
-  peakedTop,
   pegBox,
   pegField,
   quartered,
   refanned,
   reversed,
-  roundDish,
   scaled,
-  shelfLip,
   shells,
   slab,
-  slopedTop,
   soup,
-  sphere,
   topHeavy,
-  tower,
   translated,
   tray,
-  trayDrafted,
-  trayShallow,
-  traySquare,
   TWO_BODIES,
   twoBodies,
-  wideTopT,
   withCornerPegs,
   withEndPegs,
   withFannedHook,
@@ -115,8 +96,9 @@ import {
   withVertexOn,
 } from '../fixtures/gen';
 import { sampleBinMesh } from '../fixtures/sampleBin';
-import { holdOutParts, posed, POSES, zooParts } from '../fixtures/zoo';
+import { posed, POSES } from '../fixtures/zoo';
 import { withSkadisHooks } from './mountFixtures';
+import { plainParts } from './plainParts';
 import { rigid, type M3 } from './rigid';
 
 const ctx: OpContext = { progress: () => {}, yield: async () => {}, check: () => {} };
@@ -554,37 +536,7 @@ describe('analysis/detectMount: the connectors a part already has (§8.1)', () =
   });
 
   it('9. nothing on a part without connectors: every part, every pose', async () => {
-    const parts: [string, TriMesh][] = [
-      // The 28 of the plan: the zoo, the hold-out set and the three shipped samples (168 cases).
-      ...[...(await zooParts()), ...(await holdOutParts())].map(({ name, mesh }): [string, TriMesh] => [name, mesh]),
-      ...(['planter', 'headphone-hanger', 'tray'] as const).map((shape): [string, TriMesh] => [`sampleMesh(${shape})`, sampleMesh(shape)]),
-      // And every other connector-free shape gen.ts makes.
-      ['slab', await slab()],
-      ['binOnPlate', await binOnPlate()],
-      ['tray', await tray()],
-      ['holder', await holder()],
-      ['sphere', await sphere()],
-      ['cup', await cup()],
-      ['roundDish', await roundDish()],
-      ['bigMesh(2000)', await bigMesh(2000)],
-      ['notchSlab', await notchSlab()],
-      ['invertedT', await invertedT()],
-      ['wideTopT', await wideTopT()],
-      ['tower', await tower()],
-      ['slopedTop', await slopedTop()],
-      ['peakedTop', await peakedTop()],
-      ['topHeavy', await topHeavy()],
-      ['trayShallow', await trayShallow()],
-      ['traySquare', await traySquare()],
-      ['trayDrafted', await trayDrafted()],
-      ['shelfLip', await shelfLip()],
-      ['cubby', await cubby()],
-      ['gussetShelf', await gussetShelf()],
-      ['box(44, 12, 34)', await box(44, 12, 34)],
-      ['gridCube(4)', gridCube(4)],
-      ['hollowCube', hollowCube()],
-      ['edgeSharingCubes', edgeSharingCubes()],
-    ];
+    const parts = await plainParts();
     expect(parts.slice(0, 28).map(([name]) => name)).toEqual(expect.arrayContaining(['binOnPlate', 'pegPlate', 'Lbracket', 'sample:planter', 'sampleMesh(tray)']));
     let cases = 0;
     for (const [name, mesh] of parts) {

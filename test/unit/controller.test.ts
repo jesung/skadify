@@ -694,6 +694,10 @@ class FakeGeomWorker implements WorkerLike {
       'analyze.mounts': () => {
         throw new AppError('internal', 'Not used by the controller yet.');
       },
+      // Nor is finding slots cut into a part: no page code calls it.
+      'analyze.recesses': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
       'session.removeMount': () => {
         throw new AppError('internal', 'Not used by the controller yet.');
       },

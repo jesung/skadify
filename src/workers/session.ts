@@ -3,6 +3,7 @@
 // Node can import it; geom.worker.ts serves it.
 import { backFaces, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
 import { detectMounts } from '../analysis/detectMount';
+import { detectRecesses } from '../analysis/recess';
 import { surfaceAt, surfaces } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
 import { seating, type SeatKept } from '../analysis/seat';
@@ -39,6 +40,7 @@ import { checkInput, checkPlacement } from '../placement/check';
 import { AppError, type BackResult, type FrameRef, type GeomOps } from '../rpc/protocol';
 import type { BuildRequest } from '../build/apply';
 import { systemOf } from '../systems/registry';
+import { MULTICONNECT_PITCHES, SLOT_HALF, SLOT_PARAMS } from '../systems/multiconnect';
 import { SKADIS } from '../systems/skadis';
 import type { Handlers, OpContext } from '../rpc/server';
 
@@ -81,6 +83,7 @@ export interface Session {
   surfaces: Handlers<GeomOps>['analyze.surfaces'];
   surfaceAt: Handlers<GeomOps>['analyze.surfaceAt'];
   mounts: Handlers<GeomOps>['analyze.mounts'];
+  recesses: Handlers<GeomOps>['analyze.recesses'];
   removal: Handlers<GeomOps>['build.removal'];
   removeMount: Handlers<GeomOps>['session.removeMount'];
   /** The model main holds: state()?.model ?? null. */
@@ -483,6 +486,20 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         await tick();
       });
       const found = await detectMounts(mesh, includedTris(bodies), lattice, pace, (to) => void (frac = to));
+      ctx.check();
+      return found;
+    },
+
+    // The wall the included bodies have Multiconnect slots cut into, found without being shown (§8.1); null when none
+    // is found. The template is the slot skadify itself cuts, over the scales it offers. Paced, with no manifold call,
+    // so it can be stopped softly. Changes nothing.
+    recesses: async (_args, ctx) => {
+      if (!state) throw noModel();
+      const { mesh, bodies } = state.model;
+      const tolerance = SLOT_PARAMS[0];
+      if (!tolerance) throw new AppError('internal', 'The Multiconnect slot has no tolerance.');
+      ctx.progress('detect', null);
+      const found = await detectRecesses(mesh, includedTris(bodies), { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES }, paceOf(tickOf(ctx)));
       ctx.check();
       return found;
     },

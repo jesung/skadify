@@ -16,6 +16,7 @@ import { createSession } from '../../src/workers/session';
 import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
+import { withMulticonnectSlots } from './mountFixtures';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
 import { intersect } from '../../src/geom/bvh';
@@ -1284,3 +1285,48 @@ async function createSessionWithSlab() {
   await session.load({ file: fileOf(binaryStl(await slab())), name: 'slab.stl' }, context());
   return session;
 }
+
+// Finding the slots cut into a part (DESIGN §8.1): the session op over analysis/recess.ts. The number in the name is
+// the R1c1 plan's acceptance item.
+describe('workers/session: analyze.recesses (§8.1)', () => {
+  it('13. analyze.recesses finds the slotted wall, changes nothing and stops at any check', async () => {
+    await expect(settled(() => createSession().recesses({}, context()))).rejects.toMatchObject({ code: 'internal', message: 'No model is loaded.' });
+
+    // `slab` with two exit slots cut by slotCut into its back, seated at (±12.5, 10) [own].
+    const session = createSession({ pacer: (tick) => tick });
+    await session.load({ file: fileOf(binaryStl(await withMulticonnectSlots([[-12.5, 10], [12.5, 10]], { below: 41 }))), name: 'slotted.stl' }, context());
+    await session.setFrame({ plane: { n: [0, -1, 0], d: 10 }, upM: [0, 0, 1], pad: null }, context());
+    const before = session.state();
+    const counting = context();
+    const found = await session.recesses({}, counting);
+    // The stage is said once, with no fraction.
+    expect(counting.stages).toEqual(['detect']);
+    expect(counting.fracs).toEqual([null]);
+    expect(found).toMatchObject({ kind: 'slot', tier: 'sure', confidence: 0.9, pitch: 25, others: 0 });
+    const slots = [...(found?.slots ?? [])].sort((p, q) => p.at[0] - q.at[0]);
+    expect(slots).toHaveLength(2);
+    for (const [k, slot] of slots.entries()) {
+      expectClose(slot.at, [k === 0 ? -12.5 : 12.5, -10, 10], 2);
+      expectClose(slot.axis, [0, 0, 1], 4);
+      expect(slot).toMatchObject({ up: true, open: true });
+      expect(slot.scale).toBeCloseTo(1, 3);
+    }
+    // The surface is the one a click on the slotted wall marks (−Y, d 10).
+    const wall = await session.ray({ originM: [40, -100, 0], dirM: [0, 1, 0] }, context());
+    expect(found?.surface).toEqual(await session.surfaceAt({ tri: wall?.tri ?? -1 }, context()));
+    expect(found?.surface.plane).toEqual({ n: [0, -1, 0], d: 10 });
+
+    // Every pace point is a check here: the op stops at each of them, as the other reading ops do, and holds no handle.
+    expect(counting.checks()).toBeGreaterThan(30);
+    for (let k = 1; k <= counting.checks(); k++) {
+      await expect(session.recesses({}, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(liveHandles(), `check ${k}`).toBe(0);
+    }
+    expect(await session.recesses({}, context())).toEqual(found);
+    // None of it changed the session: the same state object, its mount kept.
+    expect(session.state()).toBe(before);
+    expect(session.state()?.mount).not.toBeNull();
+    // The scan for what stands out has nothing to say of this part.
+    expect(await session.mounts({}, context())).toBeNull();
+  });
+});

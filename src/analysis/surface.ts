@@ -176,6 +176,8 @@ export interface WallLevel {
 export interface WallLevels {
   /** For each of the SURFACE_NORMALS heaviest cells in turn, heaviest first, its two heaviest levels, heavier first. */
   levels: WallLevel[];
+  /** For each of the heaviest cells in turn, its outermost level of at least MIN_WALL_AREA; none for a cell without one. */
+  outer: WallLevel[];
   /** Per included triangle (by its place in `tris`): the `id` of its level, kept or not; −1 for a triangle of no area
    *  or of a cell that is not among the heaviest. */
   levelOfTri: Int32Array;
@@ -186,8 +188,10 @@ export interface WallLevels {
 /**
  * The binning and levelling §8.3's list and §8.1's scan share. The included area is binned by normal (`cellOf`); in
  * each of the SURFACE_NORMALS heaviest cells the triangles are levelled by their centroid's offset along the cell's
- * mean normal in steps of SURFACE_LEVEL, and the two heaviest levels are kept. No level is refused for its area here:
- * the list's fit and the scan each apply MIN_WALL_AREA themselves. `N` is the mesh's `triData`.
+ * mean normal in steps of SURFACE_LEVEL, and the two heaviest levels are kept. No level of `levels` is refused for its
+ * area here: the list's fit and the scan each apply MIN_WALL_AREA themselves. `outer` is each cell's level furthest
+ * along its normal among those of MIN_WALL_AREA or more: the face a recess is cut into may be lighter than the
+ * recess's floor and than the face behind it (§8.1, analysis/recess.ts). `N` is the mesh's `triData`.
  */
 export async function wallLevels({ positions: P, indices: I }: Soup, tris: Uint32Array, N: TriData, pace: Pace): Promise<WallLevels> {
   const cells = new Map<number, { key: number; area: number; sum: Vec3; levels: Map<number, WallLevel> }>();
@@ -249,7 +253,12 @@ export async function wallLevels({ positions: P, indices: I }: Soup, tris: Uint3
       .slice(0, 2)
       .map(([, level]) => level),
   );
-  return { levels, levelOfTri, total };
+  const outer = heaviest.flatMap((cell) => {
+    let [top, found]: [number, WallLevel | null] = [-Infinity, null];
+    for (const [at, level] of cell.levels) if (level.area >= MIN_WALL_AREA && at > top) [top, found] = [at, level];
+    return found ? [found] : [];
+  });
+  return { levels, outer, levelOfTri, total };
 }
 
 /**

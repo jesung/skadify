@@ -303,6 +303,8 @@ const ATTRIBUTION =
 
 const MB_LATTICE = latticeOf(25);
 const OG_LATTICE = latticeOf(28);
+/** The pitches of the boards a Multiconnect slot hangs on (mm), Multiboard's then openGrid's, read from their lattices. */
+export const MULTICONNECT_PITCHES: readonly number[] = [MB_LATTICE, OG_LATTICE].flatMap((L) => (L.kind === 'points' ? [L.a[0]] : []));
 export const MULTIBOARD_SLOT = slotConnector('multiboard.slot', 25, MB_LATTICE);
 export const OPENGRID_SLOT = slotConnector('opengrid.slot', 28, OG_LATTICE);
 
