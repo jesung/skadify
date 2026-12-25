@@ -1,7 +1,7 @@
 // The geometry worker's session: the model main holds, what its ops need to change it, the
 // ops that set it and the analysis that reads it (DESIGN §4.2). A module of its own so that
 // Node can import it; geom.worker.ts serves it.
-import { backFaces, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
+import { backFaces, cutPlaneOf, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
 import { detectMounts } from '../analysis/detectMount';
 import { surfaceAt, surfaces } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
@@ -299,8 +299,10 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     },
 
     // Reads the model main holds: its positions at the applied unit, its included bodies, their COM. Changes nothing.
-    // After a removal the side on the cut plane goes first (§6.6, `preferCut`): the one switch of that preference. The
-    // seat's rows were taken from the analysis's own order and are matched by plane, so the new order moves nothing there.
+    // After a removal the side on the cut plane goes first (§6.6, `preferCut`): the one switch of that preference. It
+    // is asked only while a body that was cut is included and lies on that plane (`cutPlaneOf`): session.setBodies
+    // keeps `removed`, and another body's side on the same plane is not where connectors were. The seat's rows were
+    // taken from the analysis's own order and are matched by plane, so the new order moves nothing there.
     back: async (_args, ctx) => {
       if (!state) throw noModel();
       const { model } = state;
@@ -308,7 +310,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const { result, keep } = await analysed(model, ctx);
       ctx.check();
       keep();
-      return preferCut(result, model.removed?.plane);
+      return preferCut(result, cutPlaneOf(model.mesh, model.bodies, model.removed));
     },
 
     // Reads the model as analyze.back does, for the back plane main chose. Changes nothing. The opening it keeps up

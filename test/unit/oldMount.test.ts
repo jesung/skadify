@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { frameOf } from '../../src/analysis/mountFrame';
 import { Controller, type GeomClient } from '../../src/app/controller';
 import { oldMountHelp, statusText } from '../../src/app/copy/oldMount';
+import { describeError, ERROR_TEXT } from '../../src/app/errors';
 import { flowView, reconcile } from '../../src/app/flow';
 import { CHECKING_AFTER_MS, foundMountOf } from '../../src/app/foundMount';
 import { guidedScreen, setGuidedFlags } from '../../src/app/guided';
@@ -17,7 +18,7 @@ import { oldMountOf } from '../../src/app/oldMount';
 import { createStore, initialState, type AppState, type BackState, type RemovalState } from '../../src/app/store';
 import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, Vec3 } from '../../src/geom/types';
 import { HARD_CANCEL_MS, RpcClient, type CallOptions, type ReplayCall, type WorkerLike } from '../../src/rpc/client';
-import { AppError, type ErrorCode, type FoundMount, type GeomOps, type OpArgs, type OpName, type OpResult, type RemovalBlock, type RemovalPreview, type Req, type Res } from '../../src/rpc/protocol';
+import { AppError, type AppErrorJSON, type ErrorCode, type FoundMount, type GeomOps, type OpArgs, type OpName, type OpResult, type RemovalBlock, type RemovalPreview, type Req, type Res } from '../../src/rpc/protocol';
 import { serve, type Handlers, type ServerPort } from '../../src/rpc/server';
 import { Guided } from '../../src/ui/Guided';
 import type { Later } from '../../src/ui/LaterSteps';
@@ -1315,6 +1316,222 @@ describe('app/oldMount: the card’s words', () => {
   });
 });
 
+describe('app/oldMount: a click that waits displaces nothing until it hits', () => {
+  it('a miss changes nothing: the chip preview that waited behind it is still sent', async () => {
+    const { client, card, removal } = await opened();
+    card.select(1);
+    await flush();
+    card.select(2);
+    card.markAt(ORIGIN, DIR);
+    await flush();
+    // One at a time: B's preview is with the worker, C's and the click wait.
+    expect(client.count('build.removal')).toBe(2);
+    expect(client.count('pick.ray')).toBe(0);
+    client.last('build.removal').resolve(previewOf(B.plane));
+    await flush();
+    client.last('pick.ray').resolve(null);
+    await flush();
+    expect(client.last('build.removal').args).toEqual({ plane: C.plane });
+    expect(removal()).toMatchObject({ selected: 2, plane: C.plane, preview: null, working: 'preview' });
+    client.last('build.removal').resolve(previewOf(C.plane, 2));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 2, preview: { pieces: 2 }, working: null, failed: null, marks: 0 });
+    expect(client.count('build.removal')).toBe(3);
+  });
+
+  it('a hit is the latest action: the chip preview that waited is never sent', async () => {
+    const { client, card, removal } = await opened();
+    card.select(1);
+    await flush();
+    card.select(2);
+    card.markAt(ORIGIN, DIR);
+    await flush();
+    client.last('build.removal').resolve(previewOf(B.plane));
+    await flush();
+    client.last('pick.ray').resolve(HIT);
+    await flush();
+    client.last('analyze.surfaceAt').resolve(A);
+    await flush();
+    expect(client.calls.filter((c) => c.op === 'build.removal').map((c) => c.args)).toEqual([{ plane: A.plane }, { plane: B.plane }, { plane: A.plane }]);
+    client.last('build.removal').resolve(previewOf(A.plane, 3));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 0, plane: A.plane, preview: { pieces: 3 }, working: null, marks: 1 });
+  });
+
+  it('a chip chosen while the click waits drops the click: nothing is asked for it', async () => {
+    const { client, card, removal } = await opened();
+    card.select(1);
+    await flush();
+    card.markAt(ORIGIN, DIR);
+    card.select(2);
+    client.last('build.removal').resolve(previewOf(B.plane));
+    await flush();
+    expect(client.count('pick.ray')).toBe(0);
+    client.last('build.removal').resolve(previewOf(C.plane));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 2, preview: { plane: C.plane }, working: null });
+  });
+
+  it('a hit a second click replaced before its surface was known drops nothing: after that click misses, the preview is sent', async () => {
+    const { client, card, removal } = await opened();
+    card.select(1);
+    await flush();
+    card.select(2);
+    card.markAt(ORIGIN, DIR);
+    await flush();
+    client.last('build.removal').resolve(previewOf(B.plane));
+    await flush();
+    client.last('pick.ray').resolve(HIT);
+    await flush();
+    expect(client.count('analyze.surfaceAt')).toBe(1);
+    card.markAt(ORIGIN, DIR);
+    client.last('analyze.surfaceAt').resolve(A);
+    await flush();
+    // The first click is no longer the latest: it selects nothing, and the second is followed.
+    expect(client.count('pick.ray')).toBe(2);
+    expect(removal()).toMatchObject({ selected: 2, plane: C.plane });
+    client.last('pick.ray').resolve(null);
+    await flush();
+    expect(client.last('build.removal').args).toEqual({ plane: C.plane });
+    expect(client.count('build.removal')).toBe(3);
+    expect(removal()).toMatchObject({ selected: 2, plane: C.plane, preview: null, working: 'preview' });
+    client.last('build.removal').resolve(previewOf(C.plane, 2));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 2, preview: { pieces: 2 }, working: null, failed: null, marks: 1 });
+  });
+
+  it('a hit on a spot that is not flat drops the chip preview that waited: the card says so and stops working', async () => {
+    const { client, card, removal } = await opened();
+    card.select(1);
+    await flush();
+    card.select(2);
+    card.markAt(ORIGIN, DIR);
+    await flush();
+    client.last('build.removal').resolve(previewOf(B.plane));
+    await flush();
+    client.last('pick.ray').resolve(HIT);
+    await flush();
+    client.last('analyze.surfaceAt').resolve(null);
+    await flush();
+    expect(removal()).toMatchObject({ selected: null, plane: null, preview: null, notFlat: true, working: null });
+    expect(client.count('build.removal')).toBe(2);
+  });
+
+  /** A card left with its list still with the worker, opened again and clicked before that call answered. */
+  async function reopenedAndClicked(found?: MarkedSurface) {
+    const s = setup();
+    s.card.start();
+    await flush();
+    s.card.end();
+    s.card.start(found);
+    s.card.markAt(ORIGIN, DIR);
+    await flush();
+    expect(s.client.count('analyze.surfaces')).toBe(1);
+    s.client.last('analyze.surfaces').resolve([A, B, C]);
+    await flush();
+    // The card's own list is asked before the click is followed, so the click finds its chips.
+    expect(s.client.count('analyze.surfaces')).toBe(2);
+    expect(s.client.count('pick.ray')).toBe(0);
+    return s;
+  }
+
+  it('a card opened again gets its list when a click that misses waited with it', async () => {
+    const { client, removal } = await reopenedAndClicked();
+    client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    client.last('build.removal').resolve(previewOf(A.plane));
+    await flush();
+    client.last('pick.ray').resolve(null);
+    await flush();
+    expect(removal()).toMatchObject({ surfaces: [A, B], selected: 0, preview: { plane: A.plane }, working: null, failed: null });
+    expect(statusText(removal(), 'Click')).toBe('This removes 4 pieces that stick out up to 10.6 mm.');
+  });
+
+  it('a card opened again gets its list when a click that hits waited with it, and the click selects its chip', async () => {
+    const { client, removal } = await reopenedAndClicked(B);
+    client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    // The surface skadify found is selected first, as on any opening.
+    expect(removal()).toMatchObject({ surfaces: [A, B], selected: 1, working: 'preview' });
+    client.last('build.removal').resolve(previewOf(B.plane));
+    await flush();
+    client.last('pick.ray').resolve(HIT);
+    await flush();
+    client.last('analyze.surfaceAt').resolve(A);
+    await flush();
+    client.last('build.removal').resolve(previewOf(A.plane, 1));
+    await flush();
+    expect(removal()).toMatchObject({ surfaces: [A, B], selected: 0, picked: null, preview: { pieces: 1 }, working: null, marks: 1 });
+  });
+
+  it('a click that fails while a chip preview waits is the card’s last word: the preview is not sent over it', async () => {
+    const { client, card, removal } = await opened();
+    card.select(1);
+    await flush();
+    card.select(2);
+    card.markAt(ORIGIN, DIR);
+    await flush();
+    client.last('build.removal').resolve(previewOf(B.plane));
+    await flush();
+    client.last('pick.ray').reject(failure('internal'));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 2, plane: C.plane, preview: null, working: null, failed: { code: 'internal' } });
+    expect(client.count('build.removal')).toBe(2);
+  });
+});
+
+describe('app/oldMount: leaving the card lets go of the part', () => {
+  const held = (card: unknown): unknown => (card as { model: unknown }).model;
+
+  it('the model the card was opened on is not kept once the card is left', async () => {
+    const { store, card } = await opened();
+    expect(held(card)).toBe(store.get().model);
+    card.end();
+    expect(held(card)).toBeNull();
+  });
+
+  it('a removal under way when the card is left still ends as it did: the store follows the session', async () => {
+    const { store, card, before, done, call } = await removing();
+    card.end();
+    expect(held(card)).toBeNull();
+    const result = cut(before.model as ModelData);
+    call.resolve(result);
+    await done;
+    expect(store.get().model).toBe(result);
+    expect(store.get().restore).toBe(before.model);
+    expect(held(card)).toBeNull();
+  });
+});
+
+describe('app/oldMount: Put them back, interrupted', () => {
+  it('a cancelled the user did not ask for is said: the error phase, never as a load’s, with the part to put back kept', async () => {
+    const s = await removedOnce();
+    const pressed = s.card.putBack();
+    await flush();
+    expect(s.client.last('session.load').options.signal?.aborted).toBe(false);
+    s.client.last('session.load').reject(failure('cancelled'));
+    await pressed;
+    const { phase, error, busy, restore, model: now } = s.store.get();
+    expect({ phase, busy }).toEqual({ phase: 'error', busy: null });
+    expect(error).toMatchObject({ code: 'internal' });
+    expect(describeError(error as AppErrorJSON).message).not.toMatch(/Loading/);
+    expect(restore).toBe(s.before.model);
+    expect(now).toBe(s.result);
+    expect(s.card.puttingBack()).toBe(false);
+  });
+
+  it('interrupted by another call’s crash: the crash is what is said', async () => {
+    const s = await removedOnce();
+    const pressed = s.card.putBack();
+    await flush();
+    s.client.last('session.load').reject(new AppError('cancelled', 'Cancelled.', { detail: { cause: 'out-of-memory' } }));
+    await pressed;
+    expect(s.store.get()).toMatchObject({ phase: 'error', busy: null, error: { code: 'cancelled', detail: { cause: 'out-of-memory' } } });
+    expect(describeError(s.store.get().error as AppErrorJSON)).toEqual(ERROR_TEXT['out-of-memory']);
+    expect(s.store.get().restore).toBe(s.before.model);
+  });
+});
+
 // ── Over the real client: what the card leaves in flight must not be aborted (§8.2). ──
 
 /** The worker in this thread. build.removal answers only when the test releases it; every message it gets is kept. */
@@ -1324,7 +1541,7 @@ class HoldingWorker implements WorkerLike {
   terminated = false;
   readonly received: Req[] = [];
   /** The build.removal held: its answer is the test's to give. */
-  private held: ((preview: RemovalPreview) => void) | null = null;
+  private held: { resolve: (preview: RemovalPreview) => void; reject: (error: unknown) => void } | null = null;
   private readonly port: ServerPort = {
     onmessage: null,
     postMessage: (message) => {
@@ -1342,7 +1559,7 @@ class HoldingWorker implements WorkerLike {
       'analyze.up': () => ({ candidates: [{ u: [0, 0, 1], score: 1, terms: { gOpen: 0, gPrior: 1, gLow: 0, gWide: 1 } }], confidence: 1 }),
       'session.setFrame': ({ upM }) => ({ ...mount(), frame: frameOf({ n: [0, -1, 0], d: 0 }, upM, [0, 0, 0]) }),
       'analyze.surfaces': () => [B, C],
-      'build.removal': () => new Promise<RemovalPreview>((resolve) => (this.held = resolve)),
+      'build.removal': () => new Promise<RemovalPreview>((resolve, reject) => (this.held = { resolve, reject })),
     };
     serve<GeomOps>(this.port, handlers as Handlers<GeomOps>);
   }
@@ -1368,7 +1585,15 @@ class HoldingWorker implements WorkerLike {
     const held = this.held;
     this.held = null;
     if (!held) throw new Error('no build.removal is held');
-    held(preview);
+    held.resolve(preview);
+  }
+
+  /** The build.removal held dies as manifold does when it runs out of memory: a fatal error (§4.5). */
+  crash(): void {
+    const held = this.held;
+    this.held = null;
+    if (!held) throw new Error('no build.removal is held');
+    held.reject(new WebAssembly.RuntimeError('Aborted()'));
   }
 }
 
@@ -1455,5 +1680,19 @@ describe('app/oldMount on the real client: leaving ends it and aborts nothing', 
     await until(() => store.get().removal?.working === null);
     expect(store.get().removal).toMatchObject({ preview: { pieces: 2 }, failed: null });
     expect(cancels()).toBe(0);
+  });
+
+  it('a crash in the call the card left: what the controller had sent behind it fails with the crash’s words, not a load’s', async () => {
+    const { store, controller, workers, worker } = await leftWithACallHeld();
+    const turning = controller.turn(90);
+    await flush();
+    worker.crash();
+    await turning;
+    await until(() => store.get().phase === 'error');
+    expect(workers).toHaveLength(2);
+    // Still a `cancelled`, so everything that asks for that code behaves as before; it names what caused it.
+    expect(store.get().error).toMatchObject({ code: 'cancelled', detail: { cause: 'out-of-memory' } });
+    expect(describeError(store.get().error as AppErrorJSON)).toEqual(ERROR_TEXT['out-of-memory']);
+    expect(store.get()).toMatchObject({ removal: null, up: { rollDeg: 0 } });
   });
 });

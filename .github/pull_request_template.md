@@ -21,4 +21,4 @@
 
 ## Contributor agreement
 
-- [ ] Every author of these commits has signed [CLA.md](../CLA.md), or will reply to the workflow's comment on this pull request.
+- [ ] Every author of these commits has signed [CLA.md](https://github.com/jesung/skadify/blob/main/CLA.md), or will reply to the workflow's comment on this pull request.

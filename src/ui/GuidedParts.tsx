@@ -1,6 +1,6 @@
 // The guided cards' shared pieces (ui/Guided.tsx and, in the later steps' chunk, ui/GuidedLater.tsx).
 import type { ComponentChildren } from 'preact';
-import { useLayoutEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { G_BACK, G_CARD_MIN, G_CARD_SHOW, G_LOOKS_GOOD, G_RETRY, G_STOPPED } from '../app/copy/guided';
 
 export const Check = () => (
@@ -101,6 +101,35 @@ export function Card({
       </div>
     </section>
   );
+}
+
+/** The longest a double click takes: the systems' usual setting. */
+export const DOUBLE_PRESS_MS = 500;
+let cutAt = Number.NEGATIVE_INFINITY;
+
+/**
+ * A press that cuts the part was made now ("Remove them", DESIGN §8.2). On a small part the removal is over before the
+ * second press of a double click, and the card that follows has its own button where this one was.
+ */
+export function cutPressed(): void {
+  cutAt = performance.now();
+}
+
+/**
+ * True while a press could still be the second of a double click on the button that cut: the card that follows keeps
+ * the button in that place disabled until then, as the marking card does while it removes. Draws again when it ends.
+ */
+export function useSecondPress(): boolean {
+  const [tick, setTick] = useState(0);
+  const left = cutAt + DOUBLE_PRESS_MS - performance.now();
+  const held = left > 0;
+  // A timer that ran a moment early draws a held button again, and the next tick waits for the rest.
+  useEffect(() => {
+    if (!held) return;
+    const timer = setTimeout(() => setTick((n) => n + 1), left);
+    return () => clearTimeout(timer);
+  }, [held, tick]);
+  return held;
 }
 
 /** The key to the colours on the part: each mark drawn as it is in the view, with its name. */

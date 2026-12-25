@@ -1264,6 +1264,66 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
     expect(await layoutsOn(fresh, (end as NonNullable<typeof end>).plane)).toBe(3);
     expect(liveHandles()).toBe(0);
   });
+
+  /** A session holding `withOldHooksTwoBodies()`: the hooked Slab (body 0) and, beside it, a Box that never had a
+   *  connector and whose −Y face lies on the Slab's hooked wall's plane (BACK). */
+  async function slabAndBox() {
+    const { mesh, bodies } = await withOldHooksTwoBodies();
+    const session = createSession();
+    const loaded = await session.load({ file: fileOf(objFile(mesh, bodies)), name: 'two.obj' }, context());
+    expect(loaded.bodies.map((b) => [b.name, b.included])).toEqual([['Slab', true], ['Box', true]]);
+    return session;
+  }
+  const sideOf = (c: { plane: { n: Vec3; d: number } } | undefined): unknown => c && [c.plane.n.map((x) => Math.round(x) + 0), Math.round(1e3 * c.plane.d) / 1e3];
+
+  it('18. analyze.mounts scans the included bodies only: connectors on a body left out are not found', async () => {
+    const session = await slabAndBox();
+    const found = await session.mounts({}, context());
+    expect(found).toMatchObject({ tier: 'sure', matched: 4, surface: { plane: BACK } });
+    // The hooked Slab left out: the Box has no connector, so there is nothing to find or to offer a cut of.
+    await session.setBodies({ included: [false, true] }, context());
+    expect(await session.mounts({}, context())).toBeNull();
+    // The Box left out instead: the Slab's connectors as before, on a surface without the Box's 20 × 20 face on that plane.
+    await session.setBodies({ included: [true, false] }, context());
+    const slabOnly = await session.mounts({}, context());
+    expect(slabOnly).toMatchObject({ tier: 'sure', matched: 4, surface: { plane: BACK } });
+    expect((found?.surface.area ?? NaN) - (slabOnly?.surface.area ?? NaN)).toBeCloseTo(400, 3);
+    await session.setBodies({ included: [true, true] }, context());
+    expect(await session.mounts({}, context())).toEqual(found);
+  });
+
+  it('19. the cut side goes first only while a body that was cut there is included', async () => {
+    // The Box alone, never cut: the analysis's own order, which a removal on the Slab must not change.
+    const alone = await slabAndBox();
+    await alone.setBodies({ included: [false, true] }, context());
+    const own = await alone.back({}, context());
+    expect(sideOf(own.candidates[0])).toEqual([[0, 0, -1], 10]);
+    expect(own.candidates.map(sideOf)).toContainEqual([[0, -1, 0], 10]);
+
+    const session = await slabAndBox();
+    const cleaned = await session.removeMount({ plane: BACK }, context());
+    expect(cleaned.removed).toEqual({ bodies: [0], plane: BACK });
+    const both = await session.back({}, context());
+    expect(sideOf(both.candidates[0])).toEqual([[0, -1, 0], 10]);
+    expect(both.candidates[0]?.cut).toBeGreaterThanOrEqual(0);
+
+    // The Slab left out: the Box has a side on the cut plane, and it was never cut. Its sides are the analysis's own.
+    const patch = await session.setBodies({ included: [false, true] }, context());
+    expect(session.current()?.removed).toEqual({ bodies: [0], plane: BACK });
+    expect(patch.bodies.map((b) => b.included)).toEqual([false, true]);
+    const box = await session.back({}, context());
+    expect(box.candidates.some((c) => c.cut !== undefined)).toBe(false);
+    expect(box).toEqual(own);
+
+    // The Slab back in, with the Box or without it: its cut side is first again.
+    for (const included of [[true, true], [true, false]]) {
+      await session.setBodies({ included }, context());
+      const back = await session.back({}, context());
+      expect(sideOf(back.candidates[0]), String(included)).toEqual([[0, -1, 0], 10]);
+      expect(back.candidates[0]?.cut, String(included)).toBeGreaterThanOrEqual(0);
+    }
+    expect(liveHandles()).toBe(0);
+  });
 });
 
 async function createSessionWithSlab() {

@@ -324,6 +324,39 @@ describe('analysis/detectMount: the connectors a part already has (§8.1)', () =
     }
   });
 
+  it('a flare that ends on the quarter [boxes]: under the section, wherever the part lies', async () => {
+    // `withFlaredPegs` with the flare `flare` high under a peg reaching `reach`. A flare a quarter of the reach high
+    // has its top on the height the piece is measured at, and float32 puts that top a few millionths to either side
+    // of it by where the part lies in its file: only what is DETECT_SLACK or more above the height counts as above
+    // it, so the top is under the section at every place and the stem is what is measured.
+    const flared = (reach: number, flare: number): Promise<TriMesh> =>
+      meshOf(({ Manifold }, keep) =>
+        FOUR_WIDE.flatMap(([x, z]) => [
+          keep(keep(Manifold.cube([4.6, reach + 0.6, 12])).translate([x - 2.3, -10 - reach, z - 6])),
+          keep(keep(Manifold.cube([6.6, flare + 0.6, 14])).translate([x - 3.3, -10 - flare, z - 7])),
+        ]).reduce((a, b) => keep(a.add(b)), keep(Manifold.cube([100, 20, 60], true))),
+      );
+    const places: Vec3[] = [[0, 0, 0], [0.1, 0.1, 0.1], [3.3, 7.7, 1.1], [100.3, -50.7, 20.9], [0, 33.3, 0], [0, 0.3, 0], [0, -0.7, 0]];
+    const parts: [reach: number, flare: number, answer: typeof SURE_4 | null][] = [
+      [10, 2.5, SURE_4],
+      [8, 2, SURE_4],
+      [12, 3, SURE_4],
+      // Clear of the height by more than the slack, the answers are as they were: under it found, over it not.
+      [10, 2.4, SURE_4],
+      [10, 2.6, null],
+    ];
+    for (const [reach, flare, answer] of parts) {
+      const mesh = await flared(reach, flare);
+      for (const d of places) {
+        const { model } = await loaded(translated(mesh, d));
+        expect(said(await find(model)), `flare ${flare} on a reach of ${reach} at ${d}`).toEqual(answer);
+        // The widths say which outline was measured: the stem's 4.6 or the flare's 6.6.
+        const { pieces } = await wallAt(model, BACK, 10 - d[1]);
+        expect(pieces.map((p) => Math.round(10 * (p.measures?.width ?? NaN)) / 10), `flare ${flare} on a reach of ${reach} at ${d}`).toEqual(Array(4).fill(answer ? 4.6 : 6.6));
+      }
+    }
+  });
+
   it('8. the cut agrees: accepted at the found plane, its pieces the matched and the others', async () => {
     const parts: [string, () => Promise<Source> | Source, number][] = [
       ...FOUR.map(([name, make]): [string, () => Promise<Source> | Source, number] => [name, make, 4]),

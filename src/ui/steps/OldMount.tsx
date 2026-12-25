@@ -10,7 +10,7 @@ import { foundMountOf, foundOf } from '../../app/foundMount';
 import { oldMountOf } from '../../app/oldMount';
 import type { AppState, RemovalState } from '../../app/store';
 import type { FoundMount } from '../../rpc/protocol';
-import { Card, Go, Key } from '../GuidedParts';
+import { Card, cutPressed, Go, Key } from '../GuidedParts';
 import { usePointerVerb } from '../usePointer';
 
 /** Left, Right, Up, Down, Home and End move the focus among the chips; Space and Enter select, as on any button. */
@@ -36,8 +36,10 @@ export function OldMountCard({ removal, found, controller }: { removal: RemovalS
   const removing = working === 'remove';
   const disabled = working !== null || failed !== null || !preview?.removed;
   // Leaving the card by any way ends it: Back, a step opened from the strip, a file, an error. The view draws the card's
-  // view while `removal` is set (viewer/Viewer.ts), so this is what keeps the view and the screen together.
-  useEffect(() => () => mount.end(), []);
+  // view while `removal` is set (viewer/Viewer.ts), so this is what keeps the view and the screen together. A layout
+  // effect: its cleanup runs in the commit that takes the card away. An effect's would run after the next paint, with
+  // the view a frame behind the screen and a removal failing in between said on a card nobody sees.
+  useLayoutEffect(() => () => mount.end(), []);
 
   const line = useRef<HTMLParagraphElement>(null);
   const cardOf = (): HTMLElement | null => line.current?.closest<HTMLElement>('.g-card') ?? null;
@@ -64,6 +66,12 @@ export function OldMountCard({ removal, found, controller }: { removal: RemovalS
     to?.focus({ preventScroll: true });
   }, [working, failed, disabled]);
 
+  // The press is noted for the card that follows: on a small part the removal is over before a double click's second
+  // press, which the disabled button here would no longer be there to take (ui/GuidedParts.tsx).
+  const remove = (): void => {
+    cutPressed();
+    void mount.remove();
+  };
   const ids: (number | 'picked')[] = [...(surfaces ?? []).map((_, i) => i), ...(picked ? ['picked' as const] : [])];
   const tab = selected ?? ids[0];
   return (
@@ -76,7 +84,7 @@ export function OldMountCard({ removal, found, controller }: { removal: RemovalS
       // While it removes there is no Back: the removal ends first, or is cancelled.
       back={removing ? undefined : () => mount.end()}
       // No check mark: on the other cards it says "this is right"; this button cuts.
-      primary={<Go testId="g-old-mount-go" label={C.OLD_MOUNT_GO} icon={false} disabled={disabled} onClick={() => void mount.remove()} />}
+      primary={<Go testId="g-old-mount-go" label={C.OLD_MOUNT_GO} icon={false} disabled={disabled} onClick={remove} />}
     >
       <p class="g-status" role="status" data-testid="g-old-mount-status" ref={line}>
         {C.statusText(removal, verb)}

@@ -104,7 +104,7 @@ Hand editing of the picked layout is split so that the first load holds only wha
 - A new method or sentence of hook editing goes in the chunk's files. Add to `hookGround.ts` or to `copy/hooks.ts` only
   what the flow, the board, the review or a build must read, and check the first load's size after (`npm run build`).
 
-## Finding and removing a part's own connectors (R1a2, R1b2): what is in the first load, and what loads with the later steps
+## Finding and removing a part's own connectors (R1a2, R1b2, R1b3): what is in the first load, and what loads with the later steps
 
 The card that removes the connectors a part already has, and the seat card's line about the ones skadify found
 (DESIGN §8.2, §8.4), are reached on Side and Hangs, but only once the `steps` chunk is there, so all of it but a seam
@@ -115,8 +115,10 @@ is in the chunk:
   `ui/Guided.tsx` that draw the chunk's own components through `later` (`OldMountLink` twice, and `SeatNote`, the
   seat card's notes: the removed line and the found line), and the condition on "Looks good!": it is enabled only
   while the store's `found` is of the model on screen, so it waits for the scan and, with it, for the chunk (a chunk
-  that failed to load is not waited for). No word of the feature is in a first-load file, but `CHANGE_REMOVED`
-  (`copy/spacing.ts`) for Model's list, which `copy/model.ts`'s `changesOf` builds.
+  that failed to load is not waited for). Three sentences of the feature are in first-load files, and no other word of
+  it: `CHANGE_REMOVED` (`copy/spacing.ts`) for Model's list, which `copy/model.ts`'s `changesOf` builds, and since R1b3
+  the two that say the cut side was picked, `G_SEAT_CUT` (`copy/guided.ts`, the seat card's help) and `SIDE_REASON_CUT`
+  (`copy/side.ts`, Side's reason), which the first load's own cards read (DESIGN §3.4, §6.6).
 - The chunk: `src/app/oldMount.ts` (`OldMount`, reached with `oldMountOf(controller)`: the list, the click, the
   previews, "Remove them", "Put them back"; `start(found)` opens the card on a found surface), `src/app/foundMount.ts`
   (`FoundMounts`, reached with `foundMountOf(controller)`: the scan asked once per model object, after the seat
