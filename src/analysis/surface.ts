@@ -185,6 +185,13 @@ export interface WallLevels {
   total: number;
 }
 
+/** What the finds of §8.1 read of a part before anything else, built once when both are asked for
+ *  (analysis/existing.ts): the mesh's `triData` and the included triangles' `wallLevels`. Read only. */
+export interface WallBasis {
+  N: TriData;
+  levels: WallLevels;
+}
+
 /**
  * The binning and levelling §8.3's list and §8.1's scan share. The included area is binned by normal (`cellOf`); in
  * each of the SURFACE_NORMALS heaviest cells the triangles are levelled by their centroid's offset along the cell's

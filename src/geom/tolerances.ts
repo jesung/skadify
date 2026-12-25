@@ -391,3 +391,12 @@ export const RECESS_MAX_TRIS = 50_000;
 export const RECESS_MAX_FLOORS = 64;
 /** §8.1: the triangles round one floor group that the rays are tried against, one by one; a group with more fails. */
 export const RECESS_MAX_LOCAL = 5_000;
+/** §8.1: the stations tried along one candidate axis of a floor group, from the seat: 30 mm under it. Without it a
+ *  floor that fails is tried along its whole length (1 600 stations on a channel 2 000 long). On every part found the
+ *  run that holds starts at the first station and takes five. */
+export const RECESS_MAX_STATIONS = 24;
+/** §8.1: what the rays of one find may cost over all its walls, one for each triangle a ray is tried against; a find
+ *  that would take more answers nothing. The rays only: the choice of a floor's triangles and the grouping of the
+ *  floors are bounded by the caps above. About 1.5 s at the 75 ns a triangle measured in Node. The stations' bound
+ *  alone leaves 64 floors of up to 4 axes, 24 stations of about 20 rays and RECESS_MAX_LOCAL triangles on each wall. */
+export const RECESS_MAX_WORK = 20_000_000;

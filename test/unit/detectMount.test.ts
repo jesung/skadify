@@ -2,15 +2,15 @@
 // on, in any pose; other designs' connectors; what is only a maybe; the cut that agrees with the count; and, above all,
 // nothing on a part that has no connectors. The numbers in the names are the R1b1 plan's acceptance items, and from 16
 // on R1b3's (the scan after its first test on parts published by others: a slack on the bands, the lip as a longer
-// section higher up, the lip band, the caps, a site counted once); the tests without a number pin the rules and limits
-// found while building them. [by hand] are closed shells written out vertex by vertex. Fixtures marked [own] are built by skadis.ts,
+// section higher up, the lip band, the caps, a site counted once) and 26 R1c2a's (the basis given); the tests without
+// a number pin the rules and limits found while building them. [by hand] are closed shells written out vertex by vertex. Fixtures marked [own] are built by skadis.ts,
 // [boxes] are plain boxes of gen.ts, [third-party] are gen.ts's reading of another design's numbers, [shells] are
 // closed boxes put together by hand. Every part is loaded through a session, so the mesh is the welded one the worker
 // holds.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sampleMesh } from '../../src/app/sampleShapes';
-import { ahead, confidenceOf, detectMounts, hasLip, latticeFit, planeAxes, scanWalls, slotLike, type Measures, type Piece, type Ranked, type Seat, type Wall } from '../../src/analysis/detectMount';
+import { ahead, confidenceOf, detectMounts, hasLip, latticeFit, planeAxes, SCAN_SHARE, scanWalls, slotLike, type Measures, type Piece, type Ranked, type Seat, type Wall } from '../../src/analysis/detectMount';
 import { MAX_BEYOND, surfaceAt, wallLevels } from '../../src/analysis/surface';
 import { cutAt } from '../../src/build/removeMount';
 import { triNormal } from '../../src/geom/contact';
@@ -1148,6 +1148,42 @@ describe('analysis/detectMount: the connectors a part already has (§8.1)', () =
       // The walls alone say the same, as far as they go: the scan's first fractions.
       const walls: number[] = [];
       expect(await scanWalls(model.mesh, included(model), NO_PACE, (frac) => void walls.push(frac)), name).toEqual(await scanWalls(model.mesh, included(model), NO_PACE));
+      expect(walls, name).toEqual(told.slice(0, walls.length));
+    }
+  });
+
+  it('26. given the basis, the scan answers the same and starts its fraction where the passes it skipped end', async () => {
+    const parts: [name: string, source: Source, tier: FoundMount['tier'] | null][] = [
+      ['bigWithPegs(20_000)', await bigWithPegs(20_000), 'sure'],
+      ['withOldHooks', await withOldHooks(), 'sure'],
+      ['slab', await slab(), null],
+    ];
+    for (const [name, source, tier] of parts) {
+      const { model } = await loaded(source);
+      const tris = included(model);
+      const N = await triData(model.mesh, NO_PACE);
+      const basis = { N, levels: await wallLevels(model.mesh, tris, N, NO_PACE) };
+      const kept = structuredClone(basis.levels);
+      const paces = { alone: 0, given: 0 };
+      const alone = await detectMounts(model.mesh, tris, LATTICE, async () => void paces.alone++);
+      expect(alone?.tier ?? null, name).toBe(tier);
+      const told: number[] = [];
+      expect(await detectMounts(model.mesh, tris, LATTICE, async () => void paces.given++, (frac) => void told.push(frac), basis), name).toEqual(alone);
+      expect(await detectMounts(model.mesh, tris, LATTICE, NO_PACE, undefined, basis), name).toEqual(alone);
+      // The basis is read, not built and not written to: the paces of its three passes are not made.
+      const [all, own] = [model.mesh.indices.length / 3, tris.length];
+      expect(paces.alone - paces.given, name).toBe(Math.ceil(all / PACE_EVERY) + 2 * Math.ceil(own / PACE_EVERY));
+      expect(basis.levels, name).toEqual(kept);
+      // The fraction starts where those passes would have ended, and from there is the scan's own.
+      expect(told[0], name).toBe((SCAN_SHARE.passes * (all + 2 * own)) / (all + 4 * own));
+      expect(told.every((frac, k) => frac < 1 && frac >= (told[k - 1] ?? 0)), name).toBe(true);
+      const whole: number[] = [];
+      await detectMounts(model.mesh, tris, LATTICE, NO_PACE, (frac) => void whole.push(frac));
+      expect(told, name).toEqual(whole.slice(whole.length - told.length));
+      expect(whole.length - told.length, name).toBe(Math.ceil(all / PACE_EVERY) + 2 * Math.ceil(own / PACE_EVERY));
+      // The walls alone, the same way.
+      const walls: number[] = [];
+      expect(await scanWalls(model.mesh, tris, NO_PACE, (frac) => void walls.push(frac), basis), name).toEqual(await scanWalls(model.mesh, tris, NO_PACE));
       expect(walls, name).toEqual(told.slice(0, walls.length));
     }
   });

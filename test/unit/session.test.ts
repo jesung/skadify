@@ -16,7 +16,7 @@ import { createSession } from '../../src/workers/session';
 import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
-import { withMulticonnectSlots } from './mountFixtures';
+import { withMulticonnectBacker, withMulticonnectSlots } from './mountFixtures';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
 import { intersect } from '../../src/geom/bvh';
@@ -1328,5 +1328,49 @@ describe('workers/session: analyze.recesses (§8.1)', () => {
     expect(session.state()?.mount).not.toBeNull();
     // The scan for what stands out has nothing to say of this part.
     expect(await session.mounts({}, context())).toBeNull();
+  });
+});
+
+// Both finds in one call (DESIGN §8.1): the session op over analysis/existing.ts. The number in the name is the R1c2a
+// plan's acceptance item.
+describe('workers/session: analyze.existing (§8.1)', () => {
+  it('18. analyze.existing answers both finds, changes nothing and stops at any check', async () => {
+    await expect(settled(() => createSession().existing({}, context()))).rejects.toMatchObject({ code: 'internal', message: 'No model is loaded.' });
+
+    const parts: [name: string, mesh: ModelData['mesh'], mount: boolean, recess: boolean][] = [
+      ['hooked', await withOldHooks(), true, false],
+      ['slotted', await withMulticonnectSlots([[-12.5, 10], [12.5, 10]], { below: 41 }), false, true],
+      ['a backer', await withMulticonnectBacker('multiboard', 'slab'), false, true],
+      ['plain', await slab(), false, false],
+    ];
+    for (const [name, mesh, mount, recess] of parts) {
+      const session = createSession({ pacer: (tick) => tick });
+      await session.load({ file: fileOf(binaryStl(mesh)), name: `${name}.stl` }, context());
+      await session.setFrame({ plane: { n: [0, 0, 1], d: 30 }, upM: [0, 1, 0], pad: null }, context());
+      const before = session.state();
+      const counting = context();
+      const found = await session.existing({}, counting);
+      expect(found, name).toEqual({ mount: await session.mounts({}, context()), recess: await session.recesses({}, context()) });
+      expect([found.mount !== null, found.recess !== null], name).toEqual([mount, recess]);
+      // The stage is said first, with no fraction; then how far the finds are, at each tick of the pace (every pace
+      // point here), from 0, never back and under 1 to the end.
+      expect(new Set(counting.stages), name).toEqual(new Set(['detect']));
+      expect(counting.fracs[0], name).toBeNull();
+      const fracs = counting.fracs.slice(1) as number[];
+      expect(fracs.length, name).toBeGreaterThan(10);
+      expect(fracs.every((frac, k) => typeof frac === 'number' && frac >= (fracs[k - 1] ?? 0) && frac < 1), name).toBe(true);
+      expect(fracs[0], name).toBe(0);
+
+      // Every pace point is a check here: the op stops at each of them, as the other reading ops do, and holds no handle.
+      expect(counting.checks(), name).toBeGreaterThan(10);
+      for (let k = 1; k <= counting.checks(); k++) {
+        await expect(session.existing({}, context(k)), `${name}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+        expect(liveHandles(), `${name}, check ${k}`).toBe(0);
+      }
+      expect(await session.existing({}, context()), name).toEqual(found);
+      // None of it changed the session: the same state object, its mount kept.
+      expect(session.state(), name).toBe(before);
+      expect(session.state()?.mount, name).not.toBeNull();
+    }
   });
 });

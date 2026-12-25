@@ -165,6 +165,12 @@ export interface FoundRecess {
   others: number;
 }
 
+/** What analyze.existing returns (§8.1): each find's own answer, from one pass over the part. */
+export interface FoundExisting {
+  mount: FoundMount | null;
+  recess: FoundRecess | null;
+}
+
 /** What export.encode makes of the build `build` describes, on the session's mount, which must be `frame`'s (§10). */
 export interface ExportRequest {
   frame: FrameRef;
@@ -229,6 +235,8 @@ export interface GeomOps {
   'analyze.mounts': (a: Record<string, never>) => FoundMount | null;
   /** The wall the included bodies have Multiconnect slots cut into (§8.1); null when none is found. Changes nothing. */
   'analyze.recesses': (a: Record<string, never>) => FoundRecess | null;
+  /** Both of those finds in one call (§8.1): analyze.mounts' answer and analyze.recesses'. Changes nothing. */
+  'analyze.existing': (a: Record<string, never>) => FoundExisting;
   /** What a cut at `plane` would take off the included bodies, or why it is refused (§8.3). Changes nothing. */
   'build.removal': (a: { plane: Plane }) => RemovalPreview;
   /** Cuts off what stands past `plane` and replaces the session's model with the result (§8.3). */

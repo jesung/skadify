@@ -698,6 +698,10 @@ class FakeGeomWorker implements WorkerLike {
       'analyze.recesses': () => {
         throw new AppError('internal', 'Not used by the controller yet.');
       },
+      // Nor is asking for both finds at once.
+      'analyze.existing': () => {
+        throw new AppError('internal', 'Not used by the controller yet.');
+      },
       'session.removeMount': () => {
         throw new AppError('internal', 'Not used by the controller yet.');
       },

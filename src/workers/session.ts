@@ -3,7 +3,8 @@
 // Node can import it; geom.worker.ts serves it.
 import { backFaces, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
 import { detectMounts } from '../analysis/detectMount';
-import { detectRecesses } from '../analysis/recess';
+import { detectExisting } from '../analysis/existing';
+import { detectRecesses, type SlotTemplate } from '../analysis/recess';
 import { surfaceAt, surfaces } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
 import { seating, type SeatKept } from '../analysis/seat';
@@ -84,6 +85,7 @@ export interface Session {
   surfaceAt: Handlers<GeomOps>['analyze.surfaceAt'];
   mounts: Handlers<GeomOps>['analyze.mounts'];
   recesses: Handlers<GeomOps>['analyze.recesses'];
+  existing: Handlers<GeomOps>['analyze.existing'];
   removal: Handlers<GeomOps>['build.removal'];
   removeMount: Handlers<GeomOps>['session.removeMount'];
   /** The model main holds: state()?.model ?? null. */
@@ -500,6 +502,30 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       if (!tolerance) throw new AppError('internal', 'The Multiconnect slot has no tolerance.');
       ctx.progress('detect', null);
       const found = await detectRecesses(mesh, includedTris(bodies), { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES }, paceOf(tickOf(ctx)));
+      ctx.check();
+      return found;
+    },
+
+    // Both of those finds from one pass over the part (§8.1): what `mounts` answers and what `recesses` answers, with
+    // the lattice and the template they take. Nothing is kept after it answers. Paced, with no manifold call, so it
+    // can be stopped softly. Changes nothing.
+    existing: async (_args, ctx) => {
+      if (!state) throw noModel();
+      const { mesh, bodies } = state.model;
+      const { lattice } = SKADIS;
+      if (lattice.kind !== 'points') throw new AppError('internal', 'Skadis has no point lattice.');
+      const tolerance = SLOT_PARAMS[0];
+      if (!tolerance) throw new AppError('internal', 'The Multiconnect slot has no tolerance.');
+      ctx.progress('detect', null);
+      // How far the finds are, posted when the pace yields, not at each of its pace points.
+      let frac = 0;
+      const tick = tickOf(ctx);
+      const pace = paceOf(async () => {
+        ctx.progress('detect', frac);
+        await tick();
+      });
+      const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
+      const found = await detectExisting(mesh, includedTris(bodies), lattice, template, pace, (to) => void (frac = to));
       ctx.check();
       return found;
     },

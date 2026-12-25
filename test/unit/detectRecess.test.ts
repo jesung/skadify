@@ -1,17 +1,18 @@
 // Finding the slots cut into a part (DESIGN §8.1, §11.2): the wall a part's own Multiconnect slots are cut into, or
-// nothing. The numbers in the names are the R1c1 plan's acceptance items. Fixtures marked [own] are cut by
-// multiconnect.ts's own `slotCut` or built by build.apply as the app builds them; those marked [third-party] are cut by
+// nothing. The numbers in the names are the R1c1 plan's acceptance items, and from 12 on R1c2a's (the rays bounded,
+// the candidate axes, the order between walls, the basis given). Fixtures marked [own] are cut by multiconnect.ts's
+// own `slotCut` or built by build.apply as the app builds them; those marked [third-party] are cut by
 // test/fixtures/gen.ts from the published numbers written out, with nothing of src/systems. Every part is loaded
 // through a session, so the mesh is the welded one the worker holds.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { detectMounts } from '../../src/analysis/detectMount';
-import { detectRecesses, recessWalls, slotsOn, type SlotTemplate } from '../../src/analysis/recess';
+import { chosen, detectRecesses, recessWalls, slotsOn, type Budget, type RecessWall, type SlotTemplate, type WallAnswer } from '../../src/analysis/recess';
 import { surfaceAt, wallLevels } from '../../src/analysis/surface';
 import { triNormal } from '../../src/geom/contact';
 import { NO_PACE, PACE_EVERY } from '../../src/geom/pace';
-import { RECESS_MAX_FLOORS, RECESS_MAX_LOCAL, RECESS_MAX_TRIS } from '../../src/geom/tolerances';
-import { triData } from '../../src/geom/triData';
+import { RECESS_MAX_FLOORS, RECESS_MAX_LOCAL, RECESS_MAX_TRIS, RECESS_MAX_WORK } from '../../src/geom/tolerances';
+import { triData, type TriData } from '../../src/geom/triData';
 import type { Body, ModelData, TriMesh, Vec3 } from '../../src/geom/types';
 import type { FoundRecess, RecessSlot } from '../../src/rpc/protocol';
 import type { OpContext } from '../../src/rpc/server';
@@ -29,6 +30,7 @@ import {
   notchSlab,
   objFile,
   quartered,
+  slab,
   slotFloorHeavier,
   slotHalf,
   slotWallThird,
@@ -271,6 +273,30 @@ async function expectOne(model: ModelData, d: number, want: Want, name: string):
   expect(Math.abs(slot.scale - want.scale), name).toBeLessThanOrEqual(0.001);
   expect(slot.length, name).toBeCloseTo(want.length, 3);
 }
+
+/** The walls of `model` with floors, in `recessWalls`' order, and the mesh's `triData`. */
+async function flooredOf(model: ModelData): Promise<{ N: TriData; at: RecessWall[] }> {
+  const { N, walls } = await recessWalls(model.mesh, included(model), TEMPLATE, NO_PACE);
+  return { N, at: walls.filter(({ floors }) => floors.length > 0) };
+}
+/** What `slotsOn` answers on one wall of `model`, with `budget` when one is given. */
+const onWall = (model: ModelData, N: TriData, { wall, floors, band }: RecessWall, budget?: Budget): Promise<{ slots: RecessSlot[]; others: number }> =>
+  slotsOn(model.mesh, N, wall, floors, band, TEMPLATE, NO_PACE, budget && { budget });
+/** What the rays of each wall of `model` with floors take of a budget, in `recessWalls`' order: no wall spends it. */
+async function costsOf(model: ModelData): Promise<number[]> {
+  const { N, at } = await flooredOf(model);
+  const costs: number[] = [];
+  for (const wall of at) {
+    const budget = { left: RECESS_MAX_WORK };
+    await onWall(model, N, wall, budget);
+    expect(budget.left).toBeGreaterThanOrEqual(0);
+    costs.push(RECESS_MAX_WORK - budget.left);
+  }
+  return costs;
+}
+/** `slab` with two exit slots 25 apart [own]: test 1's 'two at 25'. */
+const twoAt25 = (): Promise<TriMesh> => withMulticonnectSlots([[-12.5, 10], [12.5, 10]], { below: 41 });
+const NOTHING = { slots: [], others: 0 };
 
 describe('analysis/recess: the slots cut into a part (§8.1)', () => {
   // The plate each fixture gets: all four have an upright back (n = −Y, up +Z), so each gets the chamfered plate, whose
@@ -711,6 +737,233 @@ describe('analysis/recess: the slots cut into a part (§8.1)', () => {
       const at = floored[0];
       if (at) expect(await slotsOn(model.mesh, N, at.wall, at.floors, at.band, TEMPLATE, NO_PACE), `${pockets} pockets`).toEqual({ slots: [], others: counted });
       expect(await find(model), `${pockets} pockets`).toBeNull();
+    }
+  });
+  it('12. the rays are bounded', async () => {
+    // A T-slot with a round top fails at every station, so its floor is tried along its whole length: 25, 400 and
+    // 2 000 under the seat. No more than RECESS_MAX_STATIONS are tried, so the longest takes what the 400 takes (7 074
+    // each as built, 6 026 at 25); without the bound they take 84 626 and 419 986.
+    const taken: number[] = [];
+    for (const [length, plate, at] of [[25, [60, 8, 80], [0, 20]], [400, [60, 8, 480], [0, 220]], [2000, [60, 8, 2100], [0, 1030]]] as const) {
+      const model = await loaded(await withProfileSlot(T_SLOT_HALF, { length, plate: [...plate], at }));
+      const { N, at: floored } = await flooredOf(model);
+      expect(floored, `${length}`).toHaveLength(1);
+      const budget = { left: RECESS_MAX_WORK };
+      for (const wall of floored) expect(await onWall(model, N, wall, budget), `${length}`).toEqual({ slots: [], others: 1 });
+      expect(budget.left, `${length}`).toBeGreaterThanOrEqual(0);
+      taken.push(RECESS_MAX_WORK - budget.left);
+      expect(await find(model), `${length}`).toBeNull();
+    }
+    expect(taken[0]).toBeGreaterThan(0);
+    expect(taken[2]).toBe(taken[1]);
+    expect(taken[1]).toBeLessThan(2 * (taken[0] ?? 0));
+
+    // Every part of tests 1, 3 and 8 answers under a budget what it answers without one, and takes under a tenth of it.
+    const parts: [string, () => Promise<Source>][] = [
+      ...FOUND.map(([name, , , , , make]): [string, () => Promise<Source>] => [name, make]),
+      ...MADE.map(([name, make]): [string, () => Promise<Source>] => [name, make]),
+      ...AMONG.map(([name, make]): [string, () => Promise<Source>] => [name, make]),
+      ['a wall flat only to tolerance', () => withProfileSlotRough()],
+    ];
+    expect(parts).toHaveLength(11 + 8 + 5 + 1);
+    let most = 0;
+    for (const [name, make] of parts) {
+      const model = await loaded(await make());
+      const { N, at } = await flooredOf(model);
+      expect(at.length, name).toBeGreaterThan(0);
+      const budget = { left: RECESS_MAX_WORK };
+      for (const wall of at) expect(await onWall(model, N, wall, budget), name).toEqual(await onWall(model, N, wall));
+      expect(RECESS_MAX_WORK - budget.left, name).toBeLessThan(RECESS_MAX_WORK / 10);
+      most = Math.max(most, RECESS_MAX_WORK - budget.left);
+    }
+    // The dearest of them as built, three exit slots tilted, takes 126 725.
+    expect(most).toBeLessThan(RECESS_MAX_WORK / 100);
+  });
+
+  it('13. a spent budget is no slot, wherever it runs out', async () => {
+    const model = await loaded(await twoAt25());
+    const { N, at: floored } = await flooredOf(model);
+    expect(floored).toHaveLength(1);
+    const at = floored[0] as RecessWall;
+    // The cost: what the rays of the wall's two slots take.
+    const b = { left: RECESS_MAX_WORK };
+    const both = await onWall(model, N, at, b);
+    expect(both.slots).toHaveLength(2);
+    expect(both.slots.every((slot) => slot.open)).toBe(true);
+    const S = RECESS_MAX_WORK - b.left;
+    expect(S).toBeGreaterThan(20_000);
+    // Exactly enough: the same answer, and nothing left.
+    const exact = { left: S };
+    expect(await onWall(model, N, at, exact)).toEqual(both);
+    expect(exact.left).toBe(0);
+    // One short. The last ray charged is the wall's last: the second slot's ray out of its straight end (`open`),
+    // after the first slot was found whole and every station of the second had passed. A ray read as clear there would
+    // answer two open slots, and a wall that kept what it had would answer one.
+    const short = { left: S - 1 };
+    expect(await onWall(model, N, at, short)).toEqual(NOTHING);
+    expect(short.left).toBeLessThan(0);
+    // Anywhere between: among the first slot's ends and stations, at its own `open` ray, among the second slot's.
+    for (let k = 0; k < 16; k++) {
+      const mid = { left: Math.round(1000 + (k * (S - 1 - 1000)) / 15) };
+      const label = `a budget of ${mid.left}`;
+      expect(await onWall(model, N, at, mid), label).toEqual(NOTHING);
+      expect(mid.left, label).toBeLessThan(0);
+    }
+    const least = { left: 1000 };
+    expect(await onWall(model, N, at, least)).toEqual(NOTHING);
+    expect(least.left).toBeLessThan(0);
+
+    // Only its own: a pace that throws inside `slotsOn` with a budget ends the call as it does without one.
+    let count = 0;
+    await slotsOn(model.mesh, N, at.wall, at.floors, at.band, TEMPLATE, async () => void count++, { budget: { left: S } });
+    expect(count).toBeGreaterThan(30);
+    for (let k = 1; k <= count; k++) {
+      let calls = 0;
+      const pace = async (): Promise<void> => {
+        if (++calls === k) throw new Error('cancelled');
+      };
+      await expect(slotsOn(model.mesh, N, at.wall, at.floors, at.band, TEMPLATE, pace, { budget: { left: S } }), `pace ${k}`).rejects.toThrow('cancelled');
+    }
+  });
+
+  it('14. a find that runs out answers null, never the walls before it', async () => {
+    const budgeted = (model: ModelData, left: number): Promise<FoundRecess | null> => detectRecesses(model.mesh, included(model), TEMPLATE, NO_PACE, { budget: { left } });
+    const two = await loaded(await twoAt25());
+    const [S, ...rest] = await costsOf(two);
+    expect(rest).toEqual([]);
+    if (S === undefined) throw new Error('no wall with floors');
+    const found = await find(two);
+    expect(found?.slots).toHaveLength(2);
+    expect(await budgeted(two, 1000)).toBeNull();
+    expect(await budgeted(two, S)).toEqual(found);
+    expect(await budgeted(two, S - 1)).toBeNull();
+    // The caller's own budget is the one spent.
+    const own = { left: S + 7 };
+    expect(await detectRecesses(two.mesh, included(two), TEMPLATE, NO_PACE, { budget: own })).toEqual(found);
+    expect(own.left).toBe(7);
+
+    // Two walls that each answer the slot: the pads 0.1 proud of the face and the face itself (test 8's part), the
+    // pads' level first.
+    const pads = await loaded(await withProfileSlot(PUBLISHED, { add: PADS }));
+    const { N, at } = await flooredOf(pads);
+    expect(at.map(({ wall }) => Math.round(wall.area))).toEqual([3040, 1286]);
+    for (const wall of at) expect((await onWall(pads, N, wall)).slots).toHaveLength(1);
+    const [c1, c2] = await costsOf(pads);
+    if (c1 === undefined || c2 === undefined) throw new Error('not two walls with floors');
+    const C = c1 + c2;
+    const face = await find(pads);
+    expect(face?.surface.plane).toEqual({ n: BACK, d: 4 });
+    expect(await budgeted(pads, C)).toEqual(face);
+    // The last wall runs out: the first wall's slot is not answered.
+    expect(await budgeted(pads, C - 1)).toBeNull();
+    // The first wall found its slot whole and the second wall's first ray spends the budget.
+    expect(await budgeted(pads, c1)).toBeNull();
+    expect(await budgeted(pads, c1 - 1)).toBeNull();
+
+    // No budget given is RECESS_MAX_WORK: with no bag and with an empty one.
+    for (const [name, , , , , make] of FOUND) {
+      const model = await loaded(await make());
+      const answer = await detectRecesses(model.mesh, included(model), TEMPLATE, NO_PACE);
+      expect(answer?.slots.length ?? 0, name).toBeGreaterThan(0);
+      expect(await detectRecesses(model.mesh, included(model), TEMPLATE, NO_PACE, {}), name).toEqual(answer);
+      expect(await budgeted(model, RECESS_MAX_WORK), name).toEqual(answer);
+    }
+  });
+
+  it('15. candidate axes within DETECT_PARALLEL_DEG are tried once', async () => {
+    // The failing T-slot, upright and in a pose where the least rectangle's side and the boundary's heaviest run are
+    // the same direction to rounding only: tried once, the rays take 6 026 and 6 302 as built. Tried twice, as an axis
+    // skipped only when exactly parallel to an earlier one is, the tilted pose takes 12 604.
+    const [upright, ...none] = await costsOf(await loaded(await withProfileSlot(T_SLOT_HALF)));
+    const [leaning, ...more] = await costsOf(await loaded(tilted(await withProfileSlot(T_SLOT_HALF), TILT)));
+    expect([none, more]).toEqual([[], []]);
+    expect(upright).toBeGreaterThan(0);
+    expect(leaning).toBeLessThanOrEqual(1.25 * (upright ?? 0));
+  });
+
+  it('16. walls tied on slots: the same answer whatever order they are given', () => {
+    const slot: RecessSlot = { at: [0, 0, 0], axis: [0, 0, 1], up: true, scale: 1, length: 35.15, open: false };
+    const answer = (n: Vec3, d: number, area: number, tri: number, misfit: number, slots = 1): WallAnswer => ({ wall: { n, d, tri, area }, slots: Array.from({ length: slots }, () => slot), others: 0, misfit });
+    // A and B are one face (0.1 apart), B the one the floors lie at the template's depth behind; C is another face. One
+    // slot each, A > C > B by area. Pairwise, A is before C (the larger), C before B (the larger) and B before A (the
+    // lower misfit): the face of A and B answers B, and between B and C the larger is said.
+    const A = answer(BACK, 4.1, 3000, 10, 0.1);
+    const B = answer(BACK, 4, 1000, 20, 0);
+    const C = answer([1, 0, 0], 30, 2000, 30, 0);
+    for (const order of [[A, B, C], [A, C, B], [B, A, C], [B, C, A], [C, A, B], [C, B, A]]) expect(chosen(order)).toBe(C);
+    expect(chosen([A, B])).toBe(B);
+    expect(chosen([B, A])).toBe(B);
+    // More slots come first, between faces and within one.
+    const twoSlots = answer([0, 0, 1], 5, 500, 40, 0.5, 2);
+    for (const order of [[A, B, C, twoSlots], [twoSlots, C, B, A]]) expect(chosen(order)).toBe(twoSlots);
+    const more = answer(BACK, 4.1, 3000, 10, 0.2, 2);
+    expect(chosen([more, B])).toBe(more);
+    expect(chosen([B, more])).toBe(more);
+    // A face is every wall joined to another of it: three levels 0.25 apart are one, though the outer two are 0.5 apart.
+    const [low, middle, high] = [answer(BACK, 4, 1000, 1, 0), answer(BACK, 4.25, 4000, 2, 0.25), answer(BACK, 4.5, 3000, 3, 0.5)];
+    for (const order of [[low, middle, high], [high, middle, low], [middle, high, low], [high, low, middle]]) expect(chosen(order)).toBe(low);
+    expect(chosen([high, low])).toBe(high);
+    // Misfits within MISFIT_EPS of each other: the larger wall, then the lower triangle.
+    const [large, small] = [answer(BACK, 4, 2000, 7, 0.0004), answer(BACK, 4.05, 1500, 3, 0)];
+    expect(chosen([large, small])).toBe(large);
+    expect(chosen([small, large])).toBe(large);
+    const [first, second] = [answer(BACK, 4, 2000, 3, 0), answer(BACK, 4.05, 2000, 7, 0)];
+    expect(chosen([second, first])).toBe(first);
+    expect(chosen([first, second])).toBe(first);
+    // An answer with no slot is never chosen, and joins nothing.
+    const empty = answer(BACK, 4.05, 9000, 0, 0, 0);
+    expect(chosen([empty])).toBeNull();
+    expect(chosen([empty, B])).toBe(B);
+    expect(chosen([A, empty, C, B])).toBe(C);
+    expect(chosen([])).toBeNull();
+  });
+
+  it('17. given the basis, the find answers the same and says how far its passes are', async () => {
+    const fine = join(quartered(await withProfileSlot(PUBLISHED, { detents: 2, segments: 36 }), 2), translated(gridCube(50), [100, 46 + 4.15, 0]));
+    const parts: [name: string, mesh: TriMesh, slots: number][] = [
+      ['two at 25', await twoAt25(), 2],
+      ['the Multiboard backer on slab', await withMulticonnectBacker('multiboard', 'slab'), 2],
+      ['slab', await slab(), 0],
+      ['test 10’s fine part', fine, 1],
+    ];
+    for (const [name, mesh, slots] of parts) {
+      const model = await loaded(mesh);
+      const tris = included(model);
+      const N = await triData(model.mesh, NO_PACE);
+      const basis = { N, levels: await wallLevels(model.mesh, tris, N, NO_PACE) };
+      const found = await find(model);
+      expect(found?.slots.length ?? 0, name).toBe(slots);
+      expect(await detectRecesses(model.mesh, tris, TEMPLATE, NO_PACE, { basis }), name).toEqual(found);
+
+      // The basis is read, not built: its passes' paces are not made, and it is not written to.
+      const paces = { alone: 0, given: 0, told: 0 };
+      const counting = (key: keyof typeof paces) => async (): Promise<void> => void paces[key]++;
+      const alone = await recessWalls(model.mesh, tris, TEMPLATE, counting('alone'));
+      const kept = structuredClone(basis.levels);
+      const given = await recessWalls(model.mesh, tris, TEMPLATE, counting('given'), { basis });
+      expect(given.walls, name).toEqual(alone.walls);
+      expect(given.N, name).toBe(basis.N);
+      expect(basis.levels, name).toEqual(kept);
+      expect(paces.alone - paces.given, name).toBe(Math.ceil(model.mesh.indices.length / 3 / PACE_EVERY) + 2 * Math.ceil(tris.length / PACE_EVERY));
+
+      // How far: told at the pace points the passes have, a third each.
+      const told: number[] = [];
+      const said = await recessWalls(model.mesh, tris, TEMPLATE, counting('told'), { basis, progress: (frac) => void told.push(frac) });
+      expect(said.walls, name).toEqual(alone.walls);
+      expect(paces.told, name).toBe(paces.given);
+      expect(told[0], name).toBe(0);
+      expect(told.every((frac, k) => frac >= 0 && frac < 1 && frac >= (told[k - 1] ?? 0)), name).toBe(true);
+      const per = Math.ceil(tris.length / PACE_EVERY);
+      // Each pass run says its start: the offsets and the floors on every part, the band where a floor is a slot's width.
+      expect([0, 1 / 3, 2 / 3].filter((start) => told.includes(start)), name).toEqual(slots > 0 ? [0, 1 / 3, 2 / 3] : [0, 1 / 3]);
+      expect(told, name).toHaveLength((slots > 0 ? 3 : 2) * per);
+      if (per > 1) expect(new Set(told).size, name).toBe(3 * per);
+      const whole: number[] = [];
+      expect(await detectRecesses(model.mesh, tris, TEMPLATE, NO_PACE, { basis, progress: (frac) => void whole.push(frac) }), name).toEqual(found);
+      expect(whole, name).toEqual(told);
+      const unshared: number[] = [];
+      expect(await detectRecesses(model.mesh, tris, TEMPLATE, NO_PACE, { progress: (frac) => void unshared.push(frac) }), name).toEqual(found);
+      expect(unshared, name).toEqual(told);
     }
   });
 });
