@@ -25,6 +25,8 @@ import {
   hooksNoSeat,
   hooksOnSmallSide,
   hooksOnTheBound,
+  hooksOpposed,
+  hooksRisen,
   hooksOnThinSide,
   hooksShortStem,
   hooksSlotWide,
@@ -633,6 +635,17 @@ describe('test fixtures (DESIGN §11.1)', () => {
       expect(hookBounds.max[k]).toBeCloseTo([2.3, -10, 16][k] ?? NaN, 4);
     }
     expect(await solidOf(hook)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(4.6 * (6 * 10 + 8 * 4), 2) });
+    // With `rise` it is the same hook with its lip standing 8 above the stem: as many vertices and triangles, closed,
+    // and the same volume, so wound outward too.
+    const risen = lippedHook({ x0: -2.3, x1: 2.3, z0: 10, stem: 6, rise: true });
+    expect([risen.positions.length / 3, risen.indices.length / 3]).toEqual([12, 20]);
+    expect(unpairedEdges(risen)).toEqual([]);
+    const risenBounds = boundsOf(risen);
+    for (const k of [0, 1, 2]) {
+      expect(risenBounds.min[k]).toBeCloseTo([-2.3, -20, 10][k] ?? NaN, 4);
+      expect(risenBounds.max[k]).toBeCloseTo([2.3, -10, 24][k] ?? NaN, 4);
+    }
+    expect(await solidOf(risen)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(4.6 * (6 * 10 + 8 * 4), 2) });
     // Cut in four `fine` times it is the same solid: 20 · 4^fine triangles.
     const fine = withLippedHooks([{ x0: -2.3, x1: 2.3, z0: 10, stem: 6 }], 2);
     expect(fine.indices.length / 3).toBe(12 + 20 * 16);
@@ -651,6 +664,9 @@ describe('test fixtures (DESIGN §11.1)', () => {
       ['hooksOnSmallSide', hooksOnSmallSide(), 12 + 2 * 20, [-50, -20, -20], [50, 70, 20]],
       ['hooksOnThinSide', hooksOnThinSide(), 12 + 2 * 20, [-50, -20, -6], [50, 70, 6]],
       ['hooksNoSeat', hooksNoSeat(), 12 + 2 * 20 + 12, [-50, -20, -30], [50, 25, 30]],
+      // Lips that point opposite ways on the slab, and the shelf with both lips standing above their stems.
+      ['hooksOpposed', hooksOpposed(), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksRisen', hooksRisen(), 12 + 2 * 20, [-50, -20, -20], [50, 70, 20]],
       ['withRidge', withRidge(), 12 + 8, [-50, -16, -30], [50, 10, 30]],
     ];
     for (const [name, mesh, triangles, min, max] of parts) {

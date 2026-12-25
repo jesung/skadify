@@ -22,7 +22,7 @@ import type { MarkedSurface, ModelData, Plane, Vec3 } from '../geom/types';
 import { AppError, type AppErrorJSON, type GeomOps, type OpArgs, type OpName, type OpResult } from '../rpc/protocol';
 import type { Controller, GeomClient, ModelHost } from './controller';
 import { toErrorJSON } from './errors';
-import { foundMountOf } from './foundMount';
+import { foundMountOf, foundOf } from './foundMount';
 import type { RemovalState } from './store';
 
 /** A removal that was never sent ends as one the user cancelled does: only the user's Cancel stops it before it is sent. */
@@ -194,9 +194,10 @@ export class OldMount {
   }
 
   /**
-   * "Remove them": session.removeMount at the previewed plane, as a model update of kind 'part'. No effect without a
-   * card, while it works, after a failure, on a refused preview, or on another model than the previewed one. The
-   * controller's update resolves to nothing, so what happened is read here when it settles.
+   * "Remove them": session.removeMount at the previewed plane, with the way the found lips hang when that plane is the
+   * found wall's, as a model update of kind 'part'. No effect without a card, while it works, after a failure, on a
+   * refused preview, or on another model than the previewed one. The controller's update resolves to nothing, so what
+   * happened is read here when it settles.
    */
   async remove(): Promise<void> {
     const card = this.card();
@@ -205,6 +206,9 @@ export class OldMount {
     if (!card || !model || !plane || card.working !== null || card.failed || !card.preview?.removed) return;
     const n = ++this.seq;
     const { restore } = this.host.store.get();
+    // Only a cut at the found wall carries the way its lips hung (§6.7): on another surface those lips did not stand.
+    const find = foundOf(this.host.store.get());
+    const down = find && samePlane(plane, find.surface.plane) ? find.down : null;
     this.write(n, { working: 'remove' });
     const out: { model: ModelData | null; error: AppErrorJSON; own: boolean } = { model: null, error: NOT_SENT, own: true };
     await this.host.replace((now) =>
@@ -212,7 +216,7 @@ export class OldMount {
         ? null
         : async (options) => {
             try {
-              out.model = await this.geom().call('session.removeMount', { plane }, options);
+              out.model = await this.geom().call('session.removeMount', down ? { plane, down } : { plane }, options);
             } catch (e) {
               out.error = toErrorJSON(e);
               // Its own signal aborted: the user cancelled it, by the card's Cancel or the status strip's.

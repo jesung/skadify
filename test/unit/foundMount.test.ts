@@ -102,8 +102,8 @@ function seated(over: Partial<AppState> = {}): AppState {
 }
 
 const WALL: MarkedSurface = { plane: { n: [0, -1, 0], d: 10 }, area: 6000, depth: 10.6 };
-const SURE: FoundMount = { surface: WALL, tier: 'sure', confidence: 0.9, matched: 4, others: 0 };
-const MAYBE: FoundMount = { surface: WALL, tier: 'maybe', confidence: 0.6, matched: 2, others: 1 };
+const SURE: FoundMount = { surface: WALL, tier: 'sure', confidence: 0.9, matched: 4, others: 0, down: null };
+const MAYBE: FoundMount = { surface: WALL, tier: 'maybe', confidence: 0.6, matched: 2, others: 1, down: null };
 const NO_LAYOUT = { connectorId: 'skadis.hook', attach: 'fused', suggestions: [], failure: null } as unknown as SuggestResult;
 
 /** `FoundMounts` on a store alone. `example`: what the controller would hold as the seat card's example. */

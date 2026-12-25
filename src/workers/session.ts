@@ -20,7 +20,7 @@ import { couponName, exportName } from '../export/naming';
 import { writeStl } from '../export/stl';
 import { write3mf } from '../io/threemf/write';
 import { identity } from '../geom/mat4';
-import { upCandidates } from '../analysis/up';
+import { preferUp, upCandidates } from '../analysis/up';
 import { adjacency, OPEN } from '../geom/adjacency';
 import { isSolid, manifold } from '../geom/manifoldBridge';
 import { bodyProps, combine, type BodyProps } from '../geom/massprops';
@@ -113,6 +113,17 @@ function cutPlane({ n, d }: Plane): void {
   if (!(Math.abs(Math.hypot(n[0], n[1], n[2]) - 1) <= UNIT_EPS) || !Number.isFinite(d)) {
     throw new AppError('internal', 'The plane of a cut has no unit normal or no offset.', { detail: { n: String(n), d } });
   }
+}
+
+/** §6.7: the lips a cut at `plane` carries, as the model keeps them: `down`'s part in the plane, unit. Null when it is
+ *  not three finite numbers of unit length, or has no part in the plane longer than UP_PRIOR_MIN: such a `down` is
+ *  ignored, and the cut is what was asked. */
+function lipsOn({ n }: Plane, down: Vec3 | null | undefined): Vec3 | null {
+  if (!Array.isArray(down) || down.length !== 3 || !down.every((x) => Number.isFinite(x)) || !(Math.abs(Math.hypot(...down) - 1) <= UNIT_EPS)) return null;
+  const k = dot(down, n);
+  const p: Vec3 = [down[0] - k * n[0], down[1] - k * n[1], down[2] - k * n[2]];
+  const len = Math.hypot(...p);
+  return len > UP_PRIOR_MIN ? [p[0] / len + 0, p[1] / len + 0, p[2] / len + 0] : null;
 }
 
 const sameVec = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((x, k) => Object.is(x, b[k]));
@@ -333,7 +344,10 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const result = await upCandidates(mesh, includedTris(bodies), plane, comM, paceOf(tickOf(ctx)), undefined, open);
       ctx.check();
       again?.keep();
-      return result;
+      // On the plane of a cut that carried lips, their top goes first, before an opening's (§6.7).
+      const { removed } = model;
+      const onCut = removed?.down !== undefined && dot(removed.plane.n, plane.n) >= SAME_SIDE_COS && Math.abs(removed.plane.d - plane.d) <= SAME_SIDE_OFFSET;
+      return preferUp(result, plane.n, onCut ? removed.down : undefined);
     },
 
     // The mount context of the plane and up main chose, kept for the placement ops (L4a) until the model changes.
@@ -547,7 +561,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     // result is measured, not repaired: no weld quantum of the smaller extent, no seam between a fresh cap and a
     // neighbouring body. `unit` and `report` stay the model's own: the size question and the repair list are about
     // the file. Built completely before the last check, so a failed or cancelled op leaves the session as it was.
-    removeMount: async ({ plane }, ctx) => {
+    removeMount: async ({ plane, down }, ctx) => {
       const before = state;
       if (!before) throw noModel();
       const { model } = before;
@@ -566,8 +580,10 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const gappy = cut.cut.find((i) => !bodies[i]?.solid);
       if (gappy !== undefined) throw new AppError('removal-failed', 'The old connectors could not be removed.', { detail: { status: 'not-solid', body: gappy } });
       const cutBefore = model.removed?.bodies ?? [];
-      // The plane of this cut replaces an earlier one's: the first side is where the part hung last (§6.6).
-      const removed = { bodies: [...new Set([...cutBefore, ...cut.cut])].sort((a, b) => a - b), plane: { n: [plane.n[0], plane.n[1], plane.n[2]] as Vec3, d: plane.d } };
+      // The plane of this cut replaces an earlier one's: the first side is where the part hung last (§6.6). So do its
+      // lips: a cut that carries none leaves none.
+      const lips = lipsOn(plane, down);
+      const removed = { bodies: [...new Set([...cutBefore, ...cut.cut])].sort((a, b) => a - b), plane: { n: [plane.n[0], plane.n[1], plane.n[2]] as Vec3, d: plane.d }, ...(lips ? { down: lips } : {}) };
       const next: ModelData = { ...model, mesh, bodies, bbox, volume, comM, proxy, removed };
       ctx.check();
       state = loadedState(next, props);

@@ -3,7 +3,7 @@
 // decides, then the weight distribution.
 import { minAreaRect } from '../geom/hull';
 import { PACE_EVERY, type Pace } from '../geom/pace';
-import { UP_CONFIDENCE_SPAN, UP_PREFERENCE, UP_PRIOR_MIN, UP_SAMPLE, UP_WEIGHTS, UP_WIDE_TIE } from '../geom/tolerances';
+import { UP_CONFIDENCE_SPAN, UP_LIPS_DEG, UP_PREFERENCE, UP_PRIOR_MIN, UP_SAMPLE, UP_WEIGHTS, UP_WIDE_TIE } from '../geom/tolerances';
 import type { Plane, TriMesh, UpCandidate, UpTerm, Vec3 } from '../geom/types';
 import type { UpResult } from '../rpc/protocol';
 import { cross, dot, planeBasis } from '../geom/vec';
@@ -133,4 +133,23 @@ export async function upCandidates(
   const [s1 = 0, s2 = -Infinity] = candidates.map((c) => c.score);
   const confidence = Math.min(1, Math.max(0, (s1 - s2) / UP_CONFIDENCE_SPAN));
   return { candidates, confidence };
+}
+
+/** After a removal (§6.7): the candidate nearest the top the removed lips name (−`down`, projected on `n`) goes
+ *  first, when it is within UP_LIPS_DEG of it; the others keep their order. The four candidates are kept as they are.
+ *  `result` itself when `down` is undefined, has no projection on `n` longer than UP_PRIOR_MIN, lies further than
+ *  UP_LIPS_DEG from every candidate, or names the first anyway. A result whose first changes loses `opening`:
+ *  candidate 0 is then not the opening's. `confidence` is left as it was. */
+export function preferUp(result: UpResult, n: Vec3, down: Vec3 | undefined): UpResult {
+  const top = down && inPlane(neg(down), n);
+  if (!top) return result;
+  let [at, nearest] = [-1, Math.cos((UP_LIPS_DEG * Math.PI) / 180)];
+  result.candidates.forEach((c, i) => {
+    const d = dot(c.u, top);
+    if (d >= nearest) [at, nearest] = [i, d];
+  });
+  const first = result.candidates[at];
+  if (at <= 0 || !first) return result;
+  const { opening: _opening, ...rest } = result;
+  return { ...rest, candidates: [first, ...result.candidates.filter((_, k) => k !== at)] };
 }

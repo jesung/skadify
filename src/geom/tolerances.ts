@@ -178,6 +178,10 @@ export const UP_WIDE_TIE = 1e-4;
 export const UP_CONFIDENCE_SPAN = 0.25;
 /** §6's preference order for up candidates: +Z, +Y, +X of the model frame. */
 export const UP_PREFERENCE: readonly Vec3[] = [[0, 0, 1], [0, 1, 0], [1, 0, 0]];
+/** §6.7, after a removal: the removed lips name a candidate when their top is within this of it. The four are 90°
+ *  apart, so within 30° one is named without doubt; from 30° to 45° (lips on a diagonal of the part's own edges) the
+ *  order is left alone. */
+export const UP_LIPS_DEG = 30;
 /** §6 maskCell = max(MASK_CELL_MIN, maxExtent / MASK_MAX_CELLS): the mount context's raster cell (mm). */
 export const MASK_CELL_MIN = 0.25;
 export const MASK_MAX_CELLS = 4096;

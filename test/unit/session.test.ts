@@ -33,6 +33,7 @@ import {
   hooksNoSeat,
   hooksOnSmallSide,
   hooksOnThinSide,
+  hooksRisen,
   inches,
   join,
   meshOf,
@@ -1165,12 +1166,45 @@ describe('workers/session: the removal ops (§8.3)', () => {
     expect(gappy.state()).toBe(held);
     expect(liveHandles()).toBe(0);
   });
+  it('20. a cut that carries no lips leaves none; a down that cannot be used is ignored', async () => {
+    // Test 12's two cuts: the slab's with lips, then the cube's without. The second cut's plane has no lips of its own.
+    const pegged = await meshOf(({ Manifold }, keep) =>
+      keep(keep(keep(Manifold.cube([20, 20, 20], true)).add(keep(keep(Manifold.cube([4, 6.6, 4], true)).translate([0, 12.7, 0])))).translate([90, 0, 0])),
+    );
+    const { session } = await withSecond(pegged);
+    expect((await session.removeMount({ plane: BACK, down: [0, 0, -1] }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, -1] });
+    const front = { n: [0, 1, 0] as Vec3, d: 10 };
+    const twice = await session.removeMount({ plane: front }, context());
+    expect(twice.removed).toStrictEqual({ bodies: [0, 1], plane: front });
+    expect('down' in (twice.removed ?? {})).toBe(false);
+
+    // Not a unit direction, not finite, along the plane's normal, or none: the cut is made, and carries no lips.
+    for (const down of [[0, 0, 2], [NaN, 0, 0], [0, -1, 0], null] as (Vec3 | null)[]) {
+      const { session: each } = await hooked();
+      const cleaned = await each.removeMount({ plane: BACK, down }, context());
+      expect(cleaned.removed, String(down)).toStrictEqual({ bodies: [0], plane: BACK });
+      expect(cleaned.mesh.indices.length / 3, String(down)).toBe(12);
+      expect((await each.up({ plane: BACK }, context())).candidates.map((c) => tidy(c.u)), String(down)).toEqual([[0, 0, 1], [1, 0, 0], [-1, 0, 0], [0, 0, -1]]);
+    }
+    // A direction that leans out of the plane is kept as its part in the plane.
+    const { session: leaning } = await hooked();
+    expect((await leaning.removeMount({ plane: BACK, down: [0, 0.8, 0.6] }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect((await leaning.up({ plane: BACK }, context())).candidates.map((c) => tidy(c.u))).toEqual([[0, 0, -1], [0, 0, 1], [1, 0, 0], [-1, 0, 0]]);
+  });
 });
 
 // Finding the connectors a part already has (DESIGN §8.1): the session op over analysis/detectMount.ts. The number in
 // the name is the R1b1 plan's acceptance item.
 describe('workers/session: analyze.mounts (§8.1)', () => {
   const BACK = { n: [0, -1, 0] as Vec3, d: 10 };
+  /** How many layouts place.suggest has on a side, at the first way up the analysis gives it. */
+  const layoutsOn = async (session: ReturnType<typeof createSession>, plane: { n: Vec3; d: number }): Promise<number> => {
+    const upM = (await session.up({ plane }, context())).candidates[0]?.u as Vec3;
+    const { frame } = await session.setFrame({ plane, upM, pad: null }, context());
+    const asked = await session.suggest({ systemId: 'skadis', connectorId: 'auto', attach: 'auto', params: {}, frame: { plane: frame.planeM, upM: frame.upM } }, context());
+    return asked.suggestions.length;
+  };
+  const side = (c: { plane: { n: Vec3; d: number } } | undefined): unknown => c && [c.plane.n.map((x) => Math.round(x) + 0), Math.round(1e3 * c.plane.d) / 1e3];
 
   it('16. analyze.mounts finds the hooked wall, changes nothing, stops at any check, and finds nothing once they are off', async () => {
     await expect(settled(() => createSession().mounts({}, context()))).rejects.toMatchObject({ code: 'internal', message: 'No model is loaded.' });
@@ -1226,14 +1260,6 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
       expect(cleaned.removed).toEqual({ bodies: [0], plane: BACK });
       return { session, before, back: await session.back({}, context()) };
     }
-    /** How many layouts place.suggest has on a side, at the first way up the analysis gives it. */
-    const layoutsOn = async (session: ReturnType<typeof createSession>, plane: { n: Vec3; d: number }): Promise<number> => {
-      const upM = (await session.up({ plane }, context())).candidates[0]?.u as Vec3;
-      const { frame } = await session.setFrame({ plane, upM, pad: null }, context());
-      const asked = await session.suggest({ systemId: 'skadis', connectorId: 'auto', attach: 'auto', params: {}, frame: { plane: frame.planeM, upM: frame.upM } }, context());
-      return asked.suggestions.length;
-    };
-    const side = (c: { plane: { n: Vec3; d: number } } | undefined): unknown => c && [c.plane.n.map((x) => Math.round(x) + 0), Math.round(1e3 * c.plane.d) / 1e3];
 
     // A shelf whose hooked wall (100 × 40) is not its largest side: the analysis alone puts a 100 × 80 face first.
     const small = await cutOff(hooksOnSmallSide());
@@ -1276,6 +1302,67 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
     await fresh.load({ file: fileOf(binaryStl(hooksNoSeat())), name: 'part.stl' }, context());
     expect(await layoutsOn(fresh, peg.before.candidates[0]?.plane as { n: Vec3; d: number })).toBe(0);
     expect(await layoutsOn(fresh, (end as NonNullable<typeof end>).plane)).toBe(3);
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('19. a cut that carries the lips: their top is the first way up on the cut side, and nowhere else', async () => {
+    /** The first ways up on `plane`, in the analysis's order. */
+    const ups = async (session: ReturnType<typeof createSession>, plane: { n: Vec3; d: number }): Promise<number[][]> => (await session.up({ plane }, context())).candidates.map((c) => tidy(c.u));
+    const [UP, DOWN, RIGHT, LEFT] = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]];
+    /** The part loaded and its find. */
+    async function hung(mesh: ModelData['mesh']) {
+      const session = createSession();
+      await session.load({ file: fileOf(binaryStl(mesh)), name: 'part.stl' }, context());
+      const found = await session.mounts({}, context());
+      expect(found).toMatchObject({ tier: 'sure', matched: 2, surface: { plane: BACK } });
+      return { session, found: found as NonNullable<typeof found> };
+    }
+
+    // A shelf hooked upside down against its file: the lips stand above their stems, so down on the board is +Z.
+    const { session, found } = await hung(hooksRisen());
+    expect(found.down).toEqual([0, 0, 1]);
+    expect(await ups(session, BACK)).toEqual([UP, RIGHT, LEFT, DOWN]);
+    const cleaned = await session.removeMount({ plane: found.surface.plane, down: found.down }, context());
+    expect(cleaned.removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    const back = await session.back({}, context());
+    expect(side(back.candidates[0])).toEqual([[0, -1, 0], 10]);
+    expect(back.candidates[0]).toMatchObject({ cut: 2, fit: 3 });
+    expect(await ups(session, BACK)).toEqual([DOWN, UP, RIGHT, LEFT]);
+    expect(await layoutsOn(session, BACK)).toBe(3);
+
+    // The same cut without the lips: the file's up on the cut side, and every other side the same in both.
+    const plain = (await hung(hooksRisen())).session;
+    expect((await plain.removeMount({ plane: found.surface.plane }, context())).removed).toStrictEqual({ bodies: [0], plane: BACK });
+    expect(await plain.back({}, context())).toEqual(back);
+    expect(await ups(plain, BACK)).toEqual([UP, RIGHT, LEFT, DOWN]);
+    expect(back.candidates).toHaveLength(4);
+    for (const { plane } of back.candidates.slice(1)) expect(await session.up({ plane }, context())).toEqual(await plain.up({ plane }, context()));
+    // The lips' result is the plain one reordered: the same four, the same confidence.
+    const [lipped, own] = [await session.up({ plane: BACK }, context()), await plain.up({ plane: BACK }, context())];
+    expect(lipped).toEqual({ candidates: [own.candidates[3], own.candidates[0], own.candidates[1], own.candidates[2]], confidence: own.confidence });
+
+    // The lips are a direction: a unit change leaves them, a body toggle keeps them, and a replay carries them.
+    expect((await session.setUnit({ unit: 'cm' }, context())).removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 100 }, down: [0, 0, 1] });
+    expect(await ups(session, { n: [0, -1, 0], d: 100 })).toEqual([DOWN, UP, RIGHT, LEFT]);
+    expect((await session.setUnit({ unit: 'mm' }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect(await ups(session, BACK)).toEqual([DOWN, UP, RIGHT, LEFT]);
+    await session.setBodies({ included: [true] }, context());
+    const toggled = session.current() as ModelData;
+    expect(toggled.removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect(await ups(session, BACK)).toEqual([DOWN, UP, RIGHT, LEFT]);
+    const replayed = createSession();
+    expect((await replayed.load({ model: structuredClone(toggled) }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect(await ups(replayed, BACK)).toEqual([DOWN, UP, RIGHT, LEFT]);
+
+    // Lips that hang as the file stands change nothing: the sides and every way up are those of a cut without them.
+    const [withLips, without] = [await hung(hooksOnSmallSide()), await hung(hooksOnSmallSide())];
+    expect(withLips.found.down).toEqual([0, 0, -1]);
+    expect((await withLips.session.removeMount({ plane: BACK, down: withLips.found.down }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, -1] });
+    await without.session.removeMount({ plane: BACK }, context());
+    const sides = await withLips.session.back({}, context());
+    expect(sides).toEqual(await without.session.back({}, context()));
+    for (const { plane } of sides.candidates) expect(await withLips.session.up({ plane }, context())).toEqual(await without.session.up({ plane }, context()));
+    expect(await ups(withLips.session, BACK)).toEqual([UP, RIGHT, LEFT, DOWN]);
     expect(liveHandles()).toBe(0);
   });
 });

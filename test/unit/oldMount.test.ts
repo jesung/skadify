@@ -541,6 +541,37 @@ describe('app/oldMount: Remove them', () => {
     expect(later.store.get().restore ?? null).toBeNull();
   });
 
+  it('Remove them sends the found lips with a cut at the found wall, and nothing with any other cut', async () => {
+    const part = model();
+    const find = (down: Vec3 | null, at: MarkedSurface = A): FoundMount => ({ surface: at, tier: 'sure', confidence: 0.9, matched: 4, others: 0, down });
+    /** What "Remove them" sends with `found` in the store, the card on Surface A or on the chip `chip`. */
+    const sent = async (found: AppState['found'], chip?: number): Promise<unknown> => {
+      const s = await opened(undefined, undefined, analysed({ model: part, ...(found === undefined ? {} : { found }) }));
+      if (chip !== undefined) {
+        s.card.select(chip);
+        await flush();
+        s.client.last('build.removal').resolve(previewOf(([A, B, C][chip] as MarkedSurface).plane));
+        await flush();
+      }
+      void s.card.remove();
+      await flush();
+      return s.client.last('session.removeMount').args;
+    };
+    // The card on the found wall: the plane is the card's own, the lips the find's.
+    expect(await sent({ model: part, mount: find([0, 0, -1]) })).toStrictEqual({ plane: A.plane, down: [0, 0, -1] });
+    // The found wall as the scan fitted it, within the list's tolerance of the row.
+    expect(await sent({ model: part, mount: find([0, 0, -1], { ...A, plane: { n: A.plane.n, d: A.plane.d + 0.04 } }) })).toStrictEqual({ plane: A.plane, down: [0, 0, -1] });
+    // On another chip the found lips did not stand on the cut: nothing of them is sent, not even a key.
+    expect(await sent({ model: part, mount: find([0, 0, -1]) }, 1)).toStrictEqual({ plane: B.plane });
+    expect(await sent({ model: part, mount: find([0, 0, -1]) }, 2)).toStrictEqual({ plane: C.plane });
+    // Lips that say no way, a find of another part, nothing found, and a scan that has not ended.
+    expect(await sent({ model: part, mount: find(null) })).toStrictEqual({ plane: A.plane });
+    expect(await sent({ model: model(), mount: find([0, 0, -1]) })).toStrictEqual({ plane: A.plane });
+    expect(await sent({ model: part, mount: null })).toStrictEqual({ plane: A.plane });
+    expect(await sent(null)).toStrictEqual({ plane: A.plane });
+    expect(await sent(undefined)).toStrictEqual({ plane: A.plane });
+  });
+
   it('remove sends nothing it should not', async () => {
     // No card.
     const none = setup();
@@ -917,7 +948,7 @@ describe('app/oldMount: the card opened on the surface skadify found', () => {
 
   it('the extra chip is named for who chose it: skadify’s find, then the user’s own click', async () => {
     const off: MarkedSurface = { plane: { n: [1, 0, 0], d: 50 }, area: 1800, depth: 10 };
-    const found: FoundMount = { surface: off, tier: 'sure', confidence: 0.9, matched: 4, others: 0 };
+    const found: FoundMount = { surface: off, tier: 'sure', confidence: 0.9, matched: 4, others: 0, down: null };
     const s = await openedOn(off, [A]);
     s.client.last('build.removal').resolve(previewOf(off.plane));
     await flush();
@@ -949,7 +980,7 @@ describe('ui/steps/OldMount: the seat card’s line about connectors skadify fou
   });
 
   const WALL: MarkedSurface = surface(10);
-  const find = (tier: FoundMount['tier']): FoundMount => ({ surface: WALL, tier, confidence: tier === 'sure' ? 0.9 : 0.6, matched: tier === 'sure' ? 4 : 2, others: 0 });
+  const find = (tier: FoundMount['tier']): FoundMount => ({ surface: WALL, tier, confidence: tier === 'sure' ? 0.9 : 0.6, matched: tier === 'sure' ? 4 : 2, others: 0, down: null });
   /** Hangs, the side answered: the seat card as "Here’s how it will hang". */
   const hangs = (over: Partial<AppState> = {}): AppState => analysed({ flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null }, ...over });
   /** `state` with the scan of its model ended as `mount`. */
@@ -1150,7 +1181,7 @@ describe('ui/steps/OldMount: the wait for the scan, and the card a sure find bri
   afterEach(() => void vi.useRealTimers());
 
   const WALL: MarkedSurface = surface(10);
-  const find = (tier: FoundMount['tier']): FoundMount => ({ surface: WALL, tier, confidence: tier === 'sure' ? 0.9 : 0.6, matched: tier === 'sure' ? 4 : 2, others: 0 });
+  const find = (tier: FoundMount['tier']): FoundMount => ({ surface: WALL, tier, confidence: tier === 'sure' ? 0.9 : 0.6, matched: tier === 'sure' ? 4 : 2, others: 0, down: null });
   const hangs = (over: Partial<AppState> = {}): AppState => analysed({ flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null }, ...over });
   const NO_LAYOUT: SuggestResult = { connectorId: 'skadis.hook', attach: 'fused', suggestions: [], failure: null };
   /** The seat card's example answered, with no layout: nothing to preview, and the scan may be asked. */
@@ -1386,7 +1417,7 @@ describe('ui/Guided: the seat card waits for the scan of the part shown (§8.4)'
     };
     return { ...s, page, part: s.store.get().model as ModelData };
   }
-  const SURE: FoundMount = { surface: surface(10), tier: 'sure', confidence: 0.9, matched: 4, others: 0 };
+  const SURE: FoundMount = { surface: surface(10), tier: 'sure', confidence: 0.9, matched: 4, others: 0, down: null };
 
   const SPINNER = '<span class="g-spinner" aria-hidden="true"></span>';
   /** The wait card that holds the seat card: "Working…", the chunk's wait in its bar, no Cancel and no Back. */

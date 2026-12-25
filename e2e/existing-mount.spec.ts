@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { NO_PACE } from '../src/geom/pace.ts';
 import { LIMITS } from '../src/io/limits.ts';
 import { parse3mf } from '../src/io/threemf/read.ts';
-import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, objFile, scaled, slab, solidOf, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withStackedTabs, withThirdPartyPegs } from '../test/fixtures/gen.ts';
+import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, solidOf, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withStackedTabs, withThirdPartyPegs } from '../test/fixtures/gen.ts';
 import { answerUse, built, cardReady, dropFile, dropTo, found, foundCard, holdableWorker, inDrawer, keepThem, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, seated, showFound, toDownload, viewerReady } from './helpers.ts';
 
 type File = { name: string; bytes: Uint8Array };
@@ -1217,6 +1217,30 @@ test('after Remove them the cut side is on the board and the card says why; when
   expect(own.selected).toEqual(['side-option-0']);
   expect(own.reason).toMatch(/^Suggested: /);
   expect(own.reason).not.toBe(CUT_REASON);
+});
+
+/** The height (model Z, mm) of the example's centre. */
+const exampleZ = async (page: Page): Promise<number> => Number(((await canvasOf(page).getAttribute('data-example-at')) ?? '').split(',')[2]);
+
+test('after Remove them a part hooked upside down in its file is shown the way its old hooks held it', async ({ page }) => {
+  test.setTimeout(120_000);
+  const canvas = canvasOf(page);
+  // The shelf of the journey above with its lips standing above their stems: on its board it hung the file's −Z up.
+  await dropped(page, { name: 'risen.stl', bytes: binaryStl(hooksRisen()) }, 'found');
+  await found(page, 'sure');
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+  await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 10 mm.');
+  await removed(page);
+  // The seat card is the one any removal brings: the side the hooks stood on, in the same words.
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  // The example hooks go at the top of the part as it hangs. That top is the file's −Z, where the old lips' top was:
+  // their centre is below the part's middle in the file, and above it the file's way up.
+  expect(await exampleZ(page)).toBeLessThan(0);
 });
 
 test('a sure find on a part no hook fits: the card that asks for another side has the line, its link and the bar’s; a click picks a side @phone', async ({ page }, info) => {

@@ -300,7 +300,8 @@ export function Guided({
     body = (
       <Card
         title={fixing ? G.G_FIX_TITLE : G.G_SEAT_TITLE}
-        // A side that is first because old connectors were cut off it is claimed as a side only, not as a way up (§6.6).
+        // A side that is first because old connectors were cut off it is claimed as a side only: its way up may be the
+        // removed lips' (§6.7), which the card does not say.
         help={none ? G.G_SEAT_NO_HOOKS : fixing ? G.G_FIX_HELP : !suggested ? G.G_SEAT_CHOSEN : back.candidates[0]?.cut !== undefined ? G.G_SEAT_CUT : G.seatHelp(sideReason(back.candidates, slotBoard(state.choice.system)))}
         testId="g-seat"
         // Two lines, both the chunk's (§8.4): what skadify took off the part, said where the part is shown again (owner

@@ -130,6 +130,9 @@ export interface FoundMount {
   matched: number;
   /** Other pieces standing on the same wall. A cut there takes them too. */
   others: number;
+  /** The way down on the board as the matched pieces' lips hang: unit, in M, in `surface.plane`. Null when no
+   *  matched piece has a lip to one side, or when two of them disagree. Always null on a `maybe` find. */
+  down: Vec3 | null;
 }
 
 /** One Multiconnect slot found cut into a wall (§8.1). */
@@ -240,7 +243,7 @@ export interface GeomOps {
   /** What a cut at `plane` would take off the included bodies, or why it is refused (§8.3). Changes nothing. */
   'build.removal': (a: { plane: Plane }) => RemovalPreview;
   /** Cuts off what stands past `plane` and replaces the session's model with the result (§8.3). */
-  'session.removeMount': (a: { plane: Plane }) => ModelData;
+  'session.removeMount': (a: { plane: Plane; down?: Vec3 | null }) => ModelData;
   'probe.network': (a: Record<string, never>) => { fetchBlocked: boolean };
   'smoke.manifold': (a: Record<string, never>) => { volume: number };
 }

@@ -726,19 +726,22 @@ export interface HookShape {
   reach?: number;
   lip?: number;
   hang?: number;
+  /** The lip stands `hang` above the stem instead of hanging below it. */
+  rise?: boolean;
 }
 
 /**
  * One closed hook on the wall y = −10: a stem x ∈ [x0, x1], z ∈ [z0, z0 + stem] reaching `reach` (10) past the wall,
  * and at its tip a lip `lip` (4) thick hanging `hang` (8) below the stem: an L seen along X. 12 vertices, 20
- * triangles, none folded. With `hang` 0 it is a plain peg (the lip's faces have no area then).
+ * triangles, none folded. With `hang` 0 it is a plain peg (the lip's faces have no area then). With `rise` it is the
+ * same hook mirrored about the middle of its stem: the lip stands above.
  */
-export function lippedHook({ x0, x1, z0, stem, reach = 10, lip = 4, hang = 8 }: HookShape): TriMesh {
+export function lippedHook({ x0, x1, z0, stem, reach = 10, lip = 4, hang = 8, rise = false }: HookShape): TriMesh {
   const [z1, zl, tip] = [z0 + stem, z0 - hang, -10 - reach];
   const profile: [z: number, y: number][] = [[zl, tip], [zl, tip + lip], [z0, tip + lip], [z0, -10], [z1, -10], [z1, tip]];
   const face = [[0, 1, 2], [0, 2, 5], [2, 3, 4], [2, 4, 5]] as const;
   const n = profile.length;
-  const positions = [x1, x0].flatMap((x) => profile.flatMap(([z, y]) => [x, y, z]));
+  const positions = (rise ? [x0, x1] : [x1, x0]).flatMap((x) => profile.flatMap(([z, y]) => [x, y, rise ? 2 * z0 + stem - z : z]));
   const indices: number[] = [];
   for (const [a, b, c] of face) indices.push(a, b, c, n + a, n + c, n + b);
   for (let i = 0; i < n; i++) {
@@ -888,6 +891,14 @@ export const hooksOnThinSide = (): TriMesh => withLippedHooks(hookPair(-2, { ste
  *  standing up (Z up) and none lying down, which is how a click on one leaves it: a pick keeps the way up. With the
  *  hooks cut off the back takes three. */
 export const hooksNoSeat = (): TriMesh => join(withLippedHooks(hookPair(10), 0, [[-50, -10, -30], [50, 0, 30]]), shells([[[-3, 0, -3], [3, 25, 3]]]));
+
+/** `slab` with two lipped hooks 80 apart whose lips point opposite ways, one hanging below its stem and one standing
+ *  above it: hooks that cannot hang. They are found; their lips say no way down. */
+export const hooksOpposed = (): TriMesh => withLippedHooks([{ ...about(-40, 4.6), z0: 14, stem: 6.3 }, { ...about(40, 4.6), z0: 14, stem: 6.3, rise: true }]);
+
+/** `hooksOnSmallSide` hooked upside down against its file: both lips stand above their stems (to z 18.3 on a wall to
+ *  20), so the way down on the board is the file's +Z. */
+export const hooksRisen = (): TriMesh => withLippedHooks(hookPair(4).map((h) => ({ ...h, rise: true })), 0, [[-50, -10, -20], [50, 70, 20]]);
 
 /**
  * `slab` (as a shell) and a closed ridge through its −Y face as a shell of its own: a prism along Z, 20 long, with a

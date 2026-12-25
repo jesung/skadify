@@ -48,7 +48,8 @@ export interface Wall {
   area: number;
 }
 
-/** What is measured of a piece (§8.1 step 4), in mm and in the wall's plane (`planeAxes`). No up direction is used. */
+/** What is measured of a piece (§8.1 step 4), in mm and in the wall's plane (`planeAxes`). No up direction is used to
+ *  measure; `sense` is what a lip says of one. */
 export interface Measures {
   /** The narrowest width of the silhouette: the section at DETECT_NECK of the depth and every corner above it. */
   width: number;
@@ -64,6 +65,10 @@ export interface Measures {
    *  along the long axis: a hook's lip hangs to one side, a T's head stands half to each. 0 where `head` is the
    *  section's own length. */
   hang: number;
+  /** The end the longest section overhangs, as a unit direction along the long axis in the wall's plane: the side a
+   *  lip hangs to. [0, 0] where no section was cut higher up, and where the section reaches past both ends alike,
+   *  within DETECT_LIP: a T's head says no side. Read only of a piece with a lip (`hasLip`). */
+  sense: Vec2;
   /** The narrow axis, unit: the lattice's x when this piece is the anchor. */
   axis: Vec2;
   /** Where the lattice fit places the piece: the middle of its width and, along the long axis, of its section. */
@@ -141,6 +146,21 @@ export function slotLike({ depth, measures: m }: Piece): boolean {
 
 /** §8.1 step 5: the piece is longer higher up than at its section by DETECT_LIP or more. */
 export const hasLip = (m: Measures): boolean => lipOf(m) >= DETECT_LIP - DETECT_SLACK;
+
+/** The way the lips of `pieces` hang, in the plane's coordinates, unit: the mean `sense` of those that have a lip
+ *  (`hasLip`) and a side. Null when none has, or when any of them has no positive dot with the first. */
+export function lipsDown(pieces: readonly Measures[]): Vec2 | null {
+  const voters = pieces.filter((m) => hasLip(m) && (m.sense[0] !== 0 || m.sense[1] !== 0));
+  const first = voters[0];
+  if (!first) return null;
+  let [x, y] = [0, 0];
+  for (const { sense } of voters) {
+    if (sense[0] * first.sense[0] + sense[1] * first.sense[1] <= 0) return null;
+    [x, y] = [x + sense[0], y + sense[1]];
+  }
+  const len = Math.hypot(x, y);
+  return [x / len + 0, y / len + 0];
+}
 
 /**
  * §8.1 step 7, the evidence table: what a set of `matched` slot-like pieces on one lattice is worth. A fixed table,
@@ -254,7 +274,7 @@ function measure(silhouette: number[], sectionPts: number): Measures | null {
     [s0, s1] = [Math.min(s0, along), Math.max(s1, along)];
   }
   const [across, along] = [(n0 + n1) / 2, (s0 + s1) / 2];
-  return { width, neck: s1 - s0, length: l1 - l0, head: s1 - s0, hang: 0, axis: [nx + 0, ny + 0], at: [across * nx + along * lx, across * ny + along * ly] };
+  return { width, neck: s1 - s0, length: l1 - l0, head: s1 - s0, hang: 0, sense: [0, 0], axis: [nx + 0, ny + 0], at: [across * nx + along * lx, across * ny + along * ly] };
 }
 
 /**
@@ -463,11 +483,16 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
         if (along < of[0]) of[0] = along;
         if (along > of[1]) of[1] = along;
       }
-      // The longest of them, and how far it reaches past an end of the section, whose middle along the axis is `at`'s.
+      // The longest of them, how far it reaches past an end of the section, whose middle along the axis is `at`'s, and
+      // which end: a side is said only when it reaches DETECT_LIP further past one end than past the other.
       const mid = measures.at[0] * lx + measures.at[1] * ly;
       const [n0, n1] = [mid - measures.neck / 2, mid + measures.neck / 2];
       measures.head = 0;
-      for (const [s0, s1] of span) if (s1 - s0 > measures.head) [measures.head, measures.hang] = [s1 - s0, Math.max(0, n0 - s0, s1 - n1)];
+      for (const [s0, s1] of span) if (s1 - s0 > measures.head) {
+        const [lo, hi] = [n0 - s0, s1 - n1];
+        const to = Math.abs(lo - hi) < DETECT_LIP - DETECT_SLACK ? 0 : lo > hi ? -1 : 1;
+        [measures.head, measures.hang, measures.sense] = [s1 - s0, Math.max(0, lo, hi), [to * lx + 0, to * ly + 0]];
+      }
     }
     pieces.push({ tris, depth, volume, measures });
   }
@@ -675,12 +700,13 @@ export async function detectMounts(
   progress?: (frac: number) => void,
   basis?: WallBasis,
 ): Promise<FoundMount | null> {
-  let best: (Omit<FoundMount, 'surface'> & { wall: Wall }) | null = null;
+  let best: (Omit<FoundMount, 'surface' | 'down'> & { wall: Wall; lips: Vec2 | null }) | null = null;
   const scan = await scanWalls(mesh, tris, pace, progress, basis);
   const scanned = SCAN_SHARE.passes + SCAN_SHARE.walls;
   for (const [k, { wall, pieces }] of scan.entries()) {
     await pace();
-    const seats = pieces.filter(slotLike).map(({ measures }): Seat => ({ axis: (measures as Measures).axis, at: (measures as Measures).at, lip: hasLip(measures as Measures) }));
+    const slots = pieces.filter(slotLike);
+    const seats = slots.map(({ measures }): Seat => ({ axis: (measures as Measures).axis, at: (measures as Measures).at, lip: hasLip(measures as Measures) }));
     if (seats.length > DETECT_MAX_PIECES) continue;
     // The fit's share: the walls fitted and, of this one, the pairs of seats tried over all its pairs.
     const pairs = seats.length * seats.length;
@@ -688,11 +714,12 @@ export async function detectMounts(
     const fit = await latticeFit(seats, lattice, fitPace);
     const rated = fit && confidenceOf(fit.members.length, fit.lip, fit.spread);
     if (!fit || !rated) continue;
-    const found = { ...rated, matched: fit.members.length, others: pieces.length - fit.members.length, wall };
+    const lips = lipsDown(fit.members.map((m) => slots[m]?.measures as Measures));
+    const found = { ...rated, matched: fit.members.length, others: pieces.length - fit.members.length, wall, lips };
     if (!best || ahead(found, best)) best = found;
   }
   if (!best) return null;
-  const { wall, ...rest } = best;
+  const { wall, lips, ...rest } = best;
   // The surface's three shares, by pace points, in `surfaceAt`'s order: it paces once per PACE_EVERY of the mesh's
   // triangles three times and of its vertices once (the normals and the vertex stars), of the mesh's triangles once
   // more (the edge neighbours), and of the included triangles twice (the wall). Its walk over the wall and its pass
@@ -707,5 +734,17 @@ export async function detectMounts(
         progress(scanned + SCAN_SHARE.fit + (SCAN_SHARE.stars * stars) / (3 * all + points) + (SCAN_SHARE.neighbours * neighbours) / all + (SCAN_SHARE.wall * wall) / (2 * own));
       });
   const surface = await surfaceAt(mesh, tris, wall.tri, surfacePace);
-  return surface && { surface, ...rest };
+  if (!surface) return null;
+  // The lips' way in M: out of the wall's plane coordinates, and into the plane the answer carries.
+  let down: Vec3 | null = null;
+  if (lips) {
+    const [u, v] = planeAxes(wall.n);
+    const w: Vec3 = [lips[0] * u[0] + lips[1] * v[0], lips[0] * u[1] + lips[1] * v[1], lips[0] * u[2] + lips[1] * v[2]];
+    const { n } = surface.plane;
+    const k = w[0] * n[0] + w[1] * n[1] + w[2] * n[2];
+    const p: Vec3 = [w[0] - k * n[0], w[1] - k * n[1], w[2] - k * n[2]];
+    const len = Math.hypot(...p);
+    down = [p[0] / len + 0, p[1] / len + 0, p[2] / len + 0];
+  }
+  return { surface, ...rest, down };
 }
