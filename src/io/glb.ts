@@ -4,7 +4,11 @@
 // Sparse accessors are read in place. Triangles and vertices are counted, every copy included, and
 // the load's memory estimated (io/memory.ts) before any output array exists. Only the file's own
 // BIN chunk is read: a buffer with a `uri` is refused, never fetched. Materials, skins, morph
-// targets and animations are not applied.
+// targets and animations are not applied. What is left out or not applied is returned as notes
+// (io/notes.ts): points and lines, strips and fans too short for a triangle, another scene with
+// objects, a rig, shape keys that are switched on, animation of a body and extensions not read.
+// Every look the notes take at the JSON is soft: a value that is not as expected counts as absent
+// and nothing is refused for it.
 import { det3, fromBasis, multiply, transformPoints } from '../geom/mat4';
 import { PACE_EVERY, type Pace } from '../geom/pace';
 import type { Body, Mat4, Vec3 } from '../geom/types';
@@ -12,6 +16,7 @@ import { AppError } from '../rpc/protocol';
 import { dropTriangles, matchesAt, MAX_BODIES, meshWithBodies, newBody, parseFailed, textOf, tooLarge, type ParseResult } from './common';
 import type { MemoryRule } from './limits';
 import { MEMORY, refuseOverMemory } from './memory';
+import { UnreadNames, type ImportNote } from './notes';
 
 const HEADER_BYTES = 12;
 const CHUNK_HEADER_BYTES = 8;
@@ -22,6 +27,8 @@ const MAX_JSON_BYTES = 64_000_000;
 const DRACO = 'KHR_draco_mesh_compression';
 const INSTANCING = 'EXT_mesh_gpu_instancing';
 const MESHOPT = 'EXT_meshopt_compression';
+/** The extensions that get no note: the two that are read, and the two refused in their own words where they matter. */
+const KNOWN_EXTENSIONS: readonly string[] = ['KHR_mesh_quantization', INSTANCING, DRACO, MESHOPT];
 // Accessor component types.
 const BYTE = 5120;
 const UBYTE = 5121;
@@ -38,6 +45,7 @@ const ROTATION_TYPES: readonly number[] = [FLOAT, BYTE, SHORT];
 const COMPONENTS: Readonly<Record<string, number>> = { SCALAR: 1, VEC3: 3, VEC4: 4 };
 /** The largest `byteStride` glTF allows. */
 const MAX_STRIDE = 252;
+const POINTS = 0;
 const TRIANGLES = 4;
 const TRIANGLE_STRIP = 5;
 const TRIANGLE_FAN = 6;
@@ -92,6 +100,10 @@ interface MeshPlan {
   primitives: Primitive[];
   vertices: number;
   triangles: number;
+  /** A kept primitive has a morph target that moves points. */
+  morphs: boolean;
+  /** With `morphs`: one of the mesh's own `weights` is a number other than 0. */
+  weighted: boolean;
 }
 
 interface Instance {
@@ -134,6 +146,36 @@ function numbersOf(value: unknown, length: number): number[] | undefined {
     if (typeof item !== 'number') throw parseFailed();
   }
   return list as number[];
+}
+
+/**
+ * `(work++ & PACE_MASK) === 0` is the house idiom's pace point. The notes' loops are over what a
+ * file can hold tens of millions of, so they go by index with this mask: `for…of` there costs more
+ * than the file's own `JSON.parse`.
+ */
+const PACE_MASK = PACE_EVERY - 1;
+
+/** For the notes: the value when it is an object, else null. Never refuses. */
+function soft(value: unknown): Json | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : null;
+}
+
+/** For the notes: whether the value is a whole number from 0 below `below`. */
+function whole(value: unknown, below: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < below;
+}
+
+/** Whether morph weights are switched on: an array holding a number other than 0. */
+async function switchedOn(weights: unknown, pace: Pace): Promise<boolean> {
+  if (!Array.isArray(weights)) return false;
+  const list = weights as unknown[];
+  // By index, the faster loop: a file can hold tens of millions of weights.
+  for (let work = 0; work < list.length; ) {
+    if ((work & PACE_MASK) === 0) await pace();
+    const weight = list[work++];
+    if (typeof weight === 'number' && weight !== 0) return true;
+  }
+  return false;
 }
 
 function hasExtension(owner: Json, name: string): boolean {
@@ -244,6 +286,11 @@ class Gltf {
   private readonly binLength: number;
   private readonly positionViews = new Map<number, View>();
   private readonly plans = new Map<number, MeshPlan>();
+  /** For the notes, of the meshes planned so far: primitives of points and of lines that have a POSITION. */
+  points = false;
+  lines = false;
+  /** Strips and fans of one or two corners. */
+  shortStrips = 0;
 
   constructor(root: Json, binStart: number, binLength: number) {
     this.nodes = arrayOf(root['nodes']);
@@ -323,6 +370,11 @@ class Gltf {
     return integerOf(objectOf(this.accessors[integerOf(index, this.accessors.length)])['count']);
   }
 
+  /** For the notes: whether the value names a mesh. */
+  isMesh(value: unknown): boolean {
+    return whole(value, this.meshes.length);
+  }
+
   /** The mesh's plan, made on its first use: every node instancing it shares the work. */
   async plan(index: unknown, pace: Pace): Promise<MeshPlan> {
     const meshIndex = integerOf(index, this.meshes.length);
@@ -330,7 +382,7 @@ class Gltf {
     if (known) return known;
     const mesh = objectOf(this.meshes[meshIndex]);
     if (!Array.isArray(mesh['primitives'])) throw parseFailed();
-    const plan: MeshPlan = { name: mesh['name'], positions: [], primitives: [], vertices: 0, triangles: 0 };
+    const plan: MeshPlan = { name: mesh['name'], positions: [], primitives: [], vertices: 0, triangles: 0, morphs: false, weighted: false };
     const slots = new Map<number, number>(); // POSITION accessor → its place in plan.positions
     let work = 0;
     for (const item of mesh['primitives'] as unknown[]) {
@@ -338,8 +390,13 @@ class Gltf {
       const primitive = objectOf(item);
       const mode = primitive['mode'] === undefined ? TRIANGLES : integerOf(primitive['mode'], TRIANGLE_FAN + 1);
       const attributes = objectOf(primitive['attributes']);
-      // Points and lines, and a primitive without positions, have no triangles.
-      if (mode < TRIANGLES || attributes['POSITION'] === undefined) continue;
+      // Points and lines, and a primitive without positions, have no triangles. Their accessors are not looked at.
+      if (attributes['POSITION'] === undefined) continue;
+      if (mode < TRIANGLES) {
+        if (mode === POINTS) this.points = true;
+        else this.lines = true;
+        continue;
+      }
       const draco = hasExtension(primitive, DRACO);
       const accessor = integerOf(attributes['POSITION'], this.accessors.length);
       let position = this.positionViews.get(accessor);
@@ -351,7 +408,20 @@ class Gltf {
       const corners = indices ? indices.count : position.count;
       if (mode === TRIANGLES && corners % 3 !== 0) throw parseFailed();
       const triangles = mode === TRIANGLES ? corners / 3 : Math.max(0, corners - 2);
-      if (triangles === 0) continue;
+      if (triangles === 0) {
+        // A strip or a fan of one or two corners (a list has none here).
+        if (corners > 0) this.shortStrips++;
+        continue;
+      }
+      const targets: unknown = primitive['targets'];
+      if (!plan.morphs && Array.isArray(targets)) {
+        for (let t = 0; t < targets.length; t++) {
+          if ((work++ & PACE_MASK) === 0) await pace();
+          if (soft(targets[t])?.['POSITION'] === undefined) continue;
+          plan.morphs = true;
+          break;
+        }
+      }
       let slot = slots.get(accessor);
       if (slot === undefined) {
         slot = plan.positions.length;
@@ -362,6 +432,7 @@ class Gltf {
       plan.primitives.push({ mode, slot, indices, triangles });
       plan.triangles += triangles;
     }
+    if (plan.morphs) plan.weighted = await switchedOn(mesh['weights'], pace);
     this.plans.set(meshIndex, plan);
     return plan;
   }
@@ -455,6 +526,78 @@ function copiesOf(node: Json, gltf: Gltf): Copies | null {
   return copies;
 }
 
+/**
+ * The extensions the file uses or requires that are neither read nor passed over, as a note. Paced
+ * every `PACE_EVERY` entries, and those taken in one go: a list can hold tens of millions.
+ */
+async function unreadExtensions(root: Json, pace: Pace): Promise<ImportNote | null> {
+  const unread = new UnreadNames(KNOWN_EXTENSIONS);
+  for (const list of [root['extensionsUsed'], root['extensionsRequired']]) {
+    if (!Array.isArray(list)) continue;
+    for (let from = 0; from < list.length; from += PACE_EVERY) {
+      await pace();
+      if (unread.take(list, from, Math.min(list.length, from + PACE_EVERY))) return unread.note();
+    }
+  }
+  return unread.note();
+}
+
+/** One byte a node, 1 where an animation channel targets it; null when no channel names a node. */
+async function animatedNodes(root: Json, nodeCount: number, pace: Pace): Promise<Uint8Array | null> {
+  const animations: unknown = root['animations'];
+  if (!Array.isArray(animations)) return null;
+  let marks: Uint8Array | null = null;
+  let work = 0;
+  for (let a = 0; a < animations.length; a++) {
+    if ((work++ & PACE_MASK) === 0) await pace();
+    const channels = soft(animations[a])?.['channels'];
+    if (!Array.isArray(channels)) continue;
+    for (let c = 0; c < channels.length; c++) {
+      if ((work++ & PACE_MASK) === 0) await pace();
+      const node = soft(soft(channels[c])?.['target'])?.['node'];
+      if (!whole(node, nodeCount)) continue;
+      marks ??= new Uint8Array(nodeCount);
+      marks[node] = 1;
+    }
+  }
+  return marks;
+}
+
+/**
+ * Whether a scene other than `read` reaches a node with a mesh that the read scene did not reach.
+ * `reached` is 1 where the read scene's walk went; this walk marks 2, so a node is entered once
+ * whatever the scenes share, and stops at the first such node.
+ */
+async function otherSceneHasMesh(scenes: unknown[], read: unknown, gltf: Gltf, reached: Uint8Array, pace: Pace): Promise<boolean> {
+  const { nodes } = gltf;
+  const pending: number[] = [];
+  let work = 0;
+  for (let s = 0; s < scenes.length; s++) {
+    if ((work++ & PACE_MASK) === 0) await pace();
+    if (s === read) continue;
+    // The scene's roots, then the children of each node entered: one that names no node, or a node reached before, is passed over.
+    let from: unknown = soft(scenes[s])?.['nodes'];
+    for (;;) {
+      if (Array.isArray(from)) {
+        for (let i = 0; i < from.length; i++) {
+          if ((work++ & PACE_MASK) === 0) await pace();
+          const index: unknown = from[i];
+          if (!whole(index, nodes.length) || reached[index] !== 0) continue;
+          reached[index] = 2;
+          pending.push(index);
+        }
+      }
+      const index = pending.pop();
+      if (index === undefined) break;
+      if ((work++ & PACE_MASK) === 0) await pace();
+      const node = soft(nodes[index]);
+      if (node && gltf.isMesh(node['mesh'])) return true;
+      from = node?.['children'];
+    }
+  }
+  return false;
+}
+
 export async function parseGlb(
   bytes: Uint8Array,
   maxTriangles: number,
@@ -465,8 +608,12 @@ export async function parseGlb(
   const { root, binStart, binLength } = readContainer(bytes, data);
   const required = arrayOf(root['extensionsRequired']);
   if (required.includes(DRACO) || required.includes(MESHOPT)) throw compressed();
+  const extensions = await unreadExtensions(root, pace);
   const gltf = new Gltf(root, binStart, binLength);
   const { nodes } = gltf;
+  const animated = await animatedNodes(root, nodes.length, pace);
+  // What the notes say of the nodes that give a body.
+  let [rig, shapeKeys, animation] = [false, false, false];
 
   // First pass: walk the scene and count, before any output array exists. A node enters the
   // stack once (a second reach is a cycle or a shared child), so the walk ends within the node count.
@@ -474,28 +621,32 @@ export async function parseGlb(
   let [vertices, triangles] = [0, 0];
   const reached = new Uint8Array(nodes.length);
   // The pending nodes, each with its parent's world matrix: a node without a transform shares its parent's.
+  // And with whether an animation channel targets a node above it.
   const pending: number[] = [];
   const parents: Mat4[] = [];
-  const enter = (node: number, parent: Mat4): void => {
+  const moved: boolean[] = [];
+  const enter = (node: number, parent: Mat4, parentMoves: boolean): void => {
     if (reached[node] !== 0) throw parseFailed({ node });
     reached[node] = 1;
     pending.push(node);
     parents.push(parent);
+    moved.push(parentMoves);
   };
   const roots = await rootNodes(root, nodes, pace);
   // Pushed in reverse, so that nodes are visited, and bodies numbered, in the order the file lists them.
-  for (let i = roots.length - 1; i >= 0; i--) enter(roots[i] ?? 0, IDENTITY);
+  for (let i = roots.length - 1; i >= 0; i--) enter(roots[i] ?? 0, IDENTITY, false);
   let work = 0;
   for (;;) {
     const index = pending.pop();
     const parent = parents.pop();
+    const moves = moved.pop() === true || animated?.[index ?? 0] === 1;
     if (index === undefined || parent === undefined) break;
     if ((work++ & (PACE_EVERY - 1)) === 0) await pace();
     const node = objectOf(nodes[index]);
     const local = localMatrix(node);
     const world = local ? multiply(parent, local) : parent;
     const children = arrayOf(node['children']);
-    for (let i = children.length - 1; i >= 0; i--) enter(integerOf(children[i], nodes.length), world);
+    for (let i = children.length - 1; i >= 0; i--) enter(integerOf(children[i], nodes.length), world, moves);
     if (node['mesh'] === undefined) continue;
     const plan = await gltf.plan(node['mesh'], pace);
     if (plan.triangles === 0) continue;
@@ -509,10 +660,26 @@ export async function parseGlb(
     if (instances.length >= MAX_BODIES) throw tooLarge({ bodies: instances.length + 1, limit: MAX_BODIES });
     const name = [node['name'], plan.name].find((n) => typeof n === 'string' && n !== '');
     instances.push({ name: typeof name === 'string' ? name : `Body ${instances.length + 1}`, toModel: multiply(TO_MODEL, world), plan, copies });
+    // The node gives a body. Its transform above is applied as written, with a skin or without.
+    if (typeof node['skin'] === 'number') rig = true;
+    if (moves) animation = true;
+    // The node's own weights stand for the mesh's.
+    if (plan.morphs && !shapeKeys) shapeKeys = Array.isArray(node['weights']) ? await switchedOn(node['weights'], pace) : plan.weighted;
   }
 
   // With the whole file's counts: a sparse accessor's count, and a copy's, have no bytes behind them.
   refuseOverMemory(memory, bytes.length, triangles, vertices);
+
+  const notes: ImportNote[] = [];
+  if (gltf.shortStrips > 0) notes.push({ kind: 'short-faces', count: gltf.shortStrips });
+  if (gltf.lines || gltf.points) notes.push({ kind: 'lines', lines: gltf.lines, points: gltf.points });
+  // With no `scenes` every root was read; with one there is no other.
+  const scenes = root['scenes'];
+  if (Array.isArray(scenes) && scenes.length > 1 && (await otherSceneHasMesh(scenes as unknown[], root['scene'] ?? 0, gltf, reached, pace))) notes.push({ kind: 'scenes' });
+  if (rig) notes.push({ kind: 'rig' });
+  if (shapeKeys) notes.push({ kind: 'shape-keys' });
+  if (animation) notes.push({ kind: 'animation' });
+  if (extensions) notes.push(extensions);
 
   // Second pass: copy. Every range was checked against the BIN chunk when its accessor was resolved.
   const positions = new Float32Array(3 * vertices);
@@ -596,5 +763,5 @@ export async function parseGlb(
     }
   }
   const nonEmpty = bodies.filter((b) => b.triCount > 0);
-  return { mesh: meshWithBodies(positions, kept, nonEmpty), bodies: nonEmpty, declaredUnit: 'm', scaleToMm: 1000, nanDropped };
+  return { mesh: meshWithBodies(positions, kept, nonEmpty), bodies: nonEmpty, declaredUnit: 'm', scaleToMm: 1000, nanDropped, notes };
 }

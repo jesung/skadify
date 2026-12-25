@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { strFromU8, strToU8 } from 'fflate';
-import { binaryStl, garbage, inches, join, objFile, open, plyElements, plyFile, reversed, scaled, slab, soup, translated, TWO_BODIES, twoBodies, type PlyElement } from '../test/fixtures/gen.ts';
+import { binaryStl, garbage, glbOf, inches, join, objFile, open, plyElements, plyFile, reversed, scaled, slab, soup, translated, TWO_BODIES, twoBodies, type PlyElement } from '../test/fixtures/gen.ts';
 import { SETTINGS_KEY, today } from '../src/app/settings.ts';
 import { dropFile, dropTo, holdableWorker, inDrawer, openGuided, openModelDrawer, pickBoardCard, shot, viewerReady, workspace } from './helpers.ts';
 
@@ -610,6 +610,124 @@ test('the longest list a file can make here, eight lines from a PLY, is in order
   await page.getByTestId('model-primary').click();
   await modelAnswered(page);
   check();
+});
+
+// What a GLB holds that skadify leaves out or does not apply (io/glb.ts): the sentences of io/notes.ts as the page shows them.
+const N5 = 'This file has more than one scene. skadify read the one the file opens with; another scene has objects that were not read.';
+const N6 = 'This file has a rig (a skeleton that poses the model). skadify does not apply it: the part is read as it was modelled, and its size or pose may differ from what other programs show.';
+const N7 = 'This file has shape keys (morph targets) that are switched on. skadify does not apply them: the part is read in its base shape.';
+const N8 = 'This file has animation for the part. The part is read as it stands before any animation plays.';
+/** One animation with one channel, on node 0: the slab's node in `glbOf`'s document. */
+const ANIMATED = { animations: [{ samplers: [], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }] };
+
+test('a GLB with animation on the part: the Model step opens and says it is read as it stands, and Continue goes on @phone', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'animated.glb', glbOf(await slab(), ANIMATED));
+  await notesShown(page, [N8]);
+  await expect(page.getByTestId('model-type')).toHaveText('GLB');
+  await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  check();
+});
+
+test('a GLB with an animation that has no channel, or with a material extension only, goes on by itself', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  // Two sizes, so that what is read below is of the file just dropped.
+  for (const [name, root, k, size] of [
+    ['empty-animation.glb', { animations: [{}] }, 1, '100 × 20 × 60 mm'],
+    ['unlit.glb', { extensionsUsed: ['KHR_materials_unlit'] }, 0.5, '50 × 10 × 30 mm'],
+  ] as const) {
+    await dropFile(page, name, glbOf(scaled(await slab(), k), root));
+    await expect(page.getByTestId('model-size')).toHaveText(size, { timeout: 30_000 });
+    await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+    await modelAnswered(page);
+    await expect(workspace(page)).not.toHaveAttribute('data-drawer', 'model');
+    await expect(page.getByTestId('model-type')).toHaveText('GLB');
+    await expect(page.getByTestId('model-changes')).toHaveCount(0);
+  }
+  check();
+});
+
+/**
+ * The longest list one file can make: 12 lines, from a GLB. The slab inside out, without its last triangle and with
+ * its first written again (the three repair lines), a ninth vertex with no valid position and a triangle at it (N1), a
+ * strip on two indices (N2), a line and a point primitive (N4), a second scene with a second node on the mesh (N5), a
+ * skin (N6), a position target with its weight switched on (N7), a channel on the part's node (N8) and four
+ * extensions that are not read, two of 24 wide capitals and one of 40 (N9, with "and others").
+ */
+async function everyNoteGlb(): Promise<Uint8Array> {
+  const mesh = reversed(await slab());
+  const [a = 0, b = 0, c = 0] = [...mesh.indices.subarray(0, 3)];
+  const positions = Float32Array.of(...mesh.positions, Number.NaN, 0, 0);
+  const indices = Uint32Array.of(...mesh.indices.subarray(0, mesh.indices.length - 3), a, b, c, a, b, 8);
+  const attributes = { POSITION: 0 };
+  return glbOf({ positions, indices }, {
+    scenes: [{ nodes: [0] }, { nodes: [1] }],
+    nodes: [{ mesh: 0, skin: 0 }, { mesh: 0 }],
+    meshes: [{ weights: [1], primitives: [{ attributes, indices: 1, targets: [{ POSITION: 0 }] }, { attributes, indices: 2, mode: 5 }, { attributes, mode: 1 }, { attributes, mode: 0 }] }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 9, type: 'VEC3' },
+      { bufferView: 1, componentType: 5125, count: indices.length, type: 'SCALAR' },
+      { bufferView: 1, componentType: 5125, count: 2, type: 'SCALAR' },
+    ],
+    ...ANIMATED,
+    extensionsUsed: ['W'.repeat(24), 'M'.repeat(24), 'KHR_materials_unlit'],
+    extensionsRequired: ['W'.repeat(40), 'EXT_one_more'],
+  });
+}
+
+/** The 12 lines are in order, none pushes the list or the page sideways, and each can be read above Continue. */
+async function everyNoteRead(page: Page): Promise<void> {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'all.glb', await everyNoteGlb());
+  const repairs = ['A hole in the model’s surface was filled.', '11 triangles facing inward were turned to face out.', 'A triangle with no area, or repeated, was left out.'];
+  // The name of 40 has a place to break after every 12th character, which the text read here carries.
+  const wide = `${'W'.repeat(12)}\u200b${'W'.repeat(12)}\u200b${'W'.repeat(12)}\u200b${'W'.repeat(4)}`;
+  const N9 = `This file uses glTF features skadify does not read: “${'W'.repeat(24)}”, “${'M'.repeat(24)}”, “${wide}” and others. The part may differ from what other programs show.`;
+  const notes = [...repairs, N1, N2, 'This file also has lines and points, which have no surface. They were left out.', N5, N6, N7, N8, N9];
+  await notesShown(page, notes);
+  await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
+  // The unit line is the twelfth, and stands first.
+  await page.getByTestId('model-units-inch').click();
+  const list = page.getByTestId('model-changes').locator('ul');
+  await expect(list.locator('li')).toHaveText(['The file says m: its numbers are read as inch instead.', ...notes]);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  expect(await list.evaluate((el) => [el.scrollWidth <= el.clientWidth, el.clientWidth > 0])).toEqual([true, true]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // Each line, scrolled to the middle of the view (a line under the fixed bar is in the window, and is not moved by a
+  // scroll "if needed"), lies above the primary button's bar and is the element at its own middle.
+  const primary = page.locator('.step-panel-model .step-primary');
+  const lines = await list.locator('li').all();
+  expect(lines.length).toBe(12);
+  for (const line of lines) {
+    await line.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const box = await line.boundingBox();
+    const bar = await primary.boundingBox();
+    if (box === null || bar === null) throw new Error('the list or the primary button is not rendered');
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+    expect(await line.evaluate((el, at) => document.elementFromPoint(at.x, at.y) === el, { x: box.x + box.width / 2, y: box.y + box.height / 2 })).toBe(true);
+  }
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  check();
+}
+
+test('the longest list a file can make, 12 lines from a GLB, is in order, and every line can be read above Continue @phone', async ({ page }) => {
+  await everyNoteRead(page);
+});
+
+test.describe('in a window 600 px high', () => {
+  test.use({ viewport: { width: 390, height: 600 } });
+
+  test('the 12 lines of a GLB are in order, and every line can be scrolled clear of Continue @phone', async ({ page }) => {
+    await everyNoteRead(page);
+  });
 });
 
 // Kept as test.fixme (GF1 L2): at `/` a load error's banner lies under an open drawer. The banner is centred on the whole view

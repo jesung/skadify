@@ -348,6 +348,8 @@ describe('io/glb', () => {
     expect(result.bodies.map((b) => b.name)).toEqual(['Body 1', 'Body 2']);
     expect(result.mesh.positions.length).toBe(3 * 8);
     expectValid(result);
+    // The third mesh's three primitives, which give no body.
+    expect(result.notes).toEqual([{ kind: 'short-faces', count: 3 }]);
   });
 
   it('skips points and lines, and a primitive without POSITION', async () => {
@@ -360,6 +362,7 @@ describe('io/glb', () => {
     const result = await read(doc.file());
     expect([...result.mesh.indices]).toEqual([0, 1, 2]);
     expect(result.bodies.map((b) => b.name)).toEqual(['Body 1']);
+    expect(result.notes).toEqual([{ kind: 'lines', lines: true, points: true }]);
 
     const none = new Doc();
     none.node({ mesh: none.mesh(skipped) });
@@ -908,6 +911,8 @@ describe('io/glb', () => {
       const started = performance.now();
       const result = await read(doc.file());
       expect(result.bodies).toEqual([]);
+      // A primitive without POSITION has no geometry to speak of.
+      expect(result.notes).toEqual([]);
       // 9 × 10⁸ primitive visits otherwise.
       expect(performance.now() - started).toBeLessThan(20_000);
     });
@@ -973,6 +978,7 @@ describe('io/glb', () => {
       doc.json['extensions'] = { KHR_lights_punctual: { lights: [] } };
       doc.json.meshes[0]?.primitives.forEach((primitive) => (primitive['extensions'] = { KHR_materials_variants: {} }));
       expect((await read(doc.file())).mesh.indices.length).toBe(36);
+      expect((await read(doc.file())).notes).toEqual([{ kind: 'extensions', names: ['EXT_unknown'], more: false }]);
     });
   });
 
@@ -1456,6 +1462,511 @@ describe('io/glb', () => {
     ).rejects.toBe(cancelled);
   });
 
+  describe('notes', () => {
+    const notesOf = async (doc: Doc): Promise<ParseResult['notes']> => (await read(doc.file())).notes;
+    /** How many times the reader awaits the pace for the file. */
+    const paceCalls = async (bytes: Uint8Array): Promise<number> => {
+      let paced = 0;
+      await parseGlb(bytes, LIMITS.maxTriangles, async () => {
+        paced++;
+      });
+      return paced;
+    };
+    /** The rejection of a read whose pace throws on call `at` (counted from 1). */
+    const cancelledAt = async (bytes: Uint8Array, at: number): Promise<[thrown: AppError, got: unknown]> => {
+      const cancelled = new AppError('cancelled', 'Cancelled.');
+      let paced = 0;
+      const got: unknown = await parseGlb(bytes, LIMITS.maxTriangles, async () => {
+        if (++paced === at) throw cancelled;
+      }).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      return [cancelled, got];
+    };
+    /** The box with one morph target on its primitive: the box's own positions again. */
+    const morphDoc = (node: Json = {}, target: Json = { POSITION: 0 }): Doc => {
+      const doc = boxDoc(node);
+      doc.json.meshes[0]?.primitives.forEach((primitive) => (primitive['targets'] = [target]));
+      return doc;
+    };
+    const weigh = (doc: Doc, weights: unknown): Doc => {
+      const [mesh] = doc.json.meshes as Json[];
+      if (mesh) mesh['weights'] = weights;
+      return doc;
+    };
+    const channelOn = (node: unknown, path = 'translation'): Json => ({ samplers: [{ input: 99, output: 99 }], channels: [{ sampler: 0, target: { node, path } }] });
+    /** Nodes 0 to n − 1, each the child of the one before; scene 0 holds node 0. `last` is merged into the last. */
+    const chain = (doc: Doc, n: number, last: Json = {}): void => {
+      for (let i = 0; i < n; i++) doc.json.nodes.push(i < n - 1 ? { children: [i + 1] } : last);
+      doc.json.scenes[0]?.nodes.push(0);
+    };
+
+    it('gives an empty list for a file with nothing to say', async () => {
+      expect(await notesOf(boxDoc())).toEqual([]);
+      expect((await read(glbFile('{}'))).notes).toEqual([]);
+    });
+
+    it('says lines and points apart, of the meshes a node of the scene names', async () => {
+      const withModes = (modes: number[], named = true): Doc => {
+        const doc = boxDoc();
+        const mesh = doc.mesh(modes.map((mode) => ({ attributes: { POSITION: 0 }, mode })));
+        if (named) doc.node({ mesh });
+        else doc.json.nodes.push({ mesh });
+        return doc;
+      };
+      for (const mode of [1, 2, 3]) expect(await notesOf(withModes([mode])), `mode ${mode}`).toEqual([{ kind: 'lines', lines: true, points: false }]);
+      expect(await notesOf(withModes([1, 2, 3]))).toEqual([{ kind: 'lines', lines: true, points: false }]);
+      expect(await notesOf(withModes([0]))).toEqual([{ kind: 'lines', lines: false, points: true }]);
+      expect(await notesOf(withModes([0, 1]))).toEqual([{ kind: 'lines', lines: true, points: true }]);
+      // A mesh no node of the scene names is not planned, and says nothing.
+      expect(await notesOf(withModes([0, 1], false))).toEqual([]);
+      // Beside the triangles of the one mesh, the result is the box's.
+      const beside = boxDoc();
+      beside.json.meshes[0]?.primitives.push({ attributes: { POSITION: 0 }, mode: 1 }, { attributes: { POSITION: 0 }, mode: 0 });
+      const result = await read(beside.file());
+      expect(result.mesh.indices).toEqual(box().indices);
+      expect(result.notes).toEqual([{ kind: 'lines', lines: true, points: true }]);
+    });
+
+    it('counts the strips and fans of one or two corners, once a mesh', async () => {
+      const doc = boxDoc();
+      const attributes = { POSITION: 0 };
+      doc.json.meshes[0]?.primitives.push({ attributes, mode: 5, indices: doc.indices([0, 1]) }, { attributes, mode: 6, indices: doc.indices([0]) });
+      const one = await read(doc.file());
+      expect(one.mesh.indices.length).toBe(36);
+      expect(one.notes).toEqual([{ kind: 'short-faces', count: 2 }]);
+      // Instanced by a second node: the mesh is planned once.
+      doc.node({ mesh: 0 });
+      const two = await read(doc.file());
+      expect(two.mesh.indices.length).toBe(72);
+      expect(two.notes).toEqual([{ kind: 'short-faces', count: 2 }]);
+      // A strip, a fan and a list on no index have no corner to leave out.
+      const none = boxDoc();
+      const empty = none.indices([]);
+      none.json.meshes[0]?.primitives.push({ attributes, mode: 5, indices: empty }, { attributes, mode: 6, indices: empty }, { attributes, indices: empty });
+      const result = await read(none.file());
+      expect(result.mesh.indices.length).toBe(36);
+      expect(result.notes).toEqual([]);
+    });
+
+    describe('another scene', () => {
+      /** The document of 'reads the nodes of the default scene': First in scene 0, Second in scene 1, Orphan in none. */
+      const twoScenes = (): Doc => {
+        const doc = new Doc();
+        const mesh = doc.meshOf(box());
+        doc.node({ mesh, name: 'First' });
+        doc.json.nodes.push({ mesh, name: 'Second' }, { mesh, name: 'Orphan' });
+        doc.json.scenes.push({ nodes: [1] });
+        return doc;
+      };
+
+      it('says a scene that is not read and reaches a node with a mesh the read scene does not', async () => {
+        const doc = twoScenes();
+        const first = await read(doc.file());
+        expect(first.bodies.map((b) => b.name)).toEqual(['First']);
+        expect(first.notes).toEqual([{ kind: 'scenes' }]);
+        doc.json['scene'] = 1;
+        const second = await read(doc.file());
+        expect(second.bodies.map((b) => b.name)).toEqual(['Second']);
+        expect(second.notes).toEqual([{ kind: 'scenes' }]);
+        // With no default scene named, the first is read.
+        delete doc.json['scene'];
+        expect(await notesOf(doc)).toEqual([{ kind: 'scenes' }]);
+        // Under a node with no mesh, and whatever the mesh holds.
+        const under = twoScenes();
+        under.json.nodes.push({ children: [1] }, { mesh: under.mesh([]) });
+        under.json.scenes[1] = { nodes: [3] };
+        expect(await notesOf(under)).toEqual([{ kind: 'scenes' }]);
+        under.json.scenes[1] = { nodes: [4] };
+        expect(await notesOf(under)).toEqual([{ kind: 'scenes' }]);
+        // In a third scene, after one that has nothing.
+        under.json.scenes[1] = { nodes: [] };
+        under.json.scenes.push({ nodes: [1] });
+        expect(await notesOf(under)).toEqual([{ kind: 'scenes' }]);
+      });
+
+      it.each<[string, (doc: Doc) => void]>([
+        ['shows the read scene\'s node again', (doc) => (doc.json.scenes[1] = { nodes: [0] })],
+        ['is empty', (doc) => (doc.json.scenes[1] = { nodes: [] })],
+        ['has no nodes', (doc) => (doc.json.scenes as unknown[])[1] = {}],
+        ['holds a node with no mesh', (doc) => (doc.json.nodes.push({ name: 'Empty' }), (doc.json.scenes[1] = { nodes: [3] }))],
+        ['holds a node whose mesh is no mesh', (doc) => (doc.json.nodes.push({ mesh: 99 }, { mesh: 'x' }, { mesh: null }, { mesh: 0.5 }), (doc.json.scenes[1] = { nodes: [3, 4, 5, 6] }))],
+        ['has a root out of range', (doc) => (doc.json.scenes[1] = { nodes: [99, -1, 1.5, '1', null] as number[] })],
+        ['is a number', (doc) => ((doc.json.scenes as unknown[])[1] = 5)],
+        ['has nodes that are no array', (doc) => ((doc.json.scenes as unknown[])[1] = { nodes: 1 })],
+        ['has children that loop', (doc) => (doc.json.nodes.push({ children: [4] }, { children: [3, 4, 0, 99, 'x'] }), (doc.json.scenes[1] = { nodes: [3, 3] }))],
+        ['has a node that is no object', (doc) => ((doc.json.nodes as unknown[]).push(5, null, [1]), (doc.json.scenes[1] = { nodes: [3, 4, 5] }))],
+      ])('says nothing when the other scene %s, and the load is the one-scene file\'s', async (_, change) => {
+        const one = twoScenes();
+        one.json.scenes.splice(1);
+        const expected = await read(one.file());
+        const doc = twoScenes();
+        change(doc);
+        const result = await read(doc.file());
+        expect(result.notes).toEqual([]);
+        expect(result.bodies).toEqual(expected.bodies);
+        expect(result.mesh).toEqual(expected.mesh);
+      });
+
+      it('walks no scene when the file has none: every root is read', async () => {
+        const doc = twoScenes();
+        delete (doc.json as Json)['scenes'];
+        delete doc.json['scene'];
+        const result = await read(doc.file());
+        expect(result.bodies.map((b) => b.name)).toEqual(['First', 'Second', 'Orphan']);
+        expect(result.notes).toEqual([]);
+      });
+    });
+
+    it('says a rig on a node that gives a body, and applies the node\'s transform as without it', async () => {
+      const plain = await read(boxDoc({ translation: [1, 0, 0] }).file());
+      const rigged = await read(boxDoc({ translation: [1, 0, 0], skin: 0 }).file());
+      expect(rigged.notes).toEqual([{ kind: 'rig' }]);
+      expect(rigged.mesh).toEqual(plain.mesh);
+      expect(boundsOf(rigged.mesh).min[0]).toBe(0);
+      // No `skins` stands behind it, and nothing is asked of it.
+      expect(await notesOf(boxDoc({ skin: 99 }))).toEqual([{ kind: 'rig' }]);
+      for (const skin of ['x', null, [0], {}]) expect(await notesOf(boxDoc({ skin })), JSON.stringify(skin)).toEqual([]);
+      // A skinned node that gives no body: a mesh with no triangle, and instancing that asks for no copy.
+      const doc = boxDoc();
+      doc.node({ mesh: doc.mesh([]), skin: 0 });
+      doc.node({ mesh: 0, skin: 0, ...instanced({ TRANSLATION: doc.attribute([], 'VEC3') }) });
+      doc.node({ skin: 0 });
+      const result = await read(doc.file());
+      expect(result.bodies.length).toBe(1);
+      expect(result.notes).toEqual([]);
+    });
+
+    it('says shape keys when a target moves points and a weight is switched on', async () => {
+      expect(await notesOf(weigh(morphDoc(), [0]))).toEqual([]);
+      expect(await notesOf(morphDoc())).toEqual([]);
+      expect(await notesOf(weigh(morphDoc(), [1]))).toEqual([{ kind: 'shape-keys' }]);
+      // The node's own weights stand for the mesh's.
+      expect(await notesOf(weigh(morphDoc({ weights: [0] }), [1]))).toEqual([]);
+      expect(await notesOf(weigh(morphDoc({ weights: [] }), [1]))).toEqual([]);
+      expect(await notesOf(morphDoc({ weights: [0.5] }))).toEqual([{ kind: 'shape-keys' }]);
+      expect(await notesOf(morphDoc({ weights: [0, 0, -1] }))).toEqual([{ kind: 'shape-keys' }]);
+      // A target of normals moves no point; weights with no target have nothing to move.
+      expect(await notesOf(weigh(morphDoc({}, { NORMAL: 0 }), [1]))).toEqual([]);
+      expect(await notesOf(weigh(boxDoc({ weights: [1] }), [1]))).toEqual([]);
+      // The target is not resolved: accessor 99 does not exist.
+      const unresolved = await read(weigh(morphDoc({}, { POSITION: 99 }), [1]).file());
+      expect(unresolved.mesh.indices).toEqual(box().indices);
+      expect(unresolved.notes).toEqual([{ kind: 'shape-keys' }]);
+      // A target on a primitive that gives no triangle moves nothing that is read: a short strip, and a line.
+      const skipped = weigh(boxDoc(), [1]);
+      const attributes = { POSITION: 0 };
+      skipped.json.meshes[0]?.primitives.push({ attributes, mode: 5, indices: skipped.indices([0, 1]), targets: [{ POSITION: 0 }] }, { attributes, mode: 1, targets: [{ POSITION: 0 }] });
+      expect(await notesOf(skipped)).toEqual([
+        { kind: 'short-faces', count: 1 },
+        { kind: 'lines', lines: true, points: false },
+      ]);
+      // Two nodes on the mesh, one with its weights off: said once.
+      const two = weigh(morphDoc({ weights: [0] }), [1]);
+      two.node({ mesh: 0 });
+      const result = await read(two.file());
+      expect(result.bodies.length).toBe(2);
+      expect(result.notes).toEqual([{ kind: 'shape-keys' }]);
+    });
+
+    it('loads malformed targets and weights as it does today, with nothing said', async () => {
+      const targets: unknown[] = [5, 'x', null, {}, [5], [null], [[]], [{ NORMAL: 0 }, 7]];
+      for (const value of targets) {
+        const doc = weigh(boxDoc({ weights: 'x' }), 'x');
+        doc.json.meshes[0]?.primitives.forEach((primitive) => (primitive['targets'] = value));
+        const result = await read(doc.file());
+        expect(result.mesh.indices, JSON.stringify(value)).toEqual(box().indices);
+        expect(result.notes, JSON.stringify(value)).toEqual([]);
+      }
+      for (const weights of ['x', 5, null, {}, ['1'], [null], [[1]], [true]]) {
+        expect(await notesOf(weigh(morphDoc(), weights)), JSON.stringify(weights)).toEqual([]);
+        expect(await notesOf(morphDoc({ weights })), JSON.stringify(weights)).toEqual([]);
+      }
+      // A node's weights that are no array do not stand for the mesh's.
+      expect(await notesOf(weigh(morphDoc({ weights: 'x' }), [1]))).toEqual([{ kind: 'shape-keys' }]);
+    });
+
+    describe('animation', () => {
+      it('says a channel on a body\'s node or on a node above it, whatever its path', async () => {
+        for (const path of ['translation', 'rotation', 'scale', 'weights', 'x']) {
+          const doc = boxDoc();
+          doc.json['animations'] = [channelOn(0, path)];
+          const result = await read(doc.file());
+          expect(result.notes, path).toEqual([{ kind: 'animation' }]);
+          expect(result.mesh.indices).toEqual(box().indices);
+        }
+        // On its parent, in a second animation and after channels that name no node.
+        const doc = new Doc();
+        const parent = doc.node({ name: 'Parent' });
+        doc.node({ mesh: doc.meshOf(box()) }, parent);
+        doc.json['animations'] = [{}, { channels: [7, {}, { target: {} }, { target: { node: parent } }] }];
+        expect(await notesOf(doc)).toEqual([{ kind: 'animation' }]);
+      });
+
+      it('says a channel on the root of a chain of 30,000 nodes with the body at its end', async () => {
+        const doc = new Doc();
+        chain(doc, 30_000, { mesh: doc.meshOf(box()) });
+        doc.json['animations'] = [channelOn(0)];
+        const result = await read(doc.file());
+        expect(result.bodies.length).toBe(1);
+        expect(result.notes).toEqual([{ kind: 'animation' }]);
+        // On the node next to last too, and not without a channel.
+        doc.json['animations'] = [channelOn(29_998)];
+        expect(await notesOf(doc)).toEqual([{ kind: 'animation' }]);
+        doc.json['animations'] = [{ channels: [] }];
+        expect(await notesOf(doc)).toEqual([]);
+      });
+
+      it('says nothing of a channel that is not on a body\'s node or above one', async () => {
+        const doc = new Doc();
+        const mesh = doc.meshOf(box());
+        const body = doc.node({ mesh });
+        const child = doc.node({ name: 'Child' }, body);
+        const sibling = doc.node({ name: 'Camera' });
+        const under = doc.node({ name: 'Bone' }, sibling);
+        doc.json.nodes.push({ mesh, name: 'Orphan' });
+        const orphan = doc.json.nodes.length - 1;
+        // A body that gives no triangle and one that asks for no copy are no bodies.
+        const empty = doc.node({ mesh: doc.mesh([]) });
+        const copyless = doc.node({ mesh, ...instanced({ TRANSLATION: doc.attribute([], 'VEC3') }) });
+        for (const node of [child, sibling, under, orphan, empty, copyless]) {
+          doc.json['animations'] = [channelOn(node)];
+          const result = await read(doc.file());
+          expect(result.notes, `node ${node}`).toEqual([]);
+          expect(result.bodies.length).toBe(1);
+        }
+        doc.json['animations'] = [channelOn(child), channelOn(sibling), channelOn(orphan)];
+        expect(await notesOf(doc)).toEqual([]);
+        doc.json['animations'] = [channelOn(child), channelOn(body)];
+        expect(await notesOf(doc)).toEqual([{ kind: 'animation' }]);
+      });
+
+      it('loads malformed animations as it does today, with nothing said', async () => {
+        const values: unknown[] = [
+          [{}], [], {}, 5, 'x', null, [5, null, 'x', []], [{ channels: 5 }], [{ channels: {} }], [{ channels: [7] }], [{ channels: [null, [], 'x'] }],
+          [{ channels: [{ sampler: 0, target: { path: 'translation' } }] }], [{ channels: [{ target: 0 }] }], [{ channels: [{ target: [0] }] }],
+          ...[-1, 1.5, 99, 1, '0', null, [0], {}, true].map((node) => [channelOn(node)]),
+        ];
+        for (const animations of values) {
+          const doc = boxDoc();
+          doc.json['animations'] = animations;
+          const result = await read(doc.file());
+          expect(result.notes, JSON.stringify(animations)).toEqual([]);
+          expect(result.mesh.indices, JSON.stringify(animations)).toEqual(box().indices);
+        }
+      });
+    });
+
+    describe('extensions', () => {
+      const using = (used: unknown, required?: unknown): Doc => {
+        const doc = boxDoc();
+        if (used !== undefined) doc.json['extensionsUsed'] = used;
+        if (required !== undefined) doc.json['extensionsRequired'] = required;
+        return doc;
+      };
+
+      it('says nothing of the extensions that are read, refused in their own words, or passed over', async () => {
+        const passed = ['KHR_materials_unlit', 'KHR_texture_transform', 'EXT_texture_webp', 'KHR_lights_punctual', 'EXT_lights_image_based', 'KHR_xmp_json_ld', 'KHR_mesh_quantization', INSTANCING, DRACO];
+        const result = await read(using(passed).file());
+        expect(result.mesh.indices.length).toBe(36);
+        expect(result.notes).toEqual([]);
+        expect(await notesOf(using([MESHOPT], ['KHR_mesh_quantization', 'KHR_materials_unlit']))).toEqual([]);
+      });
+
+      it('names the first three in the file\'s order, used then required, and says when there are more', async () => {
+        expect(await notesOf(using(['EXT_b', 'KHR_materials_unlit', 'EXT_a']))).toEqual([{ kind: 'extensions', names: ['EXT_b', 'EXT_a'], more: false }]);
+        expect(await notesOf(using(['EXT_1', 'EXT_2', 'EXT_3']))).toEqual([{ kind: 'extensions', names: ['EXT_1', 'EXT_2', 'EXT_3'], more: false }]);
+        expect(await notesOf(using(['EXT_1', 'EXT_2', 'EXT_3', 'EXT_4', 'EXT_5']))).toEqual([{ kind: 'extensions', names: ['EXT_1', 'EXT_2', 'EXT_3'], more: true }]);
+        expect(await notesOf(using(['EXT_1'], ['EXT_2']))).toEqual([{ kind: 'extensions', names: ['EXT_1', 'EXT_2'], more: false }]);
+        expect(await notesOf(using(undefined, ['EXT_2']))).toEqual([{ kind: 'extensions', names: ['EXT_2'], more: false }]);
+        // A name in both arrays, or twice in one, counts once: three names, no fourth.
+        expect(await notesOf(using(['EXT_1', 'EXT_1', 'EXT_2', 'EXT_3'], ['EXT_3', 'EXT_1']))).toEqual([{ kind: 'extensions', names: ['EXT_1', 'EXT_2', 'EXT_3'], more: false }]);
+        expect(await notesOf(using(['EXT_1', 'EXT_2', 'EXT_3'], ['EXT_3', 'EXT_4']))).toEqual([{ kind: 'extensions', names: ['EXT_1', 'EXT_2', 'EXT_3'], more: true }]);
+      });
+
+      it('shows a name made safe and bounded, and counts two names shown alike as one', async () => {
+        const long = 'VENDOR_'.padEnd(50, 'x');
+        const shown = `VENDOR_xxxxx\u200bxxxxxxxxxxxx\u200bxxxxxxxxxxxx\u200bxxxx…`;
+        expect(await notesOf(using(['<b>', long, `${long}y`, 'a b']))).toEqual([{ kind: 'extensions', names: ['?b?', shown, 'a?b'], more: false }]);
+        // A vendor's name is never passed over, and the pass-list is by the start of the name, in its case.
+        expect(await notesOf(using(['MSFT_texture_dds', 'khr_materials_unlit', 'XKHR_materials_unlit']))).toEqual([
+          { kind: 'extensions', names: ['MSFT_texture_dds', 'khr_materials_unlit', 'XKHR_materials_unlit'], more: false },
+        ]);
+      });
+
+      it('loads malformed lists as it does today', async () => {
+        for (const used of [5, 'EXT_unknown', null, {}, [7, null, '', [], {}, ['EXT_unknown'], true]]) {
+          const result = await read(using(used).file());
+          expect(result.mesh.indices.length, JSON.stringify(used)).toBe(36);
+          expect(result.notes, JSON.stringify(used)).toEqual([]);
+        }
+        expect(await notesOf(using([7, null, '', 'EXT_unknown'], [7]))).toEqual([{ kind: 'extensions', names: ['EXT_unknown'], more: false }]);
+        // What is required is an array or the file is refused, as before the notes.
+        await fails(using(['EXT_unknown'], 5).file(), 'parse-failed');
+        await fails(using(['EXT_unknown'], [DRACO]).file(), 'compressed-glb');
+      });
+    });
+
+    it('says everything at once, and loadModel its sentences in the order of the list', async () => {
+      const doc = boxDoc({ skin: 0 });
+      const attributes = { POSITION: 0 };
+      doc.json.meshes[0]?.primitives.forEach((primitive) => (primitive['targets'] = [{ POSITION: 0 }]));
+      doc.json.meshes[0]?.primitives.push({ attributes, mode: 5, indices: doc.indices([0, 1]) }, { attributes, mode: 1 }, { attributes, mode: 0 });
+      weigh(doc, [1]);
+      doc.json.nodes.push({ mesh: 0 });
+      doc.json.scenes.push({ nodes: [1] });
+      doc.json['animations'] = [channelOn(0)];
+      doc.json['extensionsUsed'] = ['EXT_unknown'];
+      const result = await read(doc.file());
+      expect(result.mesh.indices).toEqual(box().indices);
+      expect(result.notes).toEqual([
+        { kind: 'short-faces', count: 1 },
+        { kind: 'lines', lines: true, points: true },
+        { kind: 'scenes' },
+        { kind: 'rig' },
+        { kind: 'shape-keys' },
+        { kind: 'animation' },
+        { kind: 'extensions', names: ['EXT_unknown'], more: false },
+      ]);
+      const model = await loadModel(doc.file(), 'all.glb', tick);
+      expect(model.notes).toEqual([
+        'A face or strip in the file has fewer than 3 corners. It has no surface and was left out.',
+        'This file also has lines and points, which have no surface. They were left out.',
+        'This file has more than one scene. skadify read the one the file opens with; another scene has objects that were not read.',
+        'This file has a rig (a skeleton that poses the model). skadify does not apply it: the part is read as it was modelled, and its size or pose may differ from what other programs show.',
+        'This file has shape keys (morph targets) that are switched on. skadify does not apply them: the part is read in its base shape.',
+        'This file has animation for the part. The part is read as it stands before any animation plays.',
+        'This file uses glTF features skadify does not read: “EXT_unknown”. The part may differ from what other programs show.',
+      ]);
+    });
+
+    describe('bounds', () => {
+      /** Scene 0 empty, then 30,000 scenes each rooted at node 0 of a chain of 30,000 nodes with no mesh. */
+      const manyScenes = (others = 30_000): Doc => {
+        const doc = new Doc();
+        chain(doc, 30_000);
+        doc.json.scenes[0]?.nodes.splice(0);
+        for (let i = 0; i < others; i++) doc.json.scenes.push({ nodes: [0] });
+        return doc;
+      };
+
+      it('enters a node once, however many scenes reach it', async () => {
+        const file = manyScenes().file();
+        const started = performance.now();
+        const result = await read(file);
+        expect(result.bodies).toEqual([]);
+        expect(result.notes).toEqual([]);
+        // 9 × 10⁸ node visits if each scene's walk started afresh.
+        expect(performance.now() - started).toBeLessThan(20_000);
+      });
+
+      it('stops the extension scan at a fourth name', async () => {
+        const doc = boxDoc();
+        doc.json['extensionsUsed'] = Array.from({ length: 30_000 }, (_, i) => `EXT_${i}`);
+        const file = doc.file();
+        expect((await read(file)).notes).toEqual([{ kind: 'extensions', names: ['EXT_0', 'EXT_1', 'EXT_2'], more: true }]);
+        // Four entries are looked at: one pace point, as for a list of four.
+        doc.json['extensionsUsed'] = ['EXT_0', 'EXT_1', 'EXT_2', 'EXT_3'];
+        expect(await paceCalls(file)).toBe(await paceCalls(doc.file()));
+      });
+
+      it('reads a mesh\'s weights once, however many nodes instance it', async () => {
+        const doc = weigh(morphDoc(), Array.from({ length: 30_000 }, () => 0));
+        for (let i = 1; i < 30_000; i++) doc.node({ mesh: 0 });
+        const file = doc.file();
+        const started = performance.now();
+        const result = await read(file);
+        expect(result.bodies.length).toBe(30_000);
+        expect(result.notes).toEqual([]);
+        // 9 × 10⁸ weights otherwise.
+        expect(performance.now() - started).toBeLessThan(20_000);
+      });
+
+      it('can be cancelled in the extension scan, which runs first', async () => {
+        const doc = boxDoc();
+        const plain = await paceCalls(doc.file());
+        doc.json['extensionsUsed'] = Array.from({ length: 30_000 }, () => 'KHR_materials_a');
+        const file = doc.file();
+        expect((await read(file)).notes).toEqual([]);
+        expect(await paceCalls(file)).toBeGreaterThanOrEqual(plain + 7);
+        const [cancelled, got] = await cancelledAt(file, 2);
+        expect(got).toBe(cancelled);
+      });
+
+      it('paces the extension scan every 4,096 entries of each list, and looks at every entry', async () => {
+        const doc = boxDoc();
+        const plain = await paceCalls(doc.file());
+        const entries = (n: number): string[] => Array.from({ length: n }, () => 'KHR_materials_a');
+        doc.json['extensionsUsed'] = entries(4096);
+        expect(await paceCalls(doc.file())).toBe(plain + 1);
+        doc.json['extensionsUsed'] = entries(4097);
+        expect(await paceCalls(doc.file())).toBe(plain + 2);
+        doc.json['extensionsRequired'] = entries(4097);
+        expect(await paceCalls(doc.file())).toBe(plain + 4);
+        // 30,000 names shown as three are, and neither read nor passed; then one more, last of all.
+        const alike = Array.from({ length: 30_000 }, (_, i) => ['a<b', 'a>b', 'a b', 'EXT_x', 'KHR_xmp', INSTANCING, 7, 'EXT_y', 'a\nb', ''][i % 10]);
+        doc.json['extensionsUsed'] = alike;
+        doc.json['extensionsRequired'] = [...alike].reverse();
+        expect((await read(doc.file())).notes).toEqual([{ kind: 'extensions', names: ['a?b', 'EXT_x', 'EXT_y'], more: false }]);
+        doc.json['extensionsRequired'] = [...alike, 'a?c'];
+        expect((await read(doc.file())).notes).toEqual([{ kind: 'extensions', names: ['a?b', 'EXT_x', 'EXT_y'], more: true }]);
+      });
+
+      it('paces the passes over weights, targets, animations and another scene\'s roots', async () => {
+        const many = <T>(value: T): T[] => Array.from({ length: 30_000 }, () => value);
+        const plain = await paceCalls(morphDoc().file());
+        // A node's weights, and its mesh's.
+        expect(await paceCalls(morphDoc({ weights: many(0) }).file())).toBeGreaterThanOrEqual(plain + 7);
+        expect(await paceCalls(weigh(morphDoc(), many(0)).file())).toBeGreaterThanOrEqual(plain + 7);
+        // Targets that move no point, on every primitive of the box.
+        const targets = boxDoc();
+        const primitives = targets.json.meshes[0]?.primitives ?? [];
+        primitives.forEach((primitive) => (primitive['targets'] = many(0)));
+        expect(await paceCalls(targets.file())).toBeGreaterThanOrEqual(plain + 7 * primitives.length);
+        expect((await read(targets.file())).notes).toEqual([]);
+        // Animations that are none, and a second scene that names the box's node 30,000 times.
+        const animations = morphDoc();
+        animations.json['animations'] = many(0);
+        expect(await paceCalls(animations.file())).toBeGreaterThanOrEqual(plain + 7);
+        const roots = morphDoc();
+        roots.json.scenes.push({ nodes: many(0) });
+        expect(await paceCalls(roots.file())).toBeGreaterThanOrEqual(plain + 7);
+        expect((await read(roots.file())).notes).toEqual([]);
+        // The weights are passed in the walk: with the pace thrown among them the read is cancelled.
+        const weights = morphDoc({ weights: many(0) }).file();
+        const [cancelled, got] = await cancelledAt(weights, (await paceCalls(weights)) - 4);
+        expect(got).toBe(cancelled);
+      });
+
+      it('paces the pass over the channels', async () => {
+        const doc = boxDoc();
+        const plain = await paceCalls(doc.file());
+        doc.json['animations'] = [{ channels: Array.from({ length: 30_000 }, () => ({ sampler: 0, target: { node: 0, path: 'scale' } })) }];
+        const file = doc.file();
+        expect(await paceCalls(file)).toBeGreaterThanOrEqual(plain + 7);
+        expect((await read(file)).notes).toEqual([{ kind: 'animation' }]);
+        // The channels are passed before the walk: the second pace point is among them.
+        const [cancelled, got] = await cancelledAt(file, 2);
+        expect(got).toBe(cancelled);
+      });
+
+      it('can be cancelled in the walk of the other scenes', async () => {
+        const one = manyScenes(0);
+        const without = await paceCalls(one.file());
+        const file = manyScenes(1).file();
+        const calls = await paceCalls(file);
+        // 30,000 more nodes entered.
+        expect(calls).toBeGreaterThanOrEqual(without + 7);
+        const [cancelled, got] = await cancelledAt(file, without + 1);
+        expect(got).toBe(cancelled);
+        // Up to there the file reads as the one-scene file does.
+        const [, before] = await cancelledAt(one.file(), without + 1);
+        expect(before).toBeUndefined();
+      });
+    });
+  });
+
   describe('damage', () => {
     /** A document that uses every form the reader has. */
     function everything(): Doc {
@@ -1485,6 +1996,7 @@ describe('io/glb', () => {
       const result = await read(everything().file(), 44);
       expect(result.bodies.map((b) => [b.name, b.triCount])).toEqual([['Crate', 12], ['Again', 12], ['Body 3', 4], ['Copies', 4], ['Body 5', 12]]);
       expectValid(result);
+      expect(result.notes).toEqual([{ kind: 'lines', lines: true, points: false }]);
     });
 
     it('answers a file cut at any byte with parse-failed', async () => {
@@ -1592,7 +2104,9 @@ describe('io/glb', () => {
         const text = JSON.stringify(json).replaceAll(`"${INFINITE}"`, '1e999');
         let outcome = 'ok';
         try {
-          expectValid(await read(glbFile(text, doc.bin()), 44));
+          const result = await read(glbFile(text, doc.bin()), 44);
+          expectValid(result);
+          expect(Array.isArray(result.notes), `round ${round}`).toBe(true);
         } catch (e) {
           if (!(e instanceof AppError)) throw new Error(`round ${round}: ${String(e)} for ${text}`, { cause: e });
           outcome = e.code;

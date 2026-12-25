@@ -18,10 +18,12 @@
   for the most part) is still cut from its first corner, and the Model step now says how many. A face that crosses
   itself may be cut differently from before, and is not read right either way. A single face with tens of thousands
   of corners can take about 20 seconds, and a larger one much longer; Cancel works where Cancel is shown.
-- **Your part**: when a file holds something skadify leaves out, or cuts in a way that may be wrong, the Model step
-  now opens and says so before you go on: in a PLY, lines, and faces or strips with fewer than 3 corners; in a PLY or
-  OBJ, a face with four or more corners that skadify could not cut and so cut from its first corner; in a file of any
-  type, triangles with a corner that has no valid position. Such a file used to go on by itself; now you press
+- **Your part**: when a file holds something skadify leaves out, does not apply, or cuts in a way that may be wrong,
+  the Model step now opens and says so before you go on: in a PLY, lines, and faces or strips with fewer than 3
+  corners; in a GLB, lines and points, strips or fans with fewer than 3 corners, a second scene with objects in it, a
+  rig, shape keys that are switched on, animation for the part, and glTF features skadify does not read, by name; in a
+  PLY or OBJ, a face with four or more corners that skadify could not cut and so cut from its first corner; in a file
+  of any type, triangles with a corner that has no valid position. Such a file used to go on by itself; now you press
   Continue.
 - **Board thickness** (SKÅDIS): for a board that is not the usual 5 mm, set its thickness, from 3 to 6 mm, under
   "Hooks too tight or loose" on the download card, below Spacing. The hooks are built to reach that far behind the

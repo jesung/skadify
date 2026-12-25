@@ -161,6 +161,38 @@ describe('io/load', () => {
       expect(model.notes).toEqual([N3]);
     });
 
+    it('says what a GLB reader left out or did not apply, after the dropped triangle', async () => {
+      const lines = { attributes: { POSITION: 0 }, mode: 1 };
+      const points = { attributes: { POSITION: 0 }, mode: 0 };
+      const triangles = { attributes: { POSITION: 0 }, indices: 1 };
+      const withLines = await loadModel(glbOf(slabMesh, { meshes: [{ primitives: [triangles, lines] }] }), 'x.glb', tick);
+      expect(withLines.mesh.indices.length / 3).toBe(12);
+      expect(withLines.notes).toEqual([N4]);
+      const withBoth = await loadModel(glbOf(slabMesh, { meshes: [{ primitives: [points, triangles, lines] }] }), 'x.glb', tick);
+      expect(withBoth.notes).toEqual(['This file also has lines and points, which have no surface. They were left out.']);
+      // A ninth vertex with no valid position and a triangle at it, a strip on the index accessor's bytes read as one
+      // of two corners, and a skin.
+      const positions = Float32Array.of(...slabMesh.positions, Number.NaN, 0, 0);
+      const indices = Uint32Array.of(...slabMesh.indices, 0, 1, 8);
+      const bytes = glbOf({ positions, indices }, {
+        nodes: [{ mesh: 0, skin: 0 }],
+        meshes: [{ primitives: [triangles, { attributes: { POSITION: 0 }, indices: 2, mode: 5 }] }],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 9, type: 'VEC3' },
+          { bufferView: 1, componentType: 5125, count: indices.length, type: 'SCALAR' },
+          { bufferView: 1, componentType: 5125, count: 2, type: 'SCALAR' },
+        ],
+      });
+      const all = await loadModel(bytes, 'x.glb', tick);
+      expect(all.report.nanDropped).toBe(1);
+      expect(all.mesh.indices.length / 3).toBe(12);
+      expect(all.notes).toEqual([
+        N1,
+        N2,
+        'This file has a rig (a skeleton that poses the model). skadify does not apply it: the part is read as it was modelled, and its size or pose may differ from what other programs show.',
+      ]);
+    });
+
     it('says nothing of a clean file of each format', async () => {
       const clean: [Uint8Array, string][] = [
         [slabStl, 'slab.stl'],
