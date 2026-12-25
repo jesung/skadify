@@ -362,6 +362,17 @@ describe('analysis/standsOn: the surface a slotted plate stands on (§8.1)', () 
     expect(await cut(two, BACK)).toMatchObject({ blocked: null, pieces: 1, cut: [0] });
     expect(await gate(two, BACK)).toBeNull();
 
+    // A body of its own with nothing more than FLAT_EPS under the plane is no body kept, to the cut as to the gate:
+    // `plateAsBody`'s plate with its back 0.0005 on the kept side of the plane. 0.002 under, a sliver of it is kept by
+    // both.
+    const partTris = (await slab()).indices.length / 3;
+    for (const [under, why] of [[0.0005, 'removes-body'], [0.002, null]] as const) {
+      const sunk = await loaded(join(await slab(), translated(await box(60, 6.5, 50), [0, -13.25 + under, 0])), [{ name: 'Part', triStart: 0 }, { name: 'Plate', triStart: partTris }]);
+      expect(sunk.bodies.map(({ solid, included: on }) => [solid, on]), `${under}`).toEqual([[true, true], [true, true]]);
+      expect((await cut(sunk, BACK)).blocked, `${under}`).toBe(why);
+      expect(await gate(sunk, BACK), `${under}`).toBe(why);
+    }
+
     // The limit, by the cut's own number: the gate sums the raw shells. Under the post the plate's 3 000 and the
     // post's 400 are 3 400 where the union's cap is 3 000; neither is over the wall here, and the gate passes.
     const post = await part('plateUnderPost');
@@ -371,7 +382,7 @@ describe('analysis/standsOn: the surface a slotted plate stands on (§8.1)', () 
     expect(await gate(post, BACK)).toBeNull();
   });
 
-  // The cut measures its cap on the solid manifold-3d returns, the gate on the raw triangles: where the cap equals the
+  // The cut measures its cap on the halves manifold-3d returns, the gate on the raw triangles: where the cap equals the
   // wall the two round their own way in a pose off the axes, and the gate refuses within its margin so that nothing
   // is offered that the cut then refuses. The cost is a limit (§8.1): on the axes the cut would take this plate.
   it('the cap equal to the wall: nothing is answered in any pose, though the cut may take it (a known limit)', async () => {
@@ -380,19 +391,25 @@ describe('analysis/standsOn: the surface a slotted plate stands on (§8.1)', () 
     const { cap, wall } = await past(natural, BACK);
     expect([cap, wall].map((area) => Number(area.toFixed(3)))).toEqual([6000, 6000]);
     expect(await cut(natural, BACK)).toMatchObject({ blocked: null, pieces: 1 });
-    // The six poses, and four of the seeded ones in which the cut's own cap came out over the wall when measured.
-    for (const [name, { R, t }] of [...POSES.map((pose) => [pose.name, pose] as const), ...[21, 25, 29, 55].map((k) => [`seeded ${k}`, SEEDED[k] as { R: M3; t: Vec3 }] as const)]) {
+    // The six poses, and four of the seeded ones: in three of them the cut's own cap comes out over the wall and the
+    // cut refuses (what the margin is for: without it the gate's sum passes in each of the three), in the fourth the
+    // cut takes the plate. The cut's four rows record how manifold-3d 4.0.0 rounds at equality, not a rule of the cut:
+    // if one turns with another version of the library, measure it again and rewrite the row (§8.1, the cap's margin).
+    // The gate's rows are the rule.
+    const refuses: Record<number, 'too-much' | null> = { 21: 'too-much', 25: 'too-much', 29: null, 55: 'too-much' };
+    for (const [name, { R, t }, k] of [...POSES.map((pose) => [pose.name, pose, null] as const), ...[21, 25, 29, 55].map((k) => [`seeded ${k}`, SEEDED[k] as { R: M3; t: Vec3 }, k] as const)]) {
       const model = await loaded(posed(mesh, R, t));
       const found = await find(model);
       expect(found, name).not.toBeNull();
       expect(found?.standsOn, name).toBeNull();
       expect(await gate(model, posedPlane(BACK, R, t)), name).toBe('too-much');
+      if (k !== null) expect((await cut(model, posedPlane(BACK, R, t))).blocked, name).toBe(refuses[k]);
     }
   });
 
-  // In a pose off the axes the cut's own cap can read short (half of it, or none: its triangles face against the
-  // plane, and the cut's test of that rounds either way), so the cut can take a plate its cap rule refuses. The gate
-  // sums the cap without that test and holds the rule as written; only the gate is asserted here (§8.3's limit).
+  // The two poses off the axes in which the cut's own cap read short until it was signed by the plane's normal (§8.3
+  // rule 5: its triangles face against the plane, and a test of that on each triangle rounded either way), so that the
+  // cut took a plate its cap rule refuses. The gate's sum never had that test. Both hold the rule here now.
   it('off the axes the gate holds the cap rule as written', async () => {
     for (const [name, mesh, k, areas] of [['plateOnSmallSlab', await plateOnSmallSlab(), 44, [675, 585]], ['a larger plate as a shell', await largerPlateAsShell(), 36, [3000, 1260]]] as const) {
       const { R, t } = SEEDED[k] as { R: M3; t: Vec3 };
@@ -401,6 +418,7 @@ describe('analysis/standsOn: the surface a slotted plate stands on (§8.1)', () 
       const { cap, wall } = await past(model, plane);
       expect([Math.round(cap), Math.round(wall)], name).toEqual(areas);
       expect(await gate(model, plane), name).toBe('too-much');
+      expect((await cut(model, plane)).blocked, name).toBe('too-much');
       const found = await find(model);
       expect(found, name).not.toBeNull();
       expect(found?.standsOn, name).toBeNull();

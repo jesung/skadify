@@ -1,7 +1,7 @@
 // The geometry worker's session: the model main holds, what its ops need to change it, the
 // ops that set it and the analysis that reads it (DESIGN §4.2). A module of its own so that
 // Node can import it; geom.worker.ts serves it.
-import { backFaces, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
+import { backFaces, cutPlaneOf, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
 import { detectMounts } from '../analysis/detectMount';
 import { detectExisting } from '../analysis/existing';
 import { detectRecesses, type SlotTemplate } from '../analysis/recess';
@@ -315,8 +315,10 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     },
 
     // Reads the model main holds: its positions at the applied unit, its included bodies, their COM. Changes nothing.
-    // After a removal the side on the cut plane goes first (§6.6, `preferCut`): the one switch of that preference. The
-    // seat's rows were taken from the analysis's own order and are matched by plane, so the new order moves nothing there.
+    // After a removal the side on the cut plane goes first (§6.6, `preferCut`): the one switch of that preference. It
+    // is asked only while a body that was cut is included and lies on that plane (`cutPlaneOf`): session.setBodies
+    // keeps `removed`, and another body's side on the same plane is not where connectors were. The seat's rows were
+    // taken from the analysis's own order and are matched by plane, so the new order moves nothing there.
     back: async (_args, ctx) => {
       if (!state) throw noModel();
       const { model } = state;
@@ -324,7 +326,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const { result, keep } = await analysed(model, ctx);
       ctx.check();
       keep();
-      return preferCut(result, model.removed?.plane);
+      return preferCut(result, cutPlaneOf(model.mesh, model.bodies, model.removed));
     },
 
     // Reads the model as analyze.back does, for the back plane main chose. Changes nothing. The opening it keeps up
@@ -344,10 +346,13 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const result = await upCandidates(mesh, includedTris(bodies), plane, comM, paceOf(tickOf(ctx)), undefined, open);
       ctx.check();
       again?.keep();
-      // On the plane of a cut that carried lips, their top goes first, before an opening's (§6.7).
+      // On the plane of a cut that carried lips, their top goes first, before an opening's (§6.7): while that plane
+      // is the cut side as analyze.back reads it (`cutPlaneOf`), so with the body that was cut left out another body's
+      // side on the plane gets neither the first place nor the lips.
       const { removed } = model;
-      const onCut = removed?.down !== undefined && dot(removed.plane.n, plane.n) >= SAME_SIDE_COS && Math.abs(removed.plane.d - plane.d) <= SAME_SIDE_OFFSET;
-      return preferUp(result, plane.n, onCut ? removed.down : undefined);
+      const cutPlane = removed?.down !== undefined ? cutPlaneOf(mesh, bodies, removed) : undefined;
+      const onCut = cutPlane !== undefined && dot(cutPlane.n, plane.n) >= SAME_SIDE_COS && Math.abs(cutPlane.d - plane.d) <= SAME_SIDE_OFFSET;
+      return preferUp(result, plane.n, onCut ? removed?.down : undefined);
     },
 
     // The mount context of the plane and up main chose, kept for the placement ops (L4a) until the model changes.

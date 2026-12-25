@@ -79,10 +79,19 @@ export const ERROR_TEXT: Record<ErrorCode, { message: string; action: string }> 
 /** A file whose format is recognised but not read yet (STEP, PLY, GLB…; `detail.format` names it): today's message. */
 export const RECOGNISED_FORMAT = { message: 'This file type is not supported.', action: 'Drop an STL, OBJ or 3MF file.' } as const;
 
+/**
+ * The code whose text says `error`: its own, except for a call lost to another call's crash (rpc/client.ts answers it
+ * `cancelled` with the crash's code as `detail.cause`). Nobody cancelled that one, so it reads as the crash does.
+ */
+function saidAs(error: AppErrorJSON): ErrorCode {
+  const cause = error.code === 'cancelled' ? error.detail?.cause : undefined;
+  return typeof cause === 'string' && Object.hasOwn(ERROR_TEXT, cause) ? (cause as ErrorCode) : error.code;
+}
+
 /** The text for an error; after a second worker crash the client has stopped, and only a reload helps (§4.5). */
 export function describeError(error: AppErrorJSON): { message: string; action: string } {
   const recognised = error.code === 'unsupported-format' && error.detail?.format !== undefined;
-  const { message, action } = recognised ? RECOGNISED_FORMAT : ERROR_TEXT[error.code];
+  const { message, action } = recognised ? RECOGNISED_FORMAT : ERROR_TEXT[saidAs(error)];
   return { message, action: error.detail?.reload === 1 ? RELOAD_ACTION : action };
 }
 

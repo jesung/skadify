@@ -325,10 +325,12 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
     }
   }
   /** Where the edge between the standing vertices at `p` and `q` (places in `xyh`) is at height `h`, less (ox, oy).
-   *  Taken from the lower-numbered end, so the two triangles on an edge get one point, to the last bit. */
+   *  Taken from the lower-numbered end, so the two triangles on an edge get one point, to the last bit. Where `h` is
+   *  not between the ends (the lower end of an edge of the section may lie within DETECT_SLACK above its height), the
+   *  end nearer to it: a point of the edge always. */
   const crossing = (p: number, q: number, h: number, ox: number, oy: number): [number, number] => {
     const [lo, hi] = p < q ? [p, q] : [q, p];
-    const s = (h - (xyh[lo + 2] ?? 0)) / ((xyh[hi + 2] ?? 0) - (xyh[lo + 2] ?? 0));
+    const s = Math.min(1, Math.max(0, (h - (xyh[lo + 2] ?? 0)) / ((xyh[hi + 2] ?? 0) - (xyh[lo + 2] ?? 0))));
     return [(xyh[lo] ?? 0) + s * ((xyh[hi] ?? 0) - (xyh[lo] ?? 0)) - ox, (xyh[lo + 1] ?? 0) + s * ((xyh[hi + 1] ?? 0) - (xyh[lo + 1] ?? 0)) - oy];
   };
   const cut: number[] = [];
@@ -363,9 +365,9 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
     piece.tris.push(t);
   }
   // What is measured: the piece's surface at and above DETECT_NECK of its depth, as the points its silhouette's hull
-  // can turn on. Those are the points where the piece's edges pass that height (the section) and its vertices at or
-  // above it. Each is a true point of its triangle, also when the triangle's other corners are far behind the wall:
-  // the height is past the wall, so cutting the triangle at the wall first changes nothing. What is in doubt is the
+  // can turn on. Those are the points where the piece's edges pass that height (the section) and its vertices above
+  // it (by DETECT_SLACK or more: `over`, below). Each is a true point of its triangle, also when the triangle's other
+  // corners are far behind the wall: the height is past the wall, so cutting the triangle at the wall first changes nothing. What is in doubt is the
   // triangle. An edge or a vertex inside one flat face is the mesher's choice. Where the face's triangles lie inside
   // it, such a point is a point of the face, and inside the hull of the face's own corners; where they fold over each
   // other and over the air beside the face, as a fan across an outline that is not convex does, it may be a point of
@@ -388,7 +390,7 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
     return Math.hypot(fy * nz - fz * ny, fz * nx - fx * nz, fx * ny - fy * nx) > FLAT_SIN ? BENT : FLAT;
   };
   const pieces: Piece[] = [];
-  // Per standing vertex, used only for a vertex at or above its piece's height, whose triangles are all that piece's:
+  // Per standing vertex, used only for a vertex above its piece's height, whose triangles are all that piece's:
   // whether it was met, how its triangles lie with the first one's normal, and its neighbours' numbers xor-ed, each
   // once per triangle. An edge on two of the vertex's triangles cancels, so the xor is 0 when every edge at the vertex
   // is on two, and otherwise the xor of the far ends of its open edges (on one triangle only). A vertex has an even
@@ -408,7 +410,14 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
       pieces.push({ tris, depth, volume, measures: null });
       continue;
     }
+    // The section is taken at `at`. What is above it is told DETECT_SLACK higher, at `over`: a ledge drawn on the
+    // height (a root flare 2.5 high under a reach of 10) is stored a few millionths to either side of it by where the
+    // part lies, and would be measured at one place and passed under at the next. So a ledge on the height is under
+    // the section at every place, as a lower one is, and the piece is measured by what stands above it. The points
+    // stay those at `at`, so no measure moves by the slack: on a leaning piece a section cut higher is one further
+    // along.
     const at = DETECT_NECK * depth;
+    const over = at + DETECT_SLACK;
     // One record per edge that passes the height: where (x, y), the first normal, and how its triangles lie.
     const end: number[] = [];
     const above: number[] = [];
@@ -419,7 +428,7 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
       for (let j = 0; j < 3; j++) {
         const [qa, qb, qc] = [q[j] ?? 0, q[(j + 1) % 3] ?? 0, q[(j + 2) % 3] ?? 0];
         const [ha, hb] = [xyh[qa + 2] ?? 0, xyh[qb + 2] ?? 0];
-        if (ha >= at) {
+        if (ha >= over) {
           const k = qa / 3;
           if (!met[k]) {
             met[k] = 1;
@@ -428,8 +437,8 @@ async function piecesOf({ positions: P, indices: I }: Soup, N: TriData, { n, d }
           lies[k] = laid(firsts, qa, lies[k] ?? NONE, t);
           ring[k] = (ring[k] ?? 0) ^ (qb / 3) ^ (qc / 3);
         }
-        // An edge with one end below the height and one at or above it: two of the triangle's edges, or none.
-        if (ha < at === hb < at) continue;
+        // An edge with one end below the height and one above it: two of the triangle's edges, or none.
+        if (ha < over === hb < over) continue;
         const key = (Math.min(qa, qb) / 3) * verts.length + Math.max(qa, qb) / 3;
         let e = ends.get(key);
         if (e === undefined) {

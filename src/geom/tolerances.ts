@@ -288,7 +288,8 @@ export const FLAT_EPS = 1e-3;
 // given with what it was measured against (the fixtures of §11.1).
 
 /** §8.1: every comparison of a measure with a bound of these bands gives this much (mm), and the sections for the lip
- *  are cut this much above their heights (DETECT_HEAD). A width drawn at 4.2 is stored as 4.1999969 where the
+ *  are cut this much above their heights (DETECT_HEAD), and what stands above the section at DETECT_NECK is told this
+ *  much above it, so a ledge drawn on the quarter is under the section wherever the part lies. A width drawn at 4.2 is stored as 4.1999969 where the
  *  difference of two float32 coordinates falls under it, and a section drawn at 5 as 4.9999996: without it one drawn
  *  size answers both ways by where on the part it is drawn (`hooksOnTheBound`; plain pegs 4.95 wide at x = ±20 and at
  *  x = ±40). Ten times a three-decimal STL's rounding, a thousand times the float noise measured, a tenth of the 0.05

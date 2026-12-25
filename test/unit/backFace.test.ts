@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { backFaces, confidenceOf, measure, MODEL_AXES, preferCut, rank, reasonsOf, scoreOf, type BackAxes, type Measure } from '../../src/analysis/backFace';
+import { backFaces, confidenceOf, cutPlaneOf, measure, MODEL_AXES, preferCut, rank, reasonsOf, scoreOf, type BackAxes, type Measure } from '../../src/analysis/backFace';
 import { hullOf } from '../../src/geom/hull';
 import { NO_PACE } from '../../src/geom/pace';
 import { triData } from '../../src/geom/triData';
 import { WALL_DIST } from '../../src/geom/tolerances';
 import type { BackCandidate, Plane, TriMesh, Vec3 } from '../../src/geom/types';
 import type { BackResult } from '../../src/rpc/protocol';
-import { binOnPlate, edgeSharingCubes, holder, meshOf, mulberry32, slab } from '../fixtures/gen';
+import { binOnPlate, edgeSharingCubes, gridCube, holder, join, meshOf, mulberry32, slab, translated } from '../fixtures/gen';
 import { moved, rigid, rot } from './rigid';
 
 const all = (m: Pick<TriMesh, 'indices'>): Uint32Array => Uint32Array.from({ length: m.indices.length / 3 }, (_, i) => i);
@@ -280,5 +280,25 @@ describe('analysis/backFace (§6.6)', () => {
     const first = preferCut(result, { n: [0, 0, -1], d: 20 });
     expect(planes(first)).toEqual(planes(result));
     expect(first.candidates.map((c) => [c.cut, c.twinOf])).toEqual([[0, 1], [undefined, 0], [undefined, null], [undefined, null]]);
+  });
+  it('cutPlaneOf: the cut plane, while a body that was cut and is included has a face on it', () => {
+    // Two 20 mm cubes side by side, their −Y faces both on y = −10: body 0 was cut there, body 1 never was.
+    const mesh = join(gridCube(1, 20), translated(gridCube(1, 20), [30, 0, 0]));
+    const bodies = (a: boolean, b: boolean) => [{ included: a, triStart: 0, triCount: 12 }, { included: b, triStart: 12, triCount: 12 }];
+    const plane: Plane = { n: [0, -1, 0], d: 10 };
+    const removed = { bodies: [0], plane };
+    expect(cutPlaneOf(mesh, bodies(true, true), removed)).toBe(plane);
+    expect(cutPlaneOf(mesh, bodies(true, false), removed)).toBe(plane);
+    // The cut body left out: the other body's face on the plane is no cut side.
+    expect(cutPlaneOf(mesh, bodies(false, true), removed)).toBeUndefined();
+    expect(cutPlaneOf(mesh, bodies(false, true), { bodies: [0, 1], plane })).toBe(plane);
+    expect(cutPlaneOf(mesh, bodies(true, true), undefined)).toBeUndefined();
+    // A face is matched as preferCut matches a side: offsets within WALL_DIST, the normal the plane's own.
+    expect(cutPlaneOf(mesh, bodies(true, true), { bodies: [0], plane: { n: [0, -1, 0], d: 10 + 0.9 * WALL_DIST } })).toBeDefined();
+    expect(cutPlaneOf(mesh, bodies(true, true), { bodies: [0], plane: { n: [0, -1, 0], d: 10 + 1.1 * WALL_DIST } })).toBeUndefined();
+    // The cube's +Y face is at y = 10, facing the other way: its vertices are on the plane (0, −1, 0)·p = −10, its normal is not.
+    expect(cutPlaneOf(mesh, bodies(true, true), { bodies: [0], plane: { n: [0, -1, 0], d: -10 } })).toBeUndefined();
+    // A body index the model does not have names nothing.
+    expect(cutPlaneOf(mesh, bodies(true, true), { bodies: [7], plane })).toBeUndefined();
   });
 });

@@ -319,6 +319,23 @@ describe('fatal errors', () => {
     expect(bytesOf((workers[1]?.received[0]?.args as { data: ArrayBuffer }).data)).toEqual([7, 8, 9]);
   });
 
+  it('a call lost with the worker is cancelled and names the crash; one lost to a hard cancel names nothing', async () => {
+    const { client } = setup();
+    const crashed = expect(client.call('test.throw', { kind: 'abort' })).rejects.toMatchObject({ code: 'out-of-memory' });
+    const behind: unknown = await client.call('test.ping', {}).catch((e: unknown) => e);
+    await crashed;
+    expect(behind).toMatchObject({ code: 'cancelled', detail: { cause: 'out-of-memory' }, recoverable: true });
+
+    const abort = new AbortController();
+    const hung = expect(client.call('test.hang', {}, { signal: abort.signal })).rejects.toMatchObject({ code: 'cancelled' });
+    const queued = client.call('test.ping', {}).catch((e: unknown) => e);
+    abort.abort();
+    await vi.advanceTimersByTimeAsync(HARD_CANCEL_MS);
+    await hung;
+    expect(await queued).toMatchObject({ code: 'cancelled' });
+    expect((await queued) as AppError).toHaveProperty('detail', undefined);
+  });
+
   it('are not retried a second time within 10 s of a respawn', async () => {
     const { client, workers } = setup();
     await expect(client.call('test.throw', { kind: 'abort' })).rejects.toMatchObject({ code: 'out-of-memory' });

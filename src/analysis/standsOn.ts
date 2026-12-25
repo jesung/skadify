@@ -12,9 +12,10 @@ import { surfaceAt } from './surface';
 
 type Soup = Pick<TriMesh, 'positions' | 'indices' | 'bodyOfTri'>;
 
-/** How far under the wall's area the cap must stay, as a share of that area. The cut measures its cap on the solid
- *  manifold-3d returns and the gate on the raw triangles, so where the two areas are equal each rounds its own way:
- *  within this share the gate refuses, and the cut may then pass where nothing was offered, never the reverse. */
+/** How far under the wall's area the cap must stay, as a share of that area. The cut measures its cap on the halves
+ *  manifold-3d returns (the signed area of their triangles in the plane, `offPlane`) and the gate on the raw
+ *  triangles: the same area, summed two ways, so where it equals the wall's each sum rounds its own way. Within this
+ *  share the gate refuses, and the cut may then pass where nothing was offered, never the reverse. */
 const CAP_MARGIN = 1e-5;
 
 /** What the gate reads of the model: `ModelData.volume`, and each body's run with whether it is included and solid. */
@@ -60,7 +61,9 @@ export async function cutRefusal(mesh: Soup, plane: Plane, cut: CutBasis, pace: 
   const [nx, ny, nz] = plane.n;
   const s = (q: number): number => nx * (P[3 * q] ?? 0) + ny * (P[3 * q + 1] ?? 0) + nz * (P[3 * q + 2] ?? 0) - plane.d;
   // A height within FLAT_EPS of the plane is in it: a face lying in the cut plane adds nothing to the cap, as the cut
-  // measures its cap by the removed solid's triangles within FLAT_EPS of the plane.
+  // measures its cap by the removed half's triangles within FLAT_EPS of the plane, signed by the plane's normal. The
+  // sum below is signed by that normal too, and over a closed shell it is that cap's area: what the shell has past the
+  // plane, seen along the normal, less what faces back.
   const flat = (h: number): number => (Math.abs(h) <= FLAT_EPS ? 0 : h);
   // The corners are taken from a point of the plane, so the cap itself adds no volume.
   const [ox, oy, oz] = [nx * plane.d, ny * plane.d, nz * plane.d];
@@ -116,6 +119,7 @@ export async function cutRefusal(mesh: Soup, plane: Plane, cut: CutBasis, pace: 
     // The cut splits only a body that crosses, so only such a body adds to the cap and to what is removed.
     if (!(reach > BEHIND_DIST)) continue;
     if (!body.solid) open = true;
+    // The cut's rule for what is kept: a half of which nothing stands more than FLAT_EPS under the plane is no half.
     if (low >= -FLAT_EPS) whole = true;
     cap += bodyCap;
     removed += bodyRemoved;

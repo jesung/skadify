@@ -9,7 +9,7 @@ import type { Manifold } from 'manifold-3d';
 import { Arena, bodyMesh, meshOfManifold, toManifold } from '../geom/manifoldBridge';
 import { PACE_EVERY, type Pace } from '../geom/pace';
 import { BEHIND_DIST, FLAT_EPS, HULL_CONTACT_DIST, MAX_REMOVED_FRACTION, REMOVE_MIN_VOLUME, VOLUME_TOL, WALL_DEG, WALL_DIST } from '../geom/tolerances';
-import type { Body, ModelData, Plane, TriMesh } from '../geom/types';
+import type { Body, ModelData, Plane, TriMesh, Vec3 } from '../geom/types';
 import { AppError, type RemovalBlock } from '../rpc/protocol';
 import type { ManifoldApi } from '../systems/types';
 
@@ -66,6 +66,128 @@ export function concatMeshes(parts: readonly TriMesh[]): { mesh: TriMesh; runs: 
   return { mesh: { positions, indices }, runs };
 }
 
+/** A half of a split without what lies in the plane with no thickness (`offPlane`). */
+interface OffPlane {
+  /** The half's mesh; null when all of it lies in the plane. */
+  mesh: TriMesh | null;
+  /** Whether `mesh` was made here, closed again where it meets the plane, and not by manifold. */
+  remade: boolean;
+  /** The area of the half's face in the plane (mm²): for the removed half, the cut's cap on this body. */
+  cap: number;
+}
+
+/**
+ * A half of a body split at a plane, as manifold gave it (closed and oriented), without the sheets. `n` is the
+ * plane's normal pointing into the half, so the half's face in the plane faces −n.
+ *
+ * A wall is rarely in the cut plane to the last bit: turned out of the axes, its vertices are stored within a float32
+ * step of the plane, not on it. manifold's split then leaves sheets of the wall in either half: two layers of
+ * triangles in the plane, facing opposite ways, with no volume between them, some as components of their own and some
+ * joined to the half along its rims. A sheet is nothing: not a piece of what comes off, not a bridge between two, not
+ * part of the cap, not a second piece of the body that stays, and it is neither shown nor saved. The rule has no size
+ * in it but FLAT_EPS: a triangle with its three vertices within FLAT_EPS of the plane lies in it, and what a half has
+ * in the plane is its one face there, facing out of it.
+ *
+ * - The cap is the in-plane triangles' area facing −n less their area facing n: a sheet's two layers cancel, and a
+ *   clean half has nothing facing n.
+ * - With nothing in the plane facing n, the mesh is manifold's as it is. Otherwise the in-plane triangles are dropped
+ *   and the half is closed again by triangulating the rims they leave. The caller has manifold accept that mesh and
+ *   counts the components on it.
+ */
+function offPlane(m: ManifoldApi, half: TriMesh, n: Vec3, s: (q: number, positions: Float32Array) => number, body: number): OffPlane {
+  const { positions: P, indices: I } = half;
+  const V = P.length / 3;
+  const on = Uint8Array.from({ length: V }, (_, q) => (Math.abs(s(q, P)) <= FLAT_EPS ? 1 : 0));
+  // The edges of the triangles standing out of the plane that run in it, as from · V + to: one whose reverse is not
+  // among them is on a rim, with an in-plane triangle on its other side.
+  const flatEdges = new Set<number>();
+  let [cap, sheets, standing] = [0, false, 0];
+  for (let t = 0; t < I.length; t += 3) {
+    const [a, b, c] = [I[t] ?? 0, I[t + 1] ?? 0, I[t + 2] ?? 0];
+    if (on[a] && on[b] && on[c]) {
+      const [ux, uy, uz] = [(P[3 * b] ?? 0) - (P[3 * a] ?? 0), (P[3 * b + 1] ?? 0) - (P[3 * a + 1] ?? 0), (P[3 * b + 2] ?? 0) - (P[3 * a + 2] ?? 0)];
+      const [vx, vy, vz] = [(P[3 * c] ?? 0) - (P[3 * a] ?? 0), (P[3 * c + 1] ?? 0) - (P[3 * a + 1] ?? 0), (P[3 * c + 2] ?? 0) - (P[3 * a + 2] ?? 0)];
+      // The triangle's area as seen from the other half: negative when it faces into this one.
+      const area = -((uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2]) / 2;
+      cap += area;
+      if (area < 0) sheets = true;
+      continue;
+    }
+    standing++;
+    for (const [from, to] of [[a, b], [b, c], [c, a]] as const) if (on[from] && on[to]) flatEdges.add(from * V + to);
+  }
+  if (standing === 0) return { mesh: null, remade: false, cap: 0 };
+  if (!sheets) return { mesh: half, remade: false, cap };
+
+  // The rims, each edge turned the way a cap's triangle has it, as the loops they close into. A vertex two rims meet
+  // at has two ways on; either leaves closed loops.
+  const onward = new Map<number, number[]>();
+  for (const edge of flatEdges) {
+    const [from, to] = [Math.floor(edge / V), edge % V];
+    if (flatEdges.has(to * V + from)) continue;
+    const ways = onward.get(to);
+    if (ways) ways.push(from);
+    else onward.set(to, [from]);
+  }
+  // In-plane coordinates u, v with u × v = −n, the half above the page: its face is wound counter-clockwise and a hole
+  // in it clockwise, as manifold's triangulator reads them.
+  const least = [0, 1, 2].reduce((k, j) => (Math.abs(n[j] ?? 0) < Math.abs(n[k] ?? 0) ? j : k), 0);
+  const e = [0, 1, 2].map((k) => (k === least ? 1 : 0)) as [number, number, number];
+  const cross = (p: readonly number[], q: readonly number[]): [number, number, number] => [
+    (p[1] ?? 0) * (q[2] ?? 0) - (p[2] ?? 0) * (q[1] ?? 0),
+    (p[2] ?? 0) * (q[0] ?? 0) - (p[0] ?? 0) * (q[2] ?? 0),
+    (p[0] ?? 0) * (q[1] ?? 0) - (p[1] ?? 0) * (q[0] ?? 0),
+  ];
+  const along = cross(n, e);
+  const u = along.map((x) => x / Math.hypot(...along));
+  const v = cross(u, n);
+  const loops: [number, number][][] = [];
+  const rim: number[] = [];
+  for (const [start, ways] of onward) {
+    while (ways.length > 0) {
+      const loop: [number, number][] = [];
+      let q = start;
+      do {
+        const [x, y, z] = [P[3 * q] ?? 0, P[3 * q + 1] ?? 0, P[3 * q + 2] ?? 0];
+        loop.push([x * (u[0] ?? 0) + y * (u[1] ?? 0) + z * (u[2] ?? 0), x * v[0] + y * v[1] + z * v[2]]);
+        rim.push(q);
+        const next = onward.get(q)?.pop();
+        if (next === undefined) throw failed({ status: 'cap', what: 'rim', body });
+        q = next;
+      } while (q !== start);
+      loops.push(loop);
+    }
+  }
+  let caps: [number, number, number][];
+  try {
+    caps = loops.length > 0 ? m.triangulate(loops) : [];
+  } catch (error) {
+    if (error instanceof m.ManifoldError) throw failed({ status: 'cap', what: 'triangulation', body });
+    throw error;
+  }
+
+  // The triangles standing out of the plane and the new ones in it, on the vertices they use.
+  const local = new Int32Array(V).fill(-1);
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const add = (q: number): void => {
+    if (local[q] === -1) {
+      local[q] = positions.length / 3;
+      positions.push(P[3 * q] ?? 0, P[3 * q + 1] ?? 0, P[3 * q + 2] ?? 0);
+    }
+    indices.push(local[q] ?? 0);
+  };
+  for (let t = 0; t < I.length; t += 3) {
+    const [a, b, c] = [I[t] ?? 0, I[t + 1] ?? 0, I[t + 2] ?? 0];
+    if (on[a] && on[b] && on[c]) continue;
+    add(a);
+    add(b);
+    add(c);
+  }
+  for (const tri of caps) for (const k of tri) add(rim[k] ?? 0);
+  return { mesh: { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) }, remade: true, cap };
+}
+
 /**
  * Cuts the included bodies of `model` at `plane` (n outward, n·p = d: the marked wall's, analysis/surface.ts) and
  * keeps the side the part is on. In §8.3's order:
@@ -77,13 +199,15 @@ export function concatMeshes(parts: readonly TriMesh[]): { mesh: TriMesh; runs: 
  * 3. Each crossing body is split by the plane; a body of several overlapping closed shells is unioned first (apply.ts's
  *    D5 case), so the kept body is the union. Nothing kept: refused `removes-body`. More components kept than the
  *    body had with something on the kept side: refused `splits`. A component wholly past the plane (a connector
- *    modelled as a loose touching shell) goes as one more piece.
+ *    modelled as a loose touching shell) goes as one more piece. What the split leaves lying in the plane with no
+ *    volume is counted on neither side and is in neither result (`offPlane`).
  * 4. Under REMOVE_MIN_VOLUME removed: refused `nothing`. The cut's cap larger than the wall it was marked on (the
  *    included triangles within WALL_DEG of n lying in the plane), or more than MAX_REMOVED_FRACTION of the included
  *    volume removed: refused `too-much` — a click on a connector's own side face, or a plane through the part.
  *
- * A status other than NoError, halves that do not add up to the body within VOLUME_TOL, or a kept vertex more than
- * FLAT_EPS past the plane throw `removal-failed`. The model is not changed.
+ * A status other than NoError, halves that do not add up to the body within VOLUME_TOL, a half made again without
+ * its sheets that manifold refuses or that has another volume (VOLUME_TOL), or a kept vertex more than FLAT_EPS past
+ * the plane throw `removal-failed`. The model is not changed.
  */
 export async function cutAt(m: ManifoldApi, model: ModelData, plane: Plane, pace: Pace, stage: (name: 'boolean') => void = () => {}): Promise<Cut> {
   const { mesh, bodies } = model;
@@ -131,6 +255,29 @@ export async function cutAt(m: ManifoldApi, model: ModelData, plane: Plane, pace
       for (const c of parts) arena.free(c);
       return parts.length;
     };
+    /** A half of body `i` without the sheets (`offPlane`), as a mesh and as a solid: `half` itself when manifold's
+     *  mesh stands, else the remade mesh as manifold accepts it, with the volume `half` has. A mesh it refuses is a
+     *  failed removal, not a part with gaps. Null when all of the half lies in the plane. */
+    const clean = (half: Manifold, n: Vec3, i: number): { mesh: TriMesh; solid: Manifold; cap: number } | null => {
+      const { mesh: off, remade, cap } = offPlane(m, meshOfManifold(half), n, s, i);
+      if (!off) return null;
+      if (!remade) return { mesh: off, solid: half, cap };
+      let solid: Manifold;
+      try {
+        solid = sound(toManifold(arena, m, off), 'capped', i);
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'not-solid') throw failed({ status: 'cap', what: 'open', body: i });
+        throw error;
+      }
+      const [before, after] = [half.volume(), solid.volume()];
+      if (Math.abs(after - before) > VOLUME_TOL * Math.abs(before)) throw failed({ status: 'cap', what: 'volume', body: i, before, after });
+      return { mesh: off, solid, cap };
+    };
+    /** Whether a component of a body has something on the kept side: a vertex more than FLAT_EPS under the plane. */
+    const under = ({ positions }: TriMesh): boolean => {
+      for (let q = 0; q < positions.length / 3; q++) if (s(q, positions) < -FLAT_EPS) return true;
+      return false;
+    };
     const kept = new Map<number, TriMesh>();
     const outs: TriMesh[] = [];
     let [pieces, removedVolume, crossedVolume, rootArea, past] = [0, 0, 0, 0, 0];
@@ -149,41 +296,32 @@ export async function cutAt(m: ManifoldApi, model: ModelData, plane: Plane, pace
       // The body's components with something on the kept side: one that lies wholly past the plane comes off whole.
       let keptSide = 0;
       for (const c of parts) {
-        if (parts.length === 1) keptSide = 1;
-        else {
-          const { positions } = meshOfManifold(c);
-          for (let q = 0; q < positions.length / 3; q++) {
-            if (s(q, positions) < -FLAT_EPS) {
-              keptSide++;
-              break;
-            }
-          }
-        }
+        if (under(meshOfManifold(c))) keptSide++;
         arena.free(c);
       }
       await pace();
 
       const halves = B.splitByPlane(plane.n, plane.d).map((h) => arena.add(h));
       const [out, keep] = [sound(halves[0] as Manifold, 'removed', i), sound(halves[1] as Manifold, 'kept', i)];
-      if (keep.isEmpty()) return { blocked: 'removes-body', depth };
-      if (count(keep) > keptSide) return { blocked: 'splits', depth };
+      // The kept half without the sheets: what is left of it is what has something under the plane, as `keptSide`
+      // counts, so a sheet is not a second piece of the body and does not join two that the cut parts.
+      const stays = keep.isEmpty() ? null : clean(keep, [-nx, -ny, -nz], i);
+      if (!stays) return { blocked: 'removes-body', depth };
+      if (count(stays.solid) > keptSide) return { blocked: 'splits', depth };
+      // The sheets have no volume, so the halves add up with them or without.
       const [vB, vOut, vKeep] = [B.volume(), out.volume(), keep.volume()];
       if (Math.abs(vKeep + vOut - vB) > VOLUME_TOL * Math.abs(vB)) throw failed({ status: 'volume', body: i, before: vB, kept: vKeep, removed: vOut });
       crossedVolume += vB;
-      if (!out.isEmpty()) {
-        pieces += count(out);
+      const off = out.isEmpty() ? null : clean(out, plane.n, i);
+      if (off) {
+        pieces += count(off.solid);
         removedVolume += vOut;
-        const off = meshOfManifold(out);
-        // The cut's cap on this body: the removed solid's triangles lying in the plane.
-        for (let t = 0; t < off.indices.length; t += 3) {
-          const [a, b, c] = [off.indices[t] ?? 0, off.indices[t + 1] ?? 0, off.indices[t + 2] ?? 0];
-          if (Math.abs(s(a, off.positions)) <= FLAT_EPS && Math.abs(s(b, off.positions)) <= FLAT_EPS && Math.abs(s(c, off.positions)) <= FLAT_EPS) rootArea += facing(off.positions, a, b, c, -1);
-        }
-        outs.push(off);
-        const left = meshOfManifold(keep);
-        for (let q = 0; q < left.positions.length / 3; q++) past = Math.max(past, s(q, left.positions));
-        kept.set(i, left);
+        rootArea += off.cap;
+        outs.push(off.mesh);
+        for (let q = 0; q < stays.mesh.positions.length / 3; q++) past = Math.max(past, s(q, stays.mesh.positions));
+        kept.set(i, stays.mesh);
       }
+      for (const h of [stays.solid, off?.solid]) if (h) arena.free(h);
       for (const h of [out, keep, B]) arena.free(h);
       await pace();
     }

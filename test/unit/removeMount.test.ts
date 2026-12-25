@@ -16,8 +16,11 @@ import {
   binOnPlate,
   boundsOf,
   gridCube,
+  hooksDoubled,
+  hooksFine,
   join,
   meshOf,
+  mulberry32,
   objFile,
   oldHooksBridging,
   oldHooksBridgingLoose,
@@ -30,6 +33,7 @@ import {
   withOldHooksRough,
   withOldHooksShells,
   withOldHooksTwoBodies,
+  withRoundPins,
 } from '../fixtures/gen';
 import { withMulticonnectBacker, withSkadisHooks } from './mountFixtures';
 
@@ -65,6 +69,8 @@ const ctx: OpContext = { progress: () => {}, yield: async () => {}, check: () =>
 const NO_PACE: Pace = async () => {};
 const BACK: Plane = { n: [0, -1, 0], d: 10 };
 const SLAB_VOLUME = 120_000;
+/** The seeded poses each part is tried in by the float32-wall sweep. */
+const POSES_EACH = 12;
 const all = (mesh: Pick<TriMesh, 'indices'>): Uint32Array => Uint32Array.from({ length: mesh.indices.length / 3 }, (_, i) => i);
 
 /** The model a session holds after loading `bytes`, with the bodies `included`. */
@@ -118,6 +124,54 @@ async function found(model: ModelData): Promise<Plane> {
   if (!first) throw new Error('no surface');
   return first.plane;
 }
+/** The mesh turned as manifold's rotate([x, y, z]) turns it (about X, then Y, then Z, degrees) and then moved by
+ *  `move`: worked in float64 and stored float32, as an exported STL is. */
+function posed({ positions, indices }: TriMesh, [rx, ry, rz]: Vec3, move: Vec3 = [0, 0, 0]): TriMesh {
+  const DEG = Math.PI / 180;
+  const out = new Float32Array(positions.length);
+  for (let q = 0; q < positions.length; q += 3) {
+    let [x, y, z] = [positions[q] ?? 0, positions[q + 1] ?? 0, positions[q + 2] ?? 0];
+    [y, z] = [y * Math.cos(rx * DEG) - z * Math.sin(rx * DEG), y * Math.sin(rx * DEG) + z * Math.cos(rx * DEG)];
+    [x, z] = [x * Math.cos(ry * DEG) + z * Math.sin(ry * DEG), -x * Math.sin(ry * DEG) + z * Math.cos(ry * DEG)];
+    [x, y] = [x * Math.cos(rz * DEG) - y * Math.sin(rz * DEG), x * Math.sin(rz * DEG) + y * Math.cos(rz * DEG)];
+    out.set([x + move[0], y + move[1], z + move[2]], q);
+  }
+  return { positions: out, indices };
+}
+/** `mesh` loaded from a float32 STL, the plane the card would cut it at (the connectors' wall when analyze.mounts
+ *  finds one, else the list's first surface) and build.removal's answer there. */
+async function previewOf(mesh: TriMesh): Promise<{ model: ModelData; plane: Plane; preview: Awaited<ReturnType<ReturnType<typeof sessions.createSession>['removal']>> }> {
+  const session = sessions.createSession();
+  const model = await session.load({ file: binaryStl(mesh).slice().buffer, name: 'posed.stl' }, ctx);
+  const plane = (await session.mounts({}, ctx))?.surface.plane ?? (await session.surfaces({}, ctx))[0]?.plane;
+  if (!plane) throw new Error('no surface');
+  return { model, plane, preview: await session.removal({ plane }, ctx) };
+}
+/** The area of the mesh's triangles whose three vertices lie within FLAT_EPS of the plane; with `facing`, of those
+ *  among them whose normal has a part along it. */
+function inPlaneArea(mesh: TriMesh, { n, d }: Plane, facing?: Vec3): number {
+  const { positions: P, indices: I } = mesh;
+  const on = (q: number): boolean => Math.abs(n[0] * (P[3 * q] ?? 0) + n[1] * (P[3 * q + 1] ?? 0) + n[2] * (P[3 * q + 2] ?? 0) - d) <= FLAT_EPS;
+  let area = 0;
+  for (let t = 0; t < I.length / 3; t++) {
+    if (!on(I[3 * t] ?? 0) || !on(I[3 * t + 1] ?? 0) || !on(I[3 * t + 2] ?? 0)) continue;
+    const normal = triNormal(mesh, t);
+    if (!facing || (normal && normal[0] * facing[0] + normal[1] * facing[1] + normal[2] * facing[2] > 0)) area += areaOf(mesh, t);
+  }
+  return area;
+}
+/** A direction turned as `posed` turns a mesh. */
+const turned = (v: Vec3, turn: Vec3): Vec3 => [...posed({ positions: Float32Array.from(v), indices: new Uint32Array(0) }, turn).positions] as Vec3;
+/** The plane a wall facing `n` is cut at: through the highest of the mesh's vertices within 0.01 mm of offset `d`
+ *  (surface.ts's fit, by hand). */
+function wallPlane({ positions: P }: TriMesh, n: Vec3, d: number): Plane {
+  let top = -Infinity;
+  for (let q = 0; q < P.length; q += 3) {
+    const at = n[0] * (P[q] ?? 0) + n[1] * (P[q + 1] ?? 0) + n[2] * (P[q + 2] ?? 0);
+    if (Math.abs(at - d) < 0.01) top = Math.max(top, at);
+  }
+  return { n, d: top };
+}
 /** `withOldHooks` as body 0 and `second` as body 1, from an OBJ. */
 async function twoBodyModel(second: TriMesh, included?: boolean[]): Promise<ModelData> {
   const first = await withOldHooks();
@@ -167,17 +221,23 @@ const BAD_SPLITS: Record<'volume' | 'past-plane', (halves: [Half, Half]) => [Hal
   },
 };
 /** The kept half's mesh as `change` leaves its triangles: closed and sound in manifold, not in what cutAt reads. */
-const keptMesh = (change: (triVerts: Uint32Array) => Uint32Array) => ([, kept]: [Half, Half]): void => {
+const keptMesh = (change: (triVerts: Uint32Array, vertProperties: Float32Array) => Uint32Array) => ([, kept]: [Half, Half]): void => {
   const real = kept.getMesh.bind(kept);
   kept.getMesh = () => {
     const mesh = real();
-    return { numProp: mesh.numProp, vertProperties: mesh.vertProperties, triVerts: change(Uint32Array.from(mesh.triVerts)) };
+    return { numProp: mesh.numProp, vertProperties: mesh.vertProperties, triVerts: change(Uint32Array.from(mesh.triVerts), mesh.vertProperties) };
   };
 };
-/** The triangles with the first one turned over: every edge still has its two triangles, and the winding is broken. */
-function turnedOver(tris: Uint32Array): Uint32Array {
-  [tris[0], tris[1]] = [tris[1] ?? 0, tris[0] ?? 0];
-  return tris;
+/** The triangles with one turned over: every edge still has its two triangles, and the winding is broken. The first
+ *  that does not lie in BACK, since a triangle in the cut plane facing the wrong way is a sheet's and is made again
+ *  (removeMount's `offPlane`). */
+function turnedOver(tris: Uint32Array, positions: Float32Array): Uint32Array {
+  for (let t = 0; t < tris.length; t += 3) {
+    if ([0, 1, 2].every((j) => Math.abs((positions[3 * (tris[t + j] ?? 0) + 1] ?? 0) + BACK.d) <= FLAT_EPS)) continue;
+    [tris[t], tris[t + 1]] = [tris[t + 1] ?? 0, tris[t] ?? 0];
+    return tris;
+  }
+  throw new Error('every triangle lies in the plane');
 }
 /** What stands past `plane` of the solid `mesh`, measured apart from cutAt: its volume, and its cap, the area of its
  *  triangles lying in the plane. */
@@ -507,6 +567,107 @@ describe('build/removeMount: cutAt (§8.3)', () => {
     expect(await volumeOf(off.removed)).toBeCloseTo(1000, 1);
     expect(await volumeOf(off.mesh)).toBeCloseTo(SLAB_VOLUME, 1);
     expect(bridge.liveHandles()).toBe(0);
+  });
+
+  it('a wall flat only to float32 precision: the named poses (§8.3)', async () => {
+    // Two round pins on a wall turned 10° about Z and moved: the wall's vertices are within 1e-5 mm of the plane, not
+    // on it. Two pieces on a root of two Ø 5.8 48-gons, 52.7 mm².
+    const pins = await previewOf(posed(await withRoundPins(5.8, 25.4), [0, 0, 10], [100, 50, 20]));
+    expect(pins.preview.blocked).toBeNull();
+    expect(pins.preview.pieces).toBe(2);
+    expect(inPlaneArea(pins.preview.removed as TriMesh, pins.plane)).toBeCloseTo(52.69, 1);
+    expect(await volumeOf(pins.preview.removed as TriMesh)).toBeCloseTo(526.91, 1);
+    // Hooks as loose shells touching the wall face to face: the kept half is the plate alone.
+    const doubled = await previewOf(posed(hooksDoubled(), [5, 60, 0]));
+    expect(doubled.preview.blocked).toBeNull();
+    expect(doubled.preview.pieces).toBe(2);
+    // A pose in which the split leaves a sheet on the kept half too, joined to the plate: the part that is saved is
+    // the plate's 12 triangles, with nothing lying on its wall face down.
+    const sheeted = posed(hooksDoubled(), [184.262425750494, 250.29203290119767, 113.88523371890187], [190.25935409590602, -174.79887325316668, 105.05813984200358]);
+    const under = await previewOf(sheeted);
+    expect(under.preview.pieces).toBe(2);
+    const plate = done(await cut(under.model, under.plane)).mesh;
+    expect(plate.indices.length / 3).toBe(12);
+    expect(inPlaneArea(plate, under.plane, [-under.plane.n[0], -under.plane.n[1], -under.plane.n[2]])).toBe(0);
+    expect(Math.abs((await volumeOf(plate)) - SLAB_VOLUME)).toBeLessThan(1e-4 * SLAB_VOLUME);
+    const five = await previewOf(posed(hooksFine(5, 3), [31, 47, 73], [123.4, 56.7, 89.1]));
+    expect(five.preview.blocked).toBeNull();
+    expect(five.preview.pieces).toBe(5);
+    expect(bridge.liveHandles()).toBe(0);
+  });
+
+  it('a wall flat only to float32 precision: seeded poses give the axis-aligned answer (§8.3)', async () => {
+    const parts: [string, TriMesh][] = [
+      ['withRoundPins(5.8, 25.4)', await withRoundPins(5.8, 25.4)],
+      ['hooksDoubled', hooksDoubled()],
+      ['hooksFine(5, 1)', hooksFine(5, 1)],
+      ['hooksFine(5, 3)', hooksFine(5, 3)],
+      ['withOldHooks', await withOldHooks()],
+    ];
+    const random = mulberry32(83);
+    for (const [name, mesh] of parts) {
+      const asMade = await previewOf(mesh);
+      expect(asMade.preview.blocked, name).toBeNull();
+      const removed = asMade.preview.removed as TriMesh;
+      const [root, volume] = [inPlaneArea(removed, asMade.plane), await volumeOf(removed)];
+      const plate = await volumeOf(done(await cut(asMade.model, asMade.plane)).mesh);
+      expect(root, name).toBeGreaterThan(10);
+      for (let k = 0; k < POSES_EACH; k++) {
+        const turn: Vec3 = [360 * random(), 360 * random(), 360 * random()];
+        const move: Vec3 = [400 * random() - 200, 400 * random() - 200, 400 * random() - 200];
+        const at = `${name} turned ${turn.join()} moved ${move.join()}`;
+        const session = sessions.createSession();
+        await session.load({ file: binaryStl(posed(mesh, turn, move)).slice().buffer, name: 'posed.stl' }, ctx);
+        const plane = (await session.mounts({}, ctx))?.surface.plane ?? (await session.surfaces({}, ctx))[0]?.plane;
+        if (!plane) throw new Error(`no surface: ${at}`);
+        const preview = await session.removal({ plane }, ctx);
+        expect(preview.blocked, at).toBeNull();
+        expect(preview.pieces, at).toBe(asMade.preview.pieces);
+        const off = preview.removed as TriMesh;
+        // The red solid is what comes off and no more: closed, the same volume, and in the plane only its root.
+        const solid = await solidOf(off);
+        expect(solid.status, at).toBe('NoError');
+        expect(solid.components, at).toBe(asMade.preview.pieces);
+        expect(Math.abs(solid.volume - volume), at).toBeLessThan(1e-3 * volume);
+        expect(Math.abs(inPlaneArea(off, plane) - root), at).toBeLessThan(0.01 * root);
+        expect(inPlaneArea(off, plane, plane.n), at).toBe(0);
+        // And the cut that is applied leaves the plate in one piece, with nothing lying on its wall face down.
+        const cleaned = await session.removeMount({ plane }, ctx);
+        const kept = await solidOf(cleaned.mesh);
+        expect(kept.status, at).toBe('NoError');
+        expect(kept.components, at).toBe(1);
+        expect(inPlaneArea(cleaned.mesh, plane, [-plane.n[0], -plane.n[1], -plane.n[2]]), at).toBe(0);
+        expect(Math.abs(kept.volume - plate), at).toBeLessThan(1e-4 * plate);
+        expect(bridge.liveHandles(), at).toBe(0);
+      }
+    }
+  });
+
+  it('a wall flat only to float32 precision: a real refusal is still one in seeded poses (§8.3)', async () => {
+    const random = mulberry32(29);
+    const [bridging, loose, hooked, bare] = [await oldHooksBridging(), await oldHooksBridgingLoose(), await withOldHooks(), await slab()];
+    for (let k = 0; k < POSES_EACH; k++) {
+      const turn: Vec3 = [360 * random(), 360 * random(), 360 * random()];
+      const move: Vec3 = [400 * random() - 200, 400 * random() - 200, 400 * random() - 200];
+      const at = `turned ${turn.join()} moved ${move.join()}`;
+      const n = turned(BACK.n, turn);
+      const back = BACK.d + n[0] * move[0] + n[1] * move[1] + n[2] * move[2];
+      // The bar that is all that joins two blocks, alone and beside a loose block wholly past the wall.
+      for (const [name, mesh] of [['bridging', bridging], ['bridging, loose', loose]] as const) {
+        const model = await stlModel(posed(mesh, turn, move));
+        expect((await cut(model, wallPlane(model.mesh, n, back))).blocked, `${name} ${at}`).toBe('splits');
+      }
+      // A plane through the middle of the part, and one in a peg's own +X side face.
+      const model = await stlModel(posed(hooked, turn, move));
+      expect((await cut(model, { n, d: back - 10 })).blocked, `through the part ${at}`).toBe('too-much');
+      const side = turned([1, 0, 0], turn);
+      const beside = wallPlane(model.mesh, side, 42.3 + side[0] * move[0] + side[1] * move[1] + side[2] * move[2]);
+      expect((await cut(model, beside)).blocked, `a peg's side ${at}`).toBe('too-much');
+      // Nothing stands out of a bare slab's back.
+      const plain = await stlModel(posed(bare, turn, move));
+      expect((await cut(plain, wallPlane(plain.mesh, n, back))).blocked, `bare ${at}`).toBe('nothing');
+      expect(bridge.liveHandles(), at).toBe(0);
+    }
   });
 
   it('11. no handle outlives the op: a cancel at every pace point', async () => {

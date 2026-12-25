@@ -19,7 +19,7 @@ import type { BoardId } from '../app/settings';
 import { DeviceNote } from './DeviceNote';
 import { openFilePicker } from './DropZone';
 import { Footer } from './Footer';
-import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
+import { Card, Decline, Go, Key, Link, Stopped, useSecondPress } from './GuidedParts';
 import type { Later } from './LaterSteps';
 import './styles/guided.css';
 
@@ -135,6 +135,9 @@ export function Guided({
   onFile: (file: File) => void;
 }) {
   const flags = useFlags();
+  // Just after "Remove them" was pressed (§8.2): the button that stands where it stood, Cancel on the waiting card or
+  // "Looks good!" on the seat card, is disabled for as long as the press could be followed by a double click's second.
+  const second = useSecondPress();
   const [alts, setAlts] = useState(false);
   const screen = guidedScreen(state, view, flags);
   const { shown, slots } = view;
@@ -273,7 +276,7 @@ export function Guided({
         testId="g-wait"
         primary={
           busy !== null && (
-            <button type="button" class="button" data-testid="g-cancel" ref={cancel} onClick={() => controller.cancel()}>
+            <button type="button" class="button" data-testid="g-cancel" ref={cancel} disabled={second} onClick={() => controller.cancel()}>
               {G.G_CANCEL}
             </button>
           )
@@ -320,7 +323,7 @@ export function Guided({
             ]}
           />
         }
-        primary={<Go testId="g-seat-good" disabled={!can || none} onClick={() => void controller.confirmHangs()} />}
+        primary={<Go testId="g-seat-good" disabled={!can || none || second} onClick={() => void controller.confirmHangs()} />}
       >
         {!fixing && <Decline label={G.G_NOT_RIGHT} testId="g-seat-no" onClick={() => setGuidedFlags({ fixing: true })} />}
         {fixing && mount !== null && (

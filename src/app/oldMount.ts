@@ -8,14 +8,18 @@
 //   controller had sent behind it. A call nobody wants any more runs to its end and its answer is dropped.
 // - One at a time, the latest wins. Every action takes the next number (the link, a chip, a click, "Remove them",
 //   leaving). The card's calls go to the worker one at a time, a call left in flight by a closed card counted too; of
-//   the actions waiting only the latest is sent. A preview is written only while the card's plane is the one it was
-//   asked for.
+//   the actions waiting only the latest is sent. A click on the part is an action only once it hits: until pick.ray
+//   has answered it has written nothing, so it displaces no list or preview that waits, and one that misses leaves
+//   that one to be sent. A preview is written only while the card's plane is the one it was asked for.
 // - Only over its own last write. `removal` is written only while the store's is still the object written last here,
 //   on the model the card was opened on. The controller's `removal: null` and `end()` break that chain; only `start()`
 //   begins a new one. A card that was closed is never written back, whatever arrives later.
 // - No store `busy` for the list, the pick and the previews: picking stays on and the chips stay live.
 // - A call answered `cancelled` (a respawn another call caused) is sent once more. A second one, or any other error, is
 //   the action's failure, said on the card. An error only a reload helps is the error phase.
+// - A call left in flight that crashes the worker takes the controller's calls behind it along, as `cancelled`. It is
+//   still not aborted at leaving (that would be the same respawn, every time, instead of only on a crash): the client
+//   names the crash in those answers (`detail.cause`), and `describeError` says it in place of a load's words.
 // "Remove them" and "Put them back" replace the model through the controller, as its model updates of kind 'part'.
 import { WALL_DIST } from '../geom/tolerances';
 import type { MarkedSurface, ModelData, Plane, Vec3 } from '../geom/types';
@@ -28,6 +32,9 @@ import type { RemovalState } from './store';
 /** A removal that was never sent ends as one the user cancelled does: only the user's Cancel stops it before it is sent. */
 const NOT_SENT: AppErrorJSON = { code: 'cancelled', message: 'Cancelled.', recoverable: true };
 
+/** A put-back a respawn interrupted, with nothing to say what caused it: the part is as it was, and a second press works. */
+const PUT_BACK_INTERRUPTED: AppErrorJSON = { code: 'internal', message: 'Put them back was interrupted.', recoverable: true };
+
 /** The list's own rule for repeats (§8.3): one surface when the normals are within 1° and the offsets within WALL_DIST. */
 const SAME_COS = Math.cos(Math.PI / 180);
 const samePlane = (a: Plane, b: Plane): boolean => a.n[0] * b.n[0] + a.n[1] * b.n[1] + a.n[2] * b.n[2] >= SAME_COS && Math.abs(a.d - b.d) <= WALL_DIST;
@@ -39,11 +46,16 @@ export class OldMount {
   private since = 0;
   /** The card's state as written last here; null once the card was left. */
   private last: RemovalState | null = null;
-  /** The model the open card's list and previews are of. */
+  /** The model the open card's list and previews are of; null once the card was left, so the mesh is not kept. */
   private model: ModelData | null = null;
-  /** A call of the card is with the worker, and the latest action waiting behind it. */
+  /** A call of the card is with the worker. */
   private running = false;
+  /** The latest list or preview waiting behind it: its action has written the card's state, so it must be sent. */
   private waiting: (() => Promise<void>) | null = null;
+  /** The card's list is the one waiting: nothing of the card goes before it. */
+  private listWaits = false;
+  /** The latest click waiting behind it. It has chosen nothing yet, so it replaces `waiting` only once it selects. */
+  private clicked: (() => Promise<void>) | null = null;
   /** "Put them back" is under way. */
   private restoring = false;
 
@@ -72,21 +84,37 @@ export class OldMount {
 
   /** An action's last write: the card stops working with it, unless a later action waits. */
   private done(n: number, patch: Partial<RemovalState>): void {
-    this.write(n, this.waiting ? patch : { ...patch, working: null });
+    this.write(n, this.waiting || this.clicked ? patch : { ...patch, working: null });
   }
 
-  /** Runs `task` once the card's call in flight has answered; a task that waited is dropped for a later one. */
-  private run(task: () => Promise<void>): void {
-    if (this.running) {
-      this.waiting = task;
+  /**
+   * Runs `task` once the card's call in flight has answered. A list or a preview that waited is dropped for a later
+   * one, and takes any click waiting with it (the click is the older action). A click that waited is dropped for a
+   * later click only: the list or preview waiting stays.
+   */
+  private run(task: () => Promise<void>, kind: 'list' | 'preview' | 'click'): void {
+    if (!this.running) return this.send(task);
+    if (kind === 'click') {
+      this.clicked = task;
       return;
     }
+    this.waiting = task;
+    this.listWaits = kind === 'list';
+    this.clicked = null;
+  }
+
+  private send(task: () => Promise<void>): void {
     this.running = true;
     void task().then(() => {
       this.running = false;
-      const next = this.waiting;
-      this.waiting = null;
-      if (next) this.run(next);
+      // A click goes before the preview that waits: pick.ray is short, and a hit saves the preview nobody would see.
+      // It never goes before the card's list, which a click needs to find its chip.
+      const click = this.listWaits ? null : this.clicked;
+      const next = click ?? this.waiting;
+      if (click) this.clicked = null;
+      else this.waiting = null;
+      if (!click) this.listWaits = false;
+      if (next) this.send(next);
       // An action that ended without a word (a click that missed): nothing is in flight or waiting any more.
       else if (this.last?.working === 'list' || this.last?.working === 'preview') this.write(this.since, { working: null });
     });
@@ -152,7 +180,7 @@ export class OldMount {
       } catch (e) {
         this.fail(n, e, true);
       }
-    });
+    }, 'list');
   }
 
   /** A chip: that surface is selected and previewed, again too. No effect without a card or while it removes. */
@@ -163,13 +191,16 @@ export class OldMount {
     const n = ++this.seq;
     const { plane } = surface;
     this.write(n, { selected: which, plane, preview: null, notFlat: false, failed: null, working: 'preview' });
-    this.run(() => this.preview(n, plane));
+    this.run(() => this.preview(n, plane), 'preview');
   }
 
   /**
    * A click on the part: the flat surface under it is marked, selected and previewed. A miss changes nothing; a spot
    * that is not flat clears the selection and says so. Nothing is written until pick.ray has answered, and the steps
    * after it happen only while this click is still the latest action, so a chip chosen since is never overwritten.
+   * Only when it writes its choice is the click the action that counts: a preview that waited (a chip chosen before
+   * the click) is dropped then, or with the click's failure, which is the card's last word; after a miss, or a hit a
+   * later click replaced before its surface was known, it is sent.
    */
   markAt(originM: Vec3, dirM: Vec3): void {
     const open = this.card();
@@ -178,9 +209,13 @@ export class OldMount {
     this.run(async () => {
       try {
         const hit = await this.ask(n, 'pick.ray', { originM, dirM });
-        if (!hit || n !== this.seq || !this.write(n, { marks: (this.last?.marks ?? 0) + 1, working: 'preview' })) return;
+        if (!hit || n !== this.seq) return;
+        if (!this.write(n, { marks: (this.last?.marks ?? 0) + 1, working: 'preview' })) return;
         const surface = await this.ask(n, 'analyze.surfaceAt', { tri: hit.tri });
         if (n !== this.seq) return;
+        // Only here does the click choose: a later click that came while the surface was asked for leaves the preview
+        // that waits to be sent, should it miss.
+        this.waiting = null;
         if (!surface) return this.done(n, { selected: null, plane: null, preview: null, notFlat: true, failed: null });
         // A surface the list has selects its chip; any other is the picked one, in the place of the one before it.
         const listed = (this.last?.surfaces ?? []).findIndex((s) => samePlane(s.plane, surface.plane));
@@ -188,9 +223,10 @@ export class OldMount {
         const patch: Partial<RemovalState> = listed >= 0 ? { selected: listed } : { selected: 'picked', picked: surface };
         if (this.write(n, { ...patch, plane: marked.plane, preview: null, notFlat: false, failed: null, working: 'preview' })) await this.preview(n, marked.plane);
       } catch (e) {
+        if (n === this.seq) this.waiting = null;
         this.fail(n, e, n === this.seq);
       }
-    });
+    }, 'click');
   }
 
   /**
@@ -265,7 +301,8 @@ export class OldMount {
   /**
    * "Put them back": the part as it was before any removal, and the analysis again. The store takes the object main
    * kept, not the worker's copy of it. No effect with nothing to put back, while something is in flight, or with the
-   * card open. A failure is the error phase, with the part to put back kept.
+   * card open. A failure is the error phase, with the part to put back kept; so is a put-back another call's respawn
+   * interrupted. Only one the user cancelled ends without a word.
    *
    * It counts as "Keep them" for the part that comes back (§8.4): the user has just asked for its connectors, so the
    * scan of it brings the seat card with its line, not the card that asks whether to remove them first. Said before the
@@ -275,7 +312,7 @@ export class OldMount {
   async putBack(): Promise<void> {
     const { restore, busy, removal, model } = this.host.store.get();
     if (!restore || busy !== null || removal) return;
-    const out: { error: AppErrorJSON | null } = { error: null };
+    const out: { error: AppErrorJSON | null; own: boolean } = { error: null, own: false };
     this.keep(restore);
     this.restoring = true;
     await this.host.replace(() => async (options) => {
@@ -283,6 +320,8 @@ export class OldMount {
         await this.geom().call('session.load', { model: restore }, options);
       } catch (e) {
         out.error = toErrorJSON(e);
+        // Its own signal aborted: the user cancelled it. Any other `cancelled` is a respawn another call caused.
+        out.own = out.error.code === 'cancelled' && options.signal?.aborted === true;
         throw e;
       } finally {
         // Answered, whichever way: the update's last change of the store follows, and the link's render reads this.
@@ -292,7 +331,11 @@ export class OldMount {
     });
     this.restoring = false;
     const s = this.host.store.get();
-    if (out.error && out.error.code !== 'cancelled' && s.phase === 'ready' && s.model === model) this.host.store.set({ phase: 'error', error: out.error });
+    if (!out.error || out.own || s.phase !== 'ready' || s.model !== model) return;
+    // One the user did not cancel is said too, so a press never looks as if it did nothing: by the crash that caused
+    // it when the answer names one, else as something to try again. Never as a `cancelled`, which reads as a load's.
+    const interrupted = out.error.code === 'cancelled' && out.error.detail?.cause === undefined;
+    this.host.store.set({ phase: 'error', error: interrupted ? PUT_BACK_INTERRUPTED : out.error });
   }
 
   /**
@@ -302,7 +345,11 @@ export class OldMount {
   end(): void {
     this.seq++;
     this.last = null;
+    // The part is not kept for a card that is gone: a call still in flight took what it needs at its press.
+    this.model = null;
     this.waiting = null;
+    this.listWaits = false;
+    this.clicked = null;
     if (this.host.store.get().removal) this.host.store.set({ removal: null });
   }
 }

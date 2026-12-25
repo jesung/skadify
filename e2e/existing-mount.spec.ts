@@ -356,7 +356,13 @@ test('on a phone the card fits: the bar, its chips and the part above it @phone'
       const head = await boxOf(card.locator('.g-head'));
       expect(bar.y - (head.y + head.height), `chip ${id}: the free band`).toBeGreaterThanOrEqual(180);
       const view = await boxOf(canvasOf(page));
-      await expect.poll(async () => view.y + Number(await canvasOf(page).getAttribute('data-must-see-bottom')) * view.height, `chip ${id}: the part above the bar`).toBeLessThanOrEqual(bar.y);
+      // An empty attribute (nothing reported as drawn) is not "above the bar": Number('') is 0.
+      await expect
+        .poll(async () => {
+          const share = Number(await canvasOf(page).getAttribute('data-must-see-bottom'));
+          return share > 0 ? view.y + share * view.height : Number.POSITIVE_INFINITY;
+        }, `chip ${id}: the part above the bar`)
+        .toBeLessThanOrEqual(bar.y);
     }
     // The tapped point lay in the free band.
     const [head, bar] = [await boxOf(card.locator('.g-head')), await boxOf(card.locator('.g-bar'))];
@@ -380,6 +386,25 @@ test('on a phone the card fits: the bar, its chips and the part above it @phone'
     await seated(page);
     await expect(asks(page)).toHaveCount(0);
   }
+});
+
+test('a double click on Remove them removes them and stops nothing', async ({ page }) => {
+  // A sure find: the found card comes first (R1b4), and `openOldMount` presses its primary.
+  await dropped(page, await hooked(), 'found');
+  await openOldMount(page);
+  await expect(go(page)).toBeEnabled();
+  // On this small part the removal is over at once, and the waiting card's Cancel, a narrower button, comes to stand at
+  // the right end of where "Remove them" was (§8.2): the second press must not reach it, nor "Looks good!" after it.
+  // The second press comes 150 ms after the first, as a person's does: by then the removal is over and the next card
+  // is up, which two presses with no pause between them would not show.
+  const box = (await go(page).boundingBox())!;
+  const [x, y] = [box.x + box.width - 12, box.y + box.height / 2];
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(150);
+  await page.mouse.click(x, y);
+  await expect(page.getByTestId('g-removed')).toBeVisible({ timeout: 60_000 });
+  await seated(page);
+  await expect(page.getByTestId('g-retry')).toHaveCount(0);
 });
 
 test('Back removes nothing', async ({ page }) => {

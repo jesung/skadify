@@ -135,7 +135,9 @@ export class RpcClient<Ops> {
     }
     if (!res.ok && res.error.fatal) {
       const failed = AppError.fromJSON(res.error);
-      this.replace((id) => (id === res.id ? failed : cancelled()), true);
+      // The other calls did not fail, they were lost with the worker: `cancelled`, as after a hard cancel, but naming
+      // what killed it, so their callers can say that and not that somebody cancelled.
+      this.replace((id) => (id === res.id ? failed : new AppError('cancelled', 'Cancelled.', { detail: { cause: failed.code } })), true);
       return;
     }
     const entry = this.settle(res.id);
