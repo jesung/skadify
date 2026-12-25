@@ -484,6 +484,52 @@ export function cutProblems(positions: ArrayLike<number>, ring: number[], triang
 }
 
 /**
+ * `cutProblems` for a face with corners in a row at one position (and a last corner at its first's), which the
+ * pass reads as one corner. `kept` is the ring without them and `aside` the vertices set aside. The triangles with
+ * area, each set-aside vertex read as the kept vertex it repeats, must be a right cut of `kept`; the others must be
+ * as many as the corners set aside and name each of those; every vertex of the ring must be named. Area is exact.
+ */
+export function repeatCutProblems(positions: ArrayLike<number>, ring: number[], triangles: ArrayLike<number>): { kept: number[]; aside: number[]; problems: string[] } {
+  const same = (a: number, b: number): boolean => [0, 1, 2].every((k) => positions[3 * a + k] === positions[3 * b + k]);
+  const kept: number[] = [];
+  const aside: number[] = [];
+  const read = new Map<number, number>();
+  for (const vertex of ring) {
+    const last = kept.at(-1);
+    if (last === undefined || !same(vertex, last)) kept.push(vertex);
+    else {
+      aside.push(vertex);
+      read.set(vertex, last);
+    }
+  }
+  while (kept.length > 1 && same(kept.at(-1) ?? 0, kept[0] ?? 0)) {
+    const closing = kept.pop() ?? 0;
+    aside.push(closing);
+    read.set(closing, kept[0] ?? 0);
+    // Those set aside as repeats of it repeat the first corner too.
+    for (const [vertex, as] of read) if (as === closing) read.set(vertex, kept[0] ?? 0);
+  }
+  for (const vertex of kept) read.set(vertex, vertex);
+  const withArea: number[] = [];
+  const without: number[] = [];
+  for (let t = 0; t + 2 < triangles.length; t += 3) {
+    const [a = 0, b = 0, c = 0] = [triangles[t], triangles[t + 1], triangles[t + 2]];
+    // In whole numbers (a float32 times 2^149 is one): float64 rounds the differences of coordinates far apart in size.
+    const at = (v: number, k: number): bigint => BigInt((positions[3 * v + k] ?? 0) * 2 ** 149);
+    const edge = (v: number): [bigint, bigint, bigint] => [at(v, 0) - at(a, 0), at(v, 1) - at(a, 1), at(v, 2) - at(a, 2)];
+    const [p, q] = [edge(b), edge(c)];
+    const flat = p[1] * q[2] === p[2] * q[1] && p[2] * q[0] === p[0] * q[2] && p[0] * q[1] === p[1] * q[0];
+    (flat ? without : withArea).push(a, b, c);
+  }
+  const problems = cutProblems(positions, kept, withArea.map((vertex) => read.get(vertex) ?? vertex));
+  if (triangles.length !== 3 * (ring.length - 2)) problems.push(`${triangles.length / 3} triangles for ${ring.length} corners`);
+  if (without.length !== 3 * aside.length) problems.push(`${without.length / 3} triangles with no area for ${aside.length} corners set aside`);
+  for (const vertex of aside) if (!without.includes(vertex)) problems.push(`${vertex}: set aside and in no triangle with no area`);
+  for (const vertex of ring) if (!Array.prototype.includes.call(triangles, vertex)) problems.push(`${vertex}: not named`);
+  return { kept, aside, problems };
+}
+
+/**
  * An L-shaped prism of area 3 and height `depth`, as polygons: its two caps (six corners each, both written from
  * (2, 0), where a fan lays a triangle across the notch), the top one first, then its six side quads; all outward.
  */

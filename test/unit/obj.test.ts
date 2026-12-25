@@ -2,7 +2,7 @@ import { strToU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { LIMITS } from '../../src/io/limits';
 import { parseObj } from '../../src/io/obj';
-import { binOnPlate, bufferProblems, cutProblems, fanOf, lPrism, objFile, slab, solidOf } from '../fixtures/gen';
+import { binOnPlate, bufferProblems, cutProblems, fanOf, lPrism, objFile, repeatCutProblems, slab, solidOf } from '../fixtures/gen';
 
 const tick = async (): Promise<void> => {};
 const read = (text: string, maxTriangles = LIMITS.maxTriangles) => parseObj(strToU8(text), maxTriangles, tick);
@@ -61,15 +61,33 @@ describe('io/obj', () => {
       expect([...(await read(`${L}f 6 1 2 3 4 5\n`)).mesh.indices]).toEqual(fanOf([5, 0, 1, 2, 3, 4]));
     });
 
-    // Queued (TODO.md): two corners in a row at one position keep the whole face from a cut.
+    // Corners in a row at one position are read as one corner; each set aside keeps a triangle with no area, in the
+    // face's last slots: the corner before it, itself, the next kept corner.
     it.each([
-      ['the same vertex named twice in a row', `${L}f 1 2 3 4 4 5 6\n`, [0, 1, 2, 3, 3, 4, 5]],
-      ['two vertices at one position, one after the other', `${L.replace('v 1 2 0\n', 'v 1 2 0\nv 1 2 0\n')}f 1 2 3 4 5 6 7\n`, [0, 1, 2, 3, 4, 5, 6]],
-      ['its first corner named again to close it', `${L}f 1 2 3 4 5 6 1\n`, [0, 1, 2, 3, 4, 5, 0]],
-    ])('still fans the L from (2, 0) across its notch: %s', async (_, text, ring) => {
-      const { mesh } = await read(text);
+      ['the same vertex named twice in a row', `${L}f 1 2 3 4 4 5 6\n`, [0, 1, 2, 3, 3, 4, 5], [3, 3, 4]],
+      ['two vertices at one position, one after the other', `${L.replace('v 1 2 0\n', 'v 1 2 0\nv 1 2 0\n')}f 1 2 3 4 5 6 7\n`, [0, 1, 2, 3, 4, 5, 6], [3, 4, 5]],
+      ['its first corner named again to close it', `${L}f 1 2 3 4 5 6 1\n`, [0, 1, 2, 3, 4, 5, 0], [5, 0, 0]],
+    ])('cuts the L written from (2, 0) inside the face, with two corners in a row at one position: %s', async (_, text, ring, filler) => {
+      const { mesh, bodies, nanDropped } = await read(text);
       // The fan's second triangle, (2, 0) (1, 1) (1, 2), lies across the notch.
-      expect([...mesh.indices]).toEqual(fanOf(ring));
+      expect([...mesh.indices]).not.toEqual(fanOf(ring));
+      const { kept, aside, problems } = repeatCutProblems(mesh.positions, ring, mesh.indices);
+      expect(problems).toEqual([]);
+      expect(kept).toHaveLength(6);
+      expect(aside).toHaveLength(1);
+      expect(cutProblems(mesh.positions, kept, mesh.indices.subarray(0, 12))).toEqual([]);
+      expect([...mesh.indices.subarray(12)]).toEqual(filler);
+      expect(bodies).toMatchObject([{ triStart: 0, triCount: 5 }]);
+      expect(nanDropped).toBe(0);
+    });
+
+    it.each([
+      ['f 1 2 3 3', [0, 1, 2, 2]],
+      ['f 1 1 2 3', [0, 0, 1, 2]],
+      ['f 1 2 2 3', [0, 1, 1, 2]],
+      ['f 6 1 2 3 4 5 6', [5, 0, 1, 2, 3, 4, 5]],
+    ])('keeps the fan of a face whose fan is right but for corners in a row at one position: %s', async (face, ring) => {
+      expect([...(await read(`${L}${face}\n`)).mesh.indices]).toEqual(fanOf(ring));
     });
 
     it('cuts the L in the second of two bodies: both bodies\' triangles where they were', async () => {

@@ -5,7 +5,7 @@ import { LIMITS, type MemoryRule } from '../../src/io/limits';
 import { estimateBytes } from '../../src/io/memory';
 import { parsePly } from '../../src/io/ply';
 import { AppError } from '../../src/rpc/protocol';
-import { bufferProblems, concatBytes as concat, cutProblems, fanOf, gridCube, gridCubeQuads, lPrism, PLY_SIZES as SIZES, plyFile, plyHeader, putPlyScalar as putScalar, solidOf, type PlyElement, type PlyFormat, type PlyProperty, type PlyRow } from '../fixtures/gen';
+import { bufferProblems, concatBytes as concat, cutProblems, fanOf, gridCube, gridCubeQuads, lPrism, PLY_SIZES as SIZES, plyFile, plyHeader, putPlyScalar as putScalar, repeatCutProblems, solidOf, type PlyElement, type PlyFormat, type PlyProperty, type PlyRow } from '../fixtures/gen';
 
 // --- Fixtures. ---
 
@@ -213,6 +213,34 @@ describe('io/ply', () => {
     it.each(FORMATS)('keeps the L written from (0, 0), whose fan is right: %s', async (format) => {
       const ring = [5, 0, 1, 2, 3, 4];
       expect([...(await read(plyFile(format, [lVertices, faces([ring])]))).mesh.indices]).toEqual(fanOf(ring));
+    });
+
+    // Corners in a row at one position are read as one corner; each set aside keeps a triangle with no area, in the
+    // face's last slots: the corner before it, itself, the next kept corner.
+    it.each(FORMATS)('cuts the L written from (2, 0) with corners in a row at one position: %s', async (format) => {
+      // Vertex 6 is at vertex 3's position.
+      const vertices: PlyElement = { ...lVertices, rows: [...lVertices.rows, [1, 2, 0]] };
+      const cases: [number[], number[]][] = [
+        [[0, 1, 2, 3, 6, 4, 5], [3, 6, 4]],
+        [[0, 1, 2, 3, 3, 4, 5], [3, 3, 4]],
+        [[0, 1, 2, 3, 4, 5, 0], [5, 0, 0]],
+      ];
+      for (const [ring, filler] of cases) {
+        const result = await read(plyFile(format, [vertices, faces([ring])]));
+        expect([...result.mesh.indices]).not.toEqual(fanOf(ring));
+        const { kept, aside, problems } = repeatCutProblems(result.mesh.positions, ring, result.mesh.indices);
+        expect(problems).toEqual([]);
+        expect(kept).toEqual(L_RING);
+        expect(aside).toHaveLength(1);
+        expect(cutProblems(result.mesh.positions, kept, result.mesh.indices.subarray(0, 12))).toEqual([]);
+        expect([...result.mesh.indices.subarray(12)]).toEqual(filler);
+        expect(result.bodies).toMatchObject([{ triStart: 0, triCount: 5 }]);
+        expect(result.nanDropped).toBe(0);
+      }
+      // A triangle written as a quad, and the L from (0, 0) closed on its first corner: their fans are right.
+      for (const ring of [[0, 1, 2, 2], [5, 0, 1, 2, 3, 4, 5]]) {
+        expect([...(await read(plyFile(format, [vertices, faces([ring])]))).mesh.indices]).toEqual(fanOf(ring));
+      }
     });
 
     it.each(FORMATS)('cuts a face in its own slots, the triangles, strips and faces around it as read: %s', async (format) => {
