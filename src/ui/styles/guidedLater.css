@@ -90,6 +90,18 @@
   font-size: 13px;
   text-align: center;
 }
+/* The wait for the scan for old connectors (ui/steps/OldMount.tsx's ScanWait; §8.4): its sentence is a status line above
+   the bar. The line is on the card before its text (a live region), and while it is empty it is out of the bar's flow,
+   so the wait card is no taller than with the spinner alone and the spinner stays in the middle. The bar is the
+   browser's own, in the accent colour; nothing here moves. */
+.g-scan:empty {
+  position: absolute;
+}
+.g-scan-bar {
+  width: 160px;
+  height: 8px;
+  accent-color: var(--accent);
+}
 .g-link:disabled {
   opacity: 0.5;
   cursor: default;

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { frameOf } from '../../src/analysis/mountFrame';
 import { Controller, type GeomClient } from '../../src/app/controller';
 import { flowView, reconcile } from '../../src/app/flow';
+import { setGuidedFlags } from '../../src/app/guided';
 import { oldMountOf } from '../../src/app/oldMount';
 import { createStore, initialState, type AppState, type RemovalState } from '../../src/app/store';
 import type { BackCandidate, MarkedSurface, ModelData, MountContext } from '../../src/geom/types';
@@ -144,6 +145,7 @@ beforeEach(() => {
   root = document.createElement('div');
 });
 afterEach(async () => {
+  setGuidedFlags({ unscanned: false });
   draw(null);
   // Preact runs effects and their cleanups after the paint, by a timer: they are let run while the document is still
   // there, on whichever clock the test left them. A queue left behind would keep the next test's effects from running.
@@ -330,6 +332,9 @@ describe('a double click on "Remove them" that outlasts the removal', () => {
 
   it('the seat card’s "Looks good!" waits the same time when the analysis was over first', async () => {
     const { store, client, controller } = await removedFast();
+    // The page drawn here has no later steps (`laterFailed`): as on the real page then (ui/LaterSteps.tsx), no scan
+    // for old connectors will come, so the seat card is not held for one (app/guided.ts's `scanHeld`).
+    setGuidedFlags({ unscanned: true });
     await flush();
     client.last('analyze.back').resolve({ candidates: [SIDE], confidence: 1 });
     await flush();

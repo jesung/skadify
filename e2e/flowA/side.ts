@@ -65,7 +65,7 @@ export async function pass(a: FlowA): Promise<void> {
       return;
     }
     case 'old-connectors': {
-      // The scan and every action of the card is a worker round trip or a store change (analyze.mounts,
+      // The scan and every action of the card is a worker round trip or a store change (analyze.existing,
       // analyze.surfaces, build.removal, pick.ray, analyze.surfaceAt, session.removeMount, session.load of the model
       // main kept): no bytes on the wire (§13 rule 1).
       const before = a.requests();
@@ -73,7 +73,7 @@ export async function pass(a: FlowA): Promise<void> {
       const status = page.getByTestId('g-old-mount-status');
       const [surfaceA, surfaceB] = [page.getByTestId('g-old-mount-row-0'), page.getByTestId('g-old-mount-row-1')];
       const ofB = 'This removes 3 pieces that stick out up to 10.6 mm.';
-      // skadify looked for connectors itself (analyze.mounts, a worker round trip) and says what it found on the seat
+      // skadify looked for connectors itself (analyze.existing, a worker round trip) and says what it found on the seat
       // card; "Show what would come off" opens the card on the surface found, the back wall.
       await found(page, 'maybe');
       await expect(page.getByTestId('g-found')).toContainText('This part may already have connectors.');

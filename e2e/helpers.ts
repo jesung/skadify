@@ -60,20 +60,38 @@ export async function pickBoardCard(page: Page, board: BoardId = 'skadis'): Prom
   await expect(page.getByTestId('g-board')).toBeHidden({ timeout: 30_000 });
 }
 
+/**
+ * The card a sure find of connectors the part already has brings before the seat card (DESIGN §8.4), ready: its
+ * primary, "Show what would come off", can be pressed and nothing is in flight.
+ */
+export async function foundCard(page: Page, timeout = 60_000): Promise<void> {
+  await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'found', { timeout });
+  await cardReady(page, 'g-found-go', timeout);
+  await expect(page.getByTestId('status-text')).toHaveText('READY');
+}
+
+/** That card's "Keep them": the seat card, with the found line and its link, ready to confirm what it shows. */
+export async function keepThem(page: Page): Promise<void> {
+  await foundCard(page);
+  await page.getByTestId('g-found-keep').click();
+  await seated(page);
+}
+
 export type SampleId = 'planter' | 'headphone-hanger' | 'tray';
 
 /**
- * To the seat card: a sample's button on the drop card, or a file dropped on the page (a drop is taken wherever the
- * page is), and the seat card ready to confirm what it shows. Board is answered first (pickBoardCard): before it, a
- * drop answers nothing. A file whose size is asked or that has a notice stops at Model's drawer instead
- * (openModelDrawer), one with no flat side at Side's.
+ * To the card that follows the wait: a sample's button on the drop card, or a file dropped on the page (a drop is
+ * taken wherever the page is), and that card ready: the seat card, to confirm what it shows, or, for a part skadify is
+ * sure has connectors already, the found card (`card`). Board is answered first (pickBoardCard): before it, a drop
+ * answers nothing. A file whose size is asked or that has a notice stops at Model's drawer instead (openModelDrawer),
+ * one with no flat side at Side's.
  */
-export async function dropTo(page: Page, what: SampleId | { name: string; bytes: Uint8Array }): Promise<void> {
+export async function dropTo(page: Page, what: SampleId | { name: string; bytes: Uint8Array }, card: 'seat' | 'found' = 'seat'): Promise<void> {
   if (typeof what === 'string') {
     await expect(page.getByTestId('g-drop')).toBeVisible();
     await page.getByTestId(`g-sample-${what}`).click();
   } else await dropFile(page, what.name, what.bytes);
-  await seated(page);
+  await (card === 'found' ? foundCard(page) : seated(page));
 }
 
 /** The seat card's Looks good!: side and way up confirmed together, and the seat card gone. */
@@ -93,16 +111,17 @@ export async function answerUse(page: Page, answer: UseAnswer = 'unsure'): Promi
 }
 
 /**
- * On to the download card, as a user who takes what is offered: the seat card's Looks good!, Use answered "Not sure"
- * (skadify then picks the engine's first layout), the hooks card's Looks good!, until the part is built. A drawer, a
- * stopped card or the after card is not answered here: it throws.
+ * On to the download card, as a user who takes what is offered: the found card's "Keep them" where it comes, the seat
+ * card's Looks good!, Use answered "Not sure" (skadify then picks the engine's first layout), the hooks card's Looks
+ * good!, until the part is built. A drawer, a stopped card or the after card is not answered here: it throws.
  */
 export async function toDownload(page: Page): Promise<void> {
   const guided = page.getByTestId('guided');
   for (let guard = 0; guard < 12; guard++) {
     const screen = await guided.getAttribute('data-screen');
     if (screen === 'download') return built(page);
-    if (screen === 'seat') await looksGood(page);
+    if (screen === 'found') await keepThem(page);
+    else if (screen === 'seat') await looksGood(page);
     else if (screen === 'use') await answerUse(page);
     else if (screen === 'hooks') {
       await cardReady(page, 'g-hooks-good');
@@ -154,11 +173,19 @@ export async function openHandPlacement(page: Page): Promise<void> {
 }
 
 /**
- * The card that removes the connectors a part already has (DESIGN §8.2), opened as a user does: from the seat card,
- * "No, this isn't right", then the link; and the card ready: its list answered and nothing of it working (each working
- * line of its status ends "…").
+ * The card that removes the connectors a part already has (DESIGN §8.2), opened as a user does: from the found card,
+ * its primary; from the seat card, "No, this isn't right", then the link. And the card ready: its list answered and
+ * nothing of it working (each working line of its status ends "…"). Which of the two cards the page is on is read once
+ * it has settled on one: the wait that comes before them is waited out.
  */
 export async function openOldMount(page: Page): Promise<void> {
+  const guided = page.getByTestId('guided');
+  await expect(guided).toHaveAttribute('data-screen', /^(found|seat)$/, { timeout: 60_000 });
+  if ((await guided.getAttribute('data-screen')) === 'found') {
+    await foundCard(page);
+    await page.getByTestId('g-found-go').click();
+    return oldMountReady(page);
+  }
   const no = page.getByTestId('g-seat-no');
   if (await no.isVisible()) await no.click();
   await cardReady(page, 'g-old-mount-link');
@@ -167,14 +194,15 @@ export async function openOldMount(page: Page): Promise<void> {
 }
 
 /**
- * The seat card's line about connectors the part already has (DESIGN §8.4), once the scan of the part shown has ended:
- * found for sure, maybe, or not at all (also a scan that could not finish).
+ * What the scan for connectors the part already has found (DESIGN §8.4), once the scan of the part shown has ended:
+ * found for sure, maybe, or not at all (also a scan that could not finish). Read where the page says it: on the found
+ * card, or on the seat card's line.
  */
 export async function found(page: Page, tier: 'sure' | 'maybe' | 'none', timeout = 60_000): Promise<void> {
-  await expect(page.getByTestId('g-found')).toHaveAttribute('data-found', tier, { timeout });
+  await expect(page.getByTestId('g-found-card').or(page.getByTestId('g-found'))).toHaveAttribute('data-found', tier, { timeout });
 }
 
-/** The marking card opened by that line's link, "Show what would come off", and ready. */
+/** The marking card opened by the seat card's line's link, "Show what would come off", and ready. */
 export async function showFound(page: Page): Promise<void> {
   await cardReady(page, 'g-found-show');
   await page.getByTestId('g-found-show').click();
@@ -301,7 +329,7 @@ export async function cancelLargeLoad(page: Page): Promise<void> {
  */
 export async function holdableWorker(
   page: Page,
-): Promise<{ hold: () => Promise<void>; release: () => Promise<void>; answers: () => Promise<number>; pass: () => Promise<void> }> {
+): Promise<{ hold: () => Promise<void>; release: () => Promise<void>; answers: () => Promise<number>; pass: () => Promise<void>; one: () => Promise<number> }> {
   await page.addInitScript(() => {
     const Native = window.Worker;
     let held: Array<() => void> | null = null;
@@ -318,6 +346,10 @@ export async function holdableWorker(
         const answers = held ?? [];
         held = null;
         for (const answer of answers) answer();
+      },
+      giveOne: () => {
+        held?.shift()?.();
+        return held?.length ?? 0;
       },
     });
     window.Worker = class extends Native {
@@ -341,7 +373,7 @@ export async function holdableWorker(
       }
     };
   });
-  type Holding = { holdAnswers: () => void; releaseAnswers: () => void; heldAnswers: () => number };
+  type Holding = { holdAnswers: () => void; releaseAnswers: () => void; heldAnswers: () => number; giveOne: () => number };
   return {
     hold: () => page.evaluate(() => (window as unknown as Holding).holdAnswers()),
     release: () => page.evaluate(() => (window as unknown as Holding).releaseAnswers()),
@@ -357,6 +389,11 @@ export async function holdableWorker(
         w.releaseAnswers();
         w.holdAnswers();
       }),
+    /**
+     * Delivers the oldest held message alone, an answer or a progress report, and keeps holding; resolves to how many
+     * are still held. What each report changes on the page can so be read before the next arrives.
+     */
+    one: () => page.evaluate(() => (window as unknown as Holding).giveOne()),
   };
 }
 

@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { TriMesh } from '../../src/geom/types';
+import { MULTICONNECT_PITCHES, SLOT_HALF } from '../../src/systems/multiconnect';
 import { createSession } from '../../src/workers/session';
 import {
   big,
@@ -12,20 +13,28 @@ import {
   binOnPlate,
   box,
   boundsOf,
+  channelHalf,
   cubby,
   cup,
   facetedWithBall,
   gridCube,
   gussetShelf,
+  hookAlone,
+  hookOnRoughWall,
+  hooksApart,
   hooksDoubled,
   hooksFine,
   hooksMeasuredWidths,
   hooksNoSeat,
   hooksOnSmallSide,
   hooksOnTheBound,
+  hooksOpposed,
+  hooksRisen,
   hooksOnThinSide,
+  hooksOnTwoFeet,
   hooksShortStem,
   hooksSlotWide,
+  hooksTurned,
   inches,
   lippedHook,
   notchSlab,
@@ -34,14 +43,24 @@ import {
   open,
   pegBox,
   pegField,
+  prongRow,
+  hookAndRib,
+  ribsAt,
   quartered,
   refanned,
   roundDish,
   shelfLip,
   shells,
   slab,
+  slotFloorHeavier,
+  slotHalf,
+  slotWallThird,
+  slotWithFlange,
+  slotWithPeg,
   solidOf,
   soup,
+  stlTurned,
+  T_SLOT_HALF,
   topHeavy,
   tray,
   trayDrafted,
@@ -64,14 +83,38 @@ import {
   withLeaningPins,
   withLippedHooks,
   withPegsAt,
+  withPocketsAt,
+  withProfileSlot,
+  withProfileSlotRough,
   withRidge,
   withRoundPins,
   withStackedTabs,
   withThirdPartyPegs,
+  withThroughHoles,
   withVertexOn,
 } from '../fixtures/gen';
-import { withSkadisHooks } from './mountFixtures';
-import { holdOutParts, zooParts } from '../fixtures/zoo';
+import {
+  hooksAcrossPlate,
+  hooksBesidePlate,
+  hooksOnTwoWalls,
+  loneHookAcrossPlate,
+  plateAsBody,
+  plateAsShell,
+  plateOnBedFace,
+  plateOnBinLaid,
+  plateOnNarrowSlab,
+  plateOnSmallSlab,
+  plateOnThinBin,
+  plateUnderPost,
+  steppedSlots,
+  withMulticonnectBacker,
+  withMulticonnectSlots,
+  withSkadisHook,
+  withSkadisHookAndTab,
+  withSkadisHooks,
+  withSkadisSpread,
+} from './mountFixtures';
+import { holdOutParts, posed, POSES, zooParts } from '../fixtures/zoo';
 
 /** Edges used other than exactly once in each direction: none for a closed, consistently wound mesh. */
 function unpairedEdges({ indices }: TriMesh): string[] {
@@ -111,6 +154,57 @@ describe('test fixtures (DESIGN §11.1)', () => {
     expect(model.bodies).toMatchObject([{ solid: true, included: true }]);
     expect(model.volume).toBeCloseTo(120969.419, 2);
     expect(boundsOf(model.mesh)).toEqual(boundsOf(made));
+  });
+
+  // `withSkadisHook()`, one hook of the registry's own on a generated box, for the browser journey of a hook by itself
+  // (§8.1 step 7b), by the same rule.
+  it('static/withSkadisHook.stl is withSkadisHook() written out', async () => {
+    const path = fileURLToPath(new URL('../fixtures/static/withSkadisHook.stl', import.meta.url));
+    const made = await withSkadisHook();
+    if (process.env.SKADIFY_RECORD === '1') writeFileSync(path, binaryStl(made));
+    const bytes = new Uint8Array(readFileSync(path));
+    expect(bytes.byteLength).toBe(84 + 50 * 416);
+    const session = createSession();
+    const ctx = { progress: () => {}, yield: async () => {}, check: () => {} };
+    const model = await session.load({ file: bytes.slice().buffer, name: 'withSkadisHook.stl' }, ctx);
+    expect(model.mesh.indices.length / 3).toBe(made.indices.length / 3);
+    expect(model.mesh.indices.length / 3).toBe(416);
+    expect(model.bodies).toMatchObject([{ solid: true, included: true }]);
+    expect(model.volume).toBeCloseTo(36369.249, 2);
+    expect(boundsOf(model.mesh)).toEqual(boundsOf(made));
+    const got = boundsOf(model.mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo([-15, -19.8, -30][k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo([15, 10, 30][k] ?? NaN, 4);
+    }
+  });
+
+  // skadify's own slotted plate on a generated slab, for the browser tests, by the same rule (§8.1, §8.4): on the slab
+  // the plate's back is a surface of the marking card's list; on the narrow slab it is not, and the card's extra chip
+  // names it.
+  it.each([
+    ['withMulticonnectBacker.stl', () => withMulticonnectBacker('multiboard', 'slab'), 844, 128768.64, { min: [-50, -16.5, -30], max: [50, 10, 30] }],
+    ['plateOnNarrowSlab.stl', plateOnNarrowSlab, 844, 64939.36, { min: [-25, -16.5, -30], max: [25, 10, 30] }],
+    ['withSkadisHookAndTab.stl', () => withSkadisHookAndTab(0.1, 0.4), 440, 36420.46, { min: [-15, -19.8, -30], max: [15, 10, 30] }],
+  ])('static/%s is its function’s part written out', async (name, make, triangles, volume, bounds) => {
+    const path = fileURLToPath(new URL(`../fixtures/static/${name}`, import.meta.url));
+    const made = await make();
+    if (process.env.SKADIFY_RECORD === '1') writeFileSync(path, binaryStl(made));
+    const bytes = new Uint8Array(readFileSync(path));
+    expect(bytes.byteLength).toBe(84 + 50 * triangles);
+    const session = createSession();
+    const ctx = { progress: () => {}, yield: async () => {}, check: () => {} };
+    const model = await session.load({ file: bytes.slice().buffer, name }, ctx);
+    expect(model.mesh.indices.length / 3).toBe(made.indices.length / 3);
+    expect(model.mesh.indices.length / 3).toBe(triangles);
+    expect(model.bodies).toMatchObject([{ solid: true, included: true }]);
+    expect(model.volume).toBeCloseTo(volume, 1);
+    expect(boundsOf(model.mesh)).toEqual(boundsOf(made));
+    const got = boundsOf(model.mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo(bounds.min[k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo(bounds.max[k] ?? NaN, 4);
+    }
   });
 
   it.each([
@@ -198,6 +292,150 @@ describe('test fixtures (DESIGN §11.1)', () => {
     const solid = await solidOf(mesh);
     expect(solid).toMatchObject({ status: 'NoError', components: 1 });
     expect(solid.volume - 120_000).toBeCloseTo(past, 2);
+  });
+
+  // The parts with a slot to hang by, their look-alikes, pockets and holes (§8.1, §11.1). `body` is the part before
+  // the slot is cut (the plate and what is added to it) and `missing` what the cut takes; a cover adds to the part.
+  const PLATE = { min: [-30, -4, -40], max: [30, 4, 40] };
+  const SLAB = { min: [-50, -10, -30], max: [50, 10, 30] };
+  it.each([
+    ['withMulticonnectSlots, one closed slot in 60 × 8 × 80 [own]', () => withMulticonnectSlots([[0, 20]], { plate: [60, 8, 80] }), 420, PLATE, 38_400, 2444.23],
+    ['withMulticonnectSlots, two exit slots in slab [own]', () => withMulticonnectSlots([[-12.5, 10], [12.5, 10]], { below: 41 }), 828, SLAB, 120_000, 7162.62],
+    ['withMulticonnectBacker(multiboard, slab) [own]', () => withMulticonnectBacker('multiboard', 'slab'), 844, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 120_000, -8768.64],
+    ['withMulticonnectBacker(opengrid, slab) [own]', () => withMulticonnectBacker('opengrid', 'slab'), 844, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 120_000, -9642.24],
+    ['withMulticonnectBacker(multiboard, binOnPlate) [own]', () => withMulticonnectBacker('multiboard', 'binOnPlate'), 876, { min: [-60, -10.5, -60], max: [60, 60, 60] }, 125_868, -12408.64],
+    ['withMulticonnectBacker(opengrid, binOnPlate) [own]', () => withMulticonnectBacker('opengrid', 'binOnPlate'), 876, { min: [-60, -10.5, -60], max: [60, 60, 60] }, 125_868, -13719.04],
+    ['withProfileSlot, closed [third-party]', () => withProfileSlot(slotHalf()), 164, PLATE, 38_400, 2441.1],
+    ['withProfileSlot, open to the edge', () => withProfileSlot(slotHalf(), { open: true }), 164, PLATE, 38_400, 5094.28],
+    ['withProfileSlot, two detents', () => withProfileSlot(slotHalf(), { detents: 2 }), 296, PLATE, 38_400, 2434.08],
+    ['withProfileSlot, two detents of r 1.0', () => withProfileSlot(slotHalf(), { detents: 2, detentR: 1 }), 296, PLATE, 38_400, 2437.98],
+    ['withProfileSlot, closed with the on-ramp', () => withProfileSlot(slotHalf(), { ramp: true }), 260, PLATE, 38_400, 3309.04],
+    ['withProfileSlot, two round ends', () => withProfileSlot(slotHalf(), { round: true }), 284, PLATE, 38_400, 2987.08],
+    ['withProfileSlot, 1.075 across, the depth unscaled', () => withProfileSlot(slotHalf(1.075, 1)), 164, PLATE, 38_400, 2668.2],
+    ['withProfileSlot, the profile at 0.9', () => withProfileSlot(slotHalf(0.9)), 164, PLATE, 38_400, 1933.07],
+    ['withProfileSlot, the profile at 1.2', () => withProfileSlot(slotHalf(1.2)), 164, PLATE, 38_400, 3672.43],
+    ['withProfileSlot, the profile at half depth', () => withProfileSlot(slotHalf(1, 0.5)), 164, PLATE, 38_400, 1220.55],
+    ['withProfileSlot, a T-slot', () => withProfileSlot(T_SLOT_HALF), 164, PLATE, 38_400, 2202.1],
+    ['withProfileSlot, a straight channel 15.3 wide', () => withProfileSlot(channelHalf(15.3)), 88, PLATE, 38_400, 1966.43],
+    ['withProfileSlot, a straight channel 20.3 wide', () => withProfileSlot(channelHalf(20.3)), 88, PLATE, 38_400, 2773.4],
+    // The profile's area, 75.805 mm², over the plate's 80.
+    ['withProfileSlot, a rail open at both ends', () => withProfileSlot(slotHalf(), { rail: true }), 44, PLATE, 38_400, 6064.4],
+    ['withProfileSlot, 3 mm of straight profile', () => withProfileSlot(slotHalf(), { length: 3 }), 164, PLATE, 38_400, 773.39],
+    ['withProfileSlot, 6.5 mm of straight profile', () => withProfileSlot(slotHalf(), { length: 6.5 }), 164, PLATE, 38_400, 1038.71],
+    // The cover, 26.3 × 2.2 × 74.15, less its 0.2 in the wall where the wall is not mouth.
+    ['withProfileSlot, a plate over the mouth', () => withProfileSlot(slotHalf(), { open: true, cover: 2 }), 188, { min: [-30, -6, -41], max: [30, 4, 40] }, 38_400, 986.86],
+    // The chevron under the lower edge adds 60 · 30 tan 30° / 2 · 8 to the plate; the channel runs 17.32 farther.
+    ['withProfileSlot, open to a pointed edge of 30°', () => withProfileSlot(slotHalf(), { open: true, point: 30 }), 168, { min: [-30, -4, -40 - 30 * Math.tan(Math.PI / 6)], max: [30, 4, 40] }, 38_400 + 240 * 30 * Math.tan(Math.PI / 6), 6205.29],
+    ['withProfileSlot, an on-ramp 14 under the seat', () => withProfileSlot(slotHalf(), { ramp: true, length: 14 }), 260, PLATE, 38_400, 2475.18],
+    ['withProfileSlot, an on-ramp 15 under the seat', () => withProfileSlot(slotHalf(), { ramp: true, length: 15 }), 260, PLATE, 38_400, 2550.99],
+    // Two pads 19 × 80 × 0.1 on the wall; the slot is cut as it was.
+    ['withProfileSlot, pads 0.1 proud beside the slot', () => withProfileSlot(slotHalf(), { add: [[[-30, -4.1, -40], [-11, 0, 40]], [[11, -4.1, -40], [30, 0, 40]]] }), 180, { min: [-30, -4.1, -40], max: [30, 4, 40] }, 38_400 + 2 * 19 * 80 * 0.1, 2441.1],
+    ['slotFloorHeavier', slotFloorHeavier, 164, { min: [-11.5, -4, -20], max: [11.5, 4, 20] }, 7360, 2668.52],
+    ['slotWithPeg', slotWithPeg, 180, { min: [-30, -14, -40], max: [30, 4, 40] }, 38_400 + 4.6 * 12 * 10, 2441.1],
+    ['slotWithFlange', slotWithFlange, 172, { min: [-30, -12, -40], max: [30, 4, 40] }, 38_400 + 60 * 6 * 8, 2441.1],
+    ['slotWallThird', slotWallThird, 188, { min: [-80, -4, -30], max: [80, 14, 30] }, 136_800, 3578.18],
+    ['withPocketsAt, two pockets', () => withPocketsAt([[-20, 0], [20, 0]]), 44, SLAB, 120_000, 2 * 4.6 * 12 * 6],
+    ['withThroughHoles, Ø 5, 40 apart', () => withThroughHoles([[-20, 0], [20, 0]], 5), 404, SLAB, 120_000, 783.16],
+    ['withThroughHoles, Ø 12, 25 apart', () => withThroughHoles([[-12.5, 0], [12.5, 0]], 12), 404, SLAB, 120_000, 4510.99],
+  ])('%s has its bounds and is one closed solid', async (_name, make, triangles, bounds, body, missing) => {
+    const mesh = await make();
+    expect(mesh.indices.length / 3).toBe(triangles);
+    const got = boundsOf(mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo(bounds.min[k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo(bounds.max[k] ?? NaN, 4);
+    }
+    expect(unpairedEdges(mesh)).toEqual([]);
+    const solid = await solidOf(mesh);
+    expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+    expect(body - solid.volume).toBeCloseTo(missing, 2);
+  });
+
+  // The parts with a slotted plate on them, and the slots in a thick section (§8.1, §11.1): `shells` is the closed
+  // shells the mesh is made of, `volume` their solid's.
+  it.each([
+    ['plateOnBedFace [own]', plateOnBedFace, 828, { min: [-50, -30, -16.5], max: [50, 30, 10] }, 1, 152216.41],
+    ['plateOnBinLaid [own]', plateOnBinLaid, 862, { min: [-60, -60, -10.5], max: [60, 60, 60] }, 1, 205255.52],
+    ['plateOnThinBin [own]', plateOnThinBin, 860, { min: [-40, -36.5, -30], max: [40, 30, 30] }, 1, 33946.76],
+    ['plateOnSmallSlab [own]', plateOnSmallSlab, 436, { min: [-15, -16.5, -21], max: [15, 10, 21] }, 1, 27858.96],
+    ['plateOnNarrowSlab [own]', plateOnNarrowSlab, 844, { min: [-25, -16.5, -30], max: [25, 10, 30] }, 1, 64939.36],
+    ['plateAsShell() [own]', () => plateAsShell(), 432, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 2, 137055.77],
+    ['plateAsShell(0.5) [own]', () => plateAsShell(0.5), 432, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 2, 138555.77],
+    ['plateAsBody [own]', async () => (await plateAsBody()).mesh, 432, { min: [-50, -16.5, -30], max: [50, 10, 30] }, 2, 137055.77],
+    ['plateUnderPost [own]', plateUnderPost, 444, { min: [-50, -20, -30], max: [50, 10, 30] }, 3, 143455.77],
+    ['steppedSlots(12) [own]', () => steppedSlots(12), 844, { min: [-60, -6, -45], max: [60, 15, 45] }, 1, 136111.53],
+    ['steppedSlots(30) [own]', () => steppedSlots(30), 844, { min: [-60, -15, -45], max: [60, 24, 45] }, 1, 190111.53],
+    ['hooksBesidePlate [own]', hooksBesidePlate, 920, { min: [-50, -20.6, -30], max: [200, 10, 30] }, 2, 250306.88],
+    ['hooksAcrossPlate [own]', hooksAcrossPlate, 920, { min: [-50, -20.6, -30], max: [200, 16.5, 30] }, 2, 250306.88],
+    // The parts with hooks by themselves (§8.1 step 7b): one own hook on the 30-wide box, with its tab, an own top row
+    // spread by Spacing, a by-hand hook across an own plate, and an own hook with a by-hand one on the opposite face.
+    ['withSkadisHook [own]', () => withSkadisHook(), 416, { min: [-15, -19.8, -30], max: [15, 10, 30] }, 1, 36369.25],
+    ['withSkadisHookAndTab [own]', () => withSkadisHookAndTab(), 440, { min: [-15, -19.8, -30], max: [15, 10, 30] }, 1, 36484.71],
+    ['withSkadisHookAndTab(0.1, 0.4) [own]', () => withSkadisHookAndTab(0.1, 0.4), 440, { min: [-15, -19.8, -30], max: [15, 10, 30] }, 1, 36420.46],
+    ['withSkadisSpread(0.9) [own]', () => withSkadisSpread(0.9), 820, { min: [-50, -19.8, -30], max: [50, 10, 30] }, 1, 120738.5],
+    ['withSkadisSpread(1.5) [own]', () => withSkadisSpread(1.5), 820, { min: [-50, -19.8, -30], max: [50, 10, 30] }, 1, 120738.5],
+    ['loneHookAcrossPlate(multiboard) [own + by hand]', () => loneHookAcrossPlate(), 868, { min: [-50, -20, -30], max: [50, 16.5, 30] }, 1, 129205.64],
+    ['loneHookAcrossPlate(opengrid) [own + by hand]', () => loneHookAcrossPlate('opengrid'), 868, { min: [-50, -20, -30], max: [50, 16.5, 30] }, 1, 130079.24],
+    ['hooksOnTwoWalls [own + by hand]', hooksOnTwoWalls, 436, { min: [-15, -19.8, -30], max: [15, 20, 30] }, 2, 36806.25],
+  ])('%s has its bounds and is closed', async (_name, make, triangles, bounds, shells, volume) => {
+    const mesh = await make();
+    expect(mesh.indices.length / 3).toBe(triangles);
+    const got = boundsOf(mesh);
+    for (const k of [0, 1, 2]) {
+      expect(got.min[k]).toBeCloseTo(bounds.min[k] ?? NaN, 4);
+      expect(got.max[k]).toBeCloseTo(bounds.max[k] ?? NaN, 4);
+    }
+    expect(unpairedEdges(mesh)).toEqual([]);
+    const solid = await solidOf(mesh);
+    expect(solid).toMatchObject({ status: 'NoError', components: shells });
+    expect(solid.volume).toBeCloseTo(volume, 1);
+  });
+
+  it('plateAsBody: the part and its plate, as two bodies', async () => {
+    expect((await plateAsBody()).bodies).toEqual([{ name: 'Part', triStart: 0, triCount: 12 }, { name: 'Plate', triStart: 12, triCount: 420 }]);
+  });
+
+  it('the slot fixtures’ numbers are written out in gen.ts, and are the ones multiconnect.ts cuts with', () => {
+    // gen.ts imports nothing of src/systems (below), so the published profile is there as literals: the same numbers.
+    expect(slotHalf()).toEqual(SLOT_HALF);
+    expect(slotHalf(1.075, 1)[3]).toEqual([10.15 * 1.075, 2.938]);
+    expect(MULTICONNECT_PITCHES).toEqual([25, 28]);
+  });
+
+  it('withProfileSlotRough: a slot in a wall flat only to tolerance, its wall moved by hand', async () => {
+    const flat = await withProfileSlot(slotHalf());
+    const mesh = await withProfileSlotRough();
+    expect(mesh.indices).toEqual(flat.indices);
+    expect(unpairedEdges(mesh)).toEqual([]);
+    const got = boundsOf(mesh);
+    expect(got.min[1]).toBeCloseTo(-4.03, 5);
+    expect([got.min[0], got.min[2], ...got.max]).toEqual([-30, -40, 30, 4, 40]);
+    const solid = await solidOf(mesh);
+    expect(solid).toMatchObject({ status: 'NoError', components: 1 });
+    expect(solid.volume).toBeCloseTo(36033.99, 2);
+    // Only the 23 vertices on the wall's plane moved, each along Y and by 0.03 at most: 21 outwards, 2 inwards.
+    const moved: number[] = [];
+    for (let i = 0; i < flat.positions.length; i++) {
+      if (flat.positions[i] === mesh.positions[i]) continue;
+      expect(i % 3).toBe(1);
+      expect(flat.positions[i]).toBeCloseTo(-4, 5);
+      moved.push((mesh.positions[i] ?? NaN) + 4);
+    }
+    expect(moved).toHaveLength(23);
+    expect(moved.filter((dy) => dy < 0)).toHaveLength(21);
+    expect(Math.max(...moved.map(Math.abs))).toBeCloseTo(0.03, 5);
+    // The wall's 23 triangles (all three corners within 0.03 of y = −4) lean up to 0.26° from −Y.
+    const leans: number[] = [];
+    const { positions: P, indices: I } = mesh;
+    for (let t = 0; t < I.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => [0, 1, 2].map((j) => P[3 * (I[t + k] ?? 0) + j] ?? 0)) as [number[], number[], number[]];
+      const [u, w] = [a.map((x, j) => (b[j] ?? 0) - x), a.map((x, j) => (c[j] ?? 0) - x)] as [number[], number[]];
+      const n = [(u[1] ?? 0) * (w[2] ?? 0) - (u[2] ?? 0) * (w[1] ?? 0), (u[2] ?? 0) * (w[0] ?? 0) - (u[0] ?? 0) * (w[2] ?? 0), (u[0] ?? 0) * (w[1] ?? 0) - (u[1] ?? 0) * (w[0] ?? 0)];
+      if ([a, b, c].every((p) => Math.abs((p[1] ?? 0) + 4) < 0.031)) leans.push((Math.acos(Math.min(1, -(n[1] ?? 0) / Math.hypot(...n))) * 180) / Math.PI);
+    }
+    expect(leans).toHaveLength(23);
+    expect(Math.max(...leans)).toBeGreaterThan(0.2);
+    expect(Math.max(...leans)).toBeLessThan(0.3);
   });
 
   it('the old-connector fixtures of several shells or bodies', async () => {
@@ -465,6 +703,36 @@ describe('test fixtures (DESIGN §11.1)', () => {
     expect(unpairedEdges(mesh)).toEqual([]);
   });
 
+  it('stlTurned: a binary STL’s bytes turned are the turned mesh’s bytes', async () => {
+    const part = await slab();
+    const bytes = binaryStl(part);
+    expect(bytes).toHaveLength(84 + 50 * 12);
+    // The identity returns equal bytes, in a new array.
+    const same = stlTurned(bytes, [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    expect(same).not.toBe(bytes);
+    expect(Buffer.from(same).equals(Buffer.from(bytes))).toBe(true);
+    // Each file pose: the same unwelded triangles in the same order, float32, normals 0 0 0.
+    for (const { name, R } of POSES) {
+      expect(Buffer.from(stlTurned(bytes, R)).equals(Buffer.from(binaryStl(posed(part, R, [0, 0, 0])))), name).toBe(true);
+    }
+    expect(Buffer.from(stlTurned(bytes, POSES[3]?.R ?? [])).equals(Buffer.from(bytes))).toBe(false);
+    // A quarter turn about Y, four times: the bytes it began with.
+    const quarter = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]];
+    let round = bytes;
+    for (let k = 0; k < 4; k++) round = stlTurned(round, quarter);
+    expect(Buffer.from(round).equals(Buffer.from(bytes))).toBe(true);
+    // The normals turn with the vertices: `binaryStl` writes them 0 0 0, so two are set here.
+    const withNormals = bytes.slice();
+    const view = new DataView(withNormals.buffer);
+    view.setFloat32(84 + 8, 1, true);
+    view.setFloat32(84 + 50 * 11, 1, true);
+    const out = new DataView(stlTurned(withNormals, quarter).buffer);
+    const normalOf = (t: number): number[] => [0, 4, 8].map((k) => out.getFloat32(84 + 50 * t + k, true) + 0);
+    expect(normalOf(0)).toEqual([1, 0, 0]);
+    expect(normalOf(11)).toEqual([0, 0, -1]);
+    expect(normalOf(5)).toEqual([0, 0, 0]);
+  });
+
   it('writes big(n) as a binary STL of 84 + 50n bytes that loads as one solid body', async () => {
     const bytes = await big(10_002);
     expect(bytes.byteLength).toBe(84 + 50 * 10_002);
@@ -521,6 +789,17 @@ describe('test fixtures (DESIGN §11.1)', () => {
       expect(hookBounds.max[k]).toBeCloseTo([2.3, -10, 16][k] ?? NaN, 4);
     }
     expect(await solidOf(hook)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(4.6 * (6 * 10 + 8 * 4), 2) });
+    // With `rise` it is the same hook with its lip standing 8 above the stem: as many vertices and triangles, closed,
+    // and the same volume, so wound outward too.
+    const risen = lippedHook({ x0: -2.3, x1: 2.3, z0: 10, stem: 6, rise: true });
+    expect([risen.positions.length / 3, risen.indices.length / 3]).toEqual([12, 20]);
+    expect(unpairedEdges(risen)).toEqual([]);
+    const risenBounds = boundsOf(risen);
+    for (const k of [0, 1, 2]) {
+      expect(risenBounds.min[k]).toBeCloseTo([-2.3, -20, 10][k] ?? NaN, 4);
+      expect(risenBounds.max[k]).toBeCloseTo([2.3, -10, 24][k] ?? NaN, 4);
+    }
+    expect(await solidOf(risen)).toMatchObject({ status: 'NoError', components: 1, volume: expect.closeTo(4.6 * (6 * 10 + 8 * 4), 2) });
     // Cut in four `fine` times it is the same solid: 20 · 4^fine triangles.
     const fine = withLippedHooks([{ x0: -2.3, x1: 2.3, z0: 10, stem: 6 }], 2);
     expect(fine.indices.length / 3).toBe(12 + 20 * 16);
@@ -539,7 +818,24 @@ describe('test fixtures (DESIGN §11.1)', () => {
       ['hooksOnSmallSide', hooksOnSmallSide(), 12 + 2 * 20, [-50, -20, -20], [50, 70, 20]],
       ['hooksOnThinSide', hooksOnThinSide(), 12 + 2 * 20, [-50, -20, -6], [50, 70, 6]],
       ['hooksNoSeat', hooksNoSeat(), 12 + 2 * 20 + 12, [-50, -20, -30], [50, 25, 30]],
+      // Lips that point opposite ways on the slab, and the shelf with both lips standing above their stems.
+      ['hooksOpposed', hooksOpposed(), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksRisen', hooksRisen(), 12 + 2 * 20, [-50, -20, -20], [50, 70, 20]],
       ['withRidge', withRidge(), 12 + 8, [-50, -16, -30], [50, 10, 30]],
+      // Hooks by themselves (§8.1 step 7b): one, two 33 apart, none (the bare slab), two with the second turned, and
+      // a look-alike's row of three prongs reaching 15.
+      ['hookAlone', hookAlone(), 12 + 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksApart, two', hooksApart([-16.5, 16.5]), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['hooksApart, none', hooksApart([]), 12, [-50, -10, -30], [50, 10, 30]],
+      ['hooksTurned(10)', hooksTurned(10), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
+      ['prongRow', prongRow(), 12 + 3 * 20, [-50, -25, -30], [50, 10, 30]],
+      // R1f3a: skadify's own hook and tab drawn by hand, and two plain pieces with no hook.
+      ['hookAndRib', hookAndRib(), 12 + 20 + 12, [-50, -19.8, -30], [50, 10, 30]],
+      ['ribsAt, two', ribsAt([[-20, 3], [20, 3, 4.1]]), 12 + 2 * 12, [-50, -20, -30], [50, 10, 30]],
+      // Two feet and the bar behind them, a hook on each foot; and the rough slab (186 triangles) with a hook on its
+      // rough wall and two pegs on its +X face.
+      ['hooksOnTwoFeet', hooksOnTwoFeet(), 3 * 12 + 2 * 20, [-50, -20, -30], [50, 20, 30]],
+      ['hookOnRoughWall', hookOnRoughWall(), 186 + 20 + 2 * 12, [-50, -20, -30], [60, 10, 30]],
     ];
     for (const [name, mesh, triangles, min, max] of parts) {
       expect(mesh.indices.length / 3, name).toBe(triangles);

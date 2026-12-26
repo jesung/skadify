@@ -124,12 +124,64 @@ export interface FoundMount {
   surface: MarkedSurface;
   /** `sure` is said as a statement, `maybe` as a hedged sentence (§8.1's evidence table). */
   tier: 'sure' | 'maybe';
-  /** The evidence table's value: 0.90, 0.80, 0.75 or 0.60. */
+  /** The evidence table's value: 0.90, 0.80, 0.75 or 0.60; 0.70 for hooks by themselves, a `maybe` (§8.1 step 7b). */
   confidence: number;
-  /** Pieces of slot width that sit together on one Skadis lattice. */
+  /** Pieces of slot width that sit together on one Skadis lattice, with them the tabs skadify builds under the plain
+   *  band beside its own hook (§8.1 step 5b); or, where no such set is sure on any wall, the hooks that stand on one
+   *  wall by themselves, one or more. */
   matched: number;
   /** Other pieces standing on the same wall. A cut there takes them too. */
   others: number;
+  /** The way down on the board as the matched pieces' lips hang: unit, in M, in `surface.plane`. Null when no
+   *  matched piece has a lip to one side, or when two of them disagree. Null on a `maybe` set on the lattice; a `maybe`
+   *  of hooks by themselves always has one. */
+  down: Vec3 | null;
+}
+
+/** One Multiconnect slot found cut into a wall (§8.1). */
+export interface RecessSlot {
+  /** On the wall plane: the round top's centre (the seat) when `up`, else the floor's centre. M, mm. */
+  at: Vec3;
+  /** Unit, in the wall plane, along the slot; towards the round top when `up`. The way up of the part as it hung, when `up`. */
+  axis: Vec3;
+  /** One end is the round top and the other is not: the slot has a way up. */
+  up: boolean;
+  /** The floor's width over the template's. */
+  scale: number;
+  /** The floor's length (mm). */
+  length: number;
+  /** The slot runs out of the part's edge at its lower end. */
+  open: boolean;
+}
+
+/**
+ * What analyze.recesses returns (§8.1): the wall Multiconnect slots are cut into, found without being shown. Only a
+ * finding: nothing is filled, cut or selected by it.
+ */
+export interface FoundRecess {
+  kind: 'slot';
+  /** The wall, as analyze.surfaceAt fits it. */
+  surface: MarkedSurface;
+  tier: 'sure';
+  confidence: 0.9;
+  slots: RecessSlot[];
+  /** The board pitch every pair of parallel slots fits (mm); null with one slot, or when none or both fit. */
+  pitch: number | null;
+  /** Floors at a slot's depth on this wall that are not slots. */
+  others: number;
+  /** The surface behind `surface`, as analyze.surfaceAt fits it, at which the existing cut (build.removal) would take
+   *  off what stands in front of it, the slotted wall with it: the nearest flat level more than a slot's depth behind,
+   *  kept only when none of the cut's rules that can be read of the raw mesh refuses there (§8.1). Null when there is
+   *  no such level or the cut would refuse. It does not say the slots are in a plate added to the part: a thick
+   *  section of the part itself in front of a larger face answers one too. `surface.plane.d − standsOn.plane.d` is
+   *  how thick what comes off is at the slots; `standsOn.depth` is how far anything stands out of it. */
+  standsOn: MarkedSurface | null;
+}
+
+/** What analyze.existing returns (§8.1): each find's own answer, from one pass over the part. */
+export interface FoundExisting {
+  mount: FoundMount | null;
+  recess: FoundRecess | null;
 }
 
 /** What export.encode makes of the build `build` describes, on the session's mount, which must be `frame`'s (§10). */
@@ -194,10 +246,14 @@ export interface GeomOps {
   'analyze.surfaceAt': (a: { tri: number }) => MarkedSurface | null;
   /** The wall the included bodies' own Skadis-style connectors stand on (§8.1); null when none is found. Changes nothing. */
   'analyze.mounts': (a: Record<string, never>) => FoundMount | null;
+  /** The wall the included bodies have Multiconnect slots cut into (§8.1); null when none is found. Changes nothing. */
+  'analyze.recesses': (a: Record<string, never>) => FoundRecess | null;
+  /** Both of those finds in one call (§8.1): analyze.mounts' answer and analyze.recesses'. Changes nothing. */
+  'analyze.existing': (a: Record<string, never>) => FoundExisting;
   /** What a cut at `plane` would take off the included bodies, or why it is refused (§8.3). Changes nothing. */
   'build.removal': (a: { plane: Plane }) => RemovalPreview;
   /** Cuts off what stands past `plane` and replaces the session's model with the result (§8.3). */
-  'session.removeMount': (a: { plane: Plane }) => ModelData;
+  'session.removeMount': (a: { plane: Plane; down?: Vec3 | null }) => ModelData;
   'probe.network': (a: Record<string, never>) => { fetchBlocked: boolean };
   'smoke.manifold': (a: Record<string, never>) => { volume: number };
 }

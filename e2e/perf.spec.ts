@@ -8,7 +8,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { big, bigWithPegs } from '../test/fixtures/gen.ts';
-import { cardReady, inDrawer, openGuided, seated, viewerReady, workspace } from './helpers.ts';
+import { cardReady, foundCard, inDrawer, openGuided, seated, viewerReady, workspace } from './helpers.ts';
 
 /** perf-budget.json's gated rows; its `measured` and `recorded` values are written by hand from three runs. */
 const BUDGET = JSON.parse(readFileSync(new URL('../perf-budget.json', import.meta.url), 'utf8')) as {
@@ -255,35 +255,42 @@ async function clickTimed(page: Page, testId: string, until: 'preview' | 'ready'
 }
 
 /**
- * Runs `act` (a file chosen) and resolves once the seat card's "Looks good!" can be pressed: ms from the first change of
- * the page that shows the seat card to the one that draws its example (`example`: `place.suggest` and `build.preview`),
- * to the one that gives its line about old connectors the scan's answer (`scan`, with what it found; the scan goes to
- * the worker once the example is drawn, so the scan alone is `scan` less `example`), and to the one that enables
- * "Looks good!" (`good`). The scan sets no `busy`, so the strip the other rows read never shows it.
+ * Runs `act` (a file chosen) and resolves once the card that follows the wait for the scan can be answered: the seat
+ * card with "Looks good!" enabled, or the found card with "Show what would come off" enabled (a sure find; §8.4). The
+ * clock starts at the first change of the page in which the part is shown as it hangs. The view has no mark of that, so
+ * it is the first render in which the step shown is Hangs with the analysis ended: the wait card held for the scan,
+ * told from any other wait by the scan's own line (`g-scan`, on the card before its sentence), or the card that follows
+ * it, should no wait come first. It is the instant the seat card was first rendered before the wait held it (R1b3).
+ * From there, ms to the change that draws the example connectors (`example`: `place.suggest` and `build.preview`) and
+ * to the one that brings the card, its primary enabled (`card`, with which card and what the scan found). The scan
+ * goes to the worker once the example is drawn, so the scan alone is `card` less `example` (`alone`). The scan sets no
+ * `busy`, so the strip the other rows read never shows it.
  */
-async function seatTimed(page: Page, act: () => Promise<void>): Promise<{ example: number; scan: number; found: string; good: number }> {
+async function heldTimed(page: Page, act: () => Promise<void>): Promise<{ example: number; card: number; alone: number; screen: string; found: string }> {
   await page.evaluate(() => {
-    const marks: { seat?: number; example?: number; scan?: number; good?: number; found?: string } = {};
-    Reflect.set(window, '__seat', marks);
+    const marks: { hangs?: number; example?: number; card?: number; screen?: string; found?: string } = {};
+    Reflect.set(window, '__held', marks);
+    const at = (testId: string): Element | null => document.querySelector(`[data-testid="${testId}"]`);
     new MutationObserver(() => {
       const now = performance.now();
-      if (!document.querySelector('[data-testid="g-seat"]')) return;
-      marks.seat ??= now;
-      if ((document.querySelector('[data-testid="viewer-canvas"]')?.getAttribute('data-example-triangles') ?? '0') !== '0') marks.example ??= now;
-      const found = document.querySelector('[data-testid="g-found"]')?.getAttribute('data-found');
-      if (found) {
-        marks.scan ??= now;
-        marks.found ??= found;
-      }
-      if (document.querySelector<HTMLButtonElement>('[data-testid="g-seat-good"]')?.disabled === false) marks.good ??= now;
+      const seat = at('g-seat');
+      const sure = at('g-found-card');
+      if (!at('g-scan') && !seat && !sure) return;
+      marks.hangs ??= now;
+      if ((at('viewer-canvas')?.getAttribute('data-example-triangles') ?? '0') !== '0') marks.example ??= now;
+      const primary = sure ? at('g-found-go') : seat ? at('g-seat-good') : null;
+      if (marks.card !== undefined || (primary as HTMLButtonElement | null)?.disabled !== false) return;
+      marks.card = now;
+      marks.screen = at('guided')?.getAttribute('data-screen') ?? '';
+      marks.found = (sure ?? at('g-found'))?.getAttribute('data-found') ?? '';
     }).observe(document.body, { attributes: true, characterData: true, childList: true, subtree: true });
   });
   await act();
-  type Marks = { seat: number; example: number; scan: number; good: number; found: string };
-  const marks = (): Promise<Partial<Marks>> => page.evaluate(() => Reflect.get(window, '__seat') as Partial<Marks>);
-  await expect.poll(async () => Object.keys(await marks()), { timeout: 120_000 }).toEqual(expect.arrayContaining(['seat', 'example', 'scan', 'good']));
-  const { seat, example, scan, good, found } = (await marks()) as Marks;
-  return { example: Math.round(example - seat), scan: Math.round(scan - seat), found, good: Math.round(good - seat) };
+  type Marks = { hangs: number; example: number; card: number; screen: string; found: string };
+  const marks = (): Promise<Partial<Marks>> => page.evaluate(() => Reflect.get(window, '__held') as Partial<Marks>);
+  await expect.poll(async () => Object.keys(await marks()), { timeout: 120_000 }).toEqual(expect.arrayContaining(['hangs', 'example', 'card']));
+  const { hangs, example, card, screen, found } = (await marks()) as Marks;
+  return { example: Math.round(example - hangs), card: Math.round(card - hangs), alone: Math.round(card - example), screen, found };
 }
 
 /** Chooses `path` through the drop card's Choose a file, the path a user's file takes. */
@@ -369,11 +376,12 @@ test.describe('performance @perf', () => {
   });
 
   // perf-budget.json's recorded removal1M (not gated; R1a2): a part of 1 M triangles with old connectors on its back.
-  // The marking card's list and previews take no `busy`, so the strip the other rows read never shows them: the first
-  // preview is timed on the card's own status line, from the link's click. "Remove them" is timed on the strip, to
-  // READY, the analysis of the cleaned part included. What the row shows is what DESIGN §8.2's rule costs: nothing of
-  // the card is aborted, so a call left in flight runs this long before the worker takes the next.
-  test('removes the old connectors of bigWithPegs(1_000_000): the first preview, then Remove them to READY', async ({ browser }) => {
+  // The scan finds them, so the found card comes first (R1b4), and its primary, "Show what would come off", opens the
+  // marking card on the found surface. The card's list and previews take no `busy`, so the strip the other rows read
+  // never shows them: the first preview is timed on the card's own status line, from that click. "Remove them" is
+  // timed on the strip, to READY, the analysis of the cleaned part included. What the row shows is what DESIGN §8.2's
+  // rule costs: nothing of the card is aborted, so a call left in flight runs this long before the worker takes the next.
+  test('removes the old connectors of bigWithPegs(1_000_000): the found card’s button to the first preview, then Remove them to READY', async ({ browser }) => {
     test.setTimeout(180_000);
     await withBig(
       browser,
@@ -381,12 +389,10 @@ test.describe('performance @perf', () => {
       async (path, { page, renderer, worker }) => {
         await timed(page, () => choose(page, path));
         await expect(page.getByTestId('viewer')).toHaveAttribute('aria-label', '3D view of pegs-1000000.stl: 120 × 74 × 120 mm, 1,000,000 triangles');
-        await seated(page);
-        await page.getByTestId('g-seat-no').click();
-        await cardReady(page, 'g-old-mount-link');
+        await foundCard(page);
         const line = page.getByTestId('g-old-mount-status');
-        const preview = await clickTimed(page, 'g-old-mount-link', 'preview');
-        // The hooked back is Surface A at this size: the row times the cut that the removal then makes.
+        const preview = await clickTimed(page, 'g-found-go', 'preview');
+        // The hooked back is the found surface: the row times the cut that the removal then makes.
         await expect(line).toHaveText('This removes 4 pieces that stick out up to 10 mm.');
         const remove = await clickTimed(page, 'g-old-mount-go', 'ready');
         await expect(page.getByTestId('g-removed')).toBeVisible({ timeout: 60_000 });
@@ -399,13 +405,15 @@ test.describe('performance @perf', () => {
   });
 
   // perf-budget.json's recorded detect1M (not gated; R1b2): what the scan for a part's own connectors (§8.1) adds
-  // between the seat card and its "Looks good!", on §11.4's part, which has none, and on one that has four; and the
-  // line's link, "Show what would come off", to the marking card's first preview sentence.
-  test('scans big(1_000_000) and bigWithPegs(1_000_000) for old connectors: the seat card to its line, to Looks good!, and the link to the first preview', async ({ browser }) => {
+  // between the part shown as it hangs and the card that follows the wait (R1b4), on §11.4's part, which has none and
+  // gets the seat card, and on one that has four and gets the found card; and that card's primary, "Show what would
+  // come off", to the marking card's first preview sentence.
+  test('scans big(1_000_000) and bigWithPegs(1_000_000) for old connectors: the part as it hangs to its example, to the card that follows the wait, and the found card’s button to the first preview', async ({ browser }) => {
     test.setTimeout(240_000);
-    let plain: Awaited<ReturnType<typeof seatTimed>> | null = null;
+    let plain: Awaited<ReturnType<typeof heldTimed>> | null = null;
     await withBig(browser, 1_000_000, async (path, { page }) => {
-      plain = await seatTimed(page, () => choose(page, path));
+      plain = await heldTimed(page, () => choose(page, path));
+      expect(plain.screen).toBe('seat');
       expect(plain.found).toBe('none');
       await expect(page.getByTestId('g-found-show')).toHaveCount(0);
       await seated(page);
@@ -414,11 +422,12 @@ test.describe('performance @perf', () => {
       browser,
       1_000_000,
       async (path, { page, renderer, worker }) => {
-        const pegs = await seatTimed(page, () => choose(page, path));
+        const pegs = await heldTimed(page, () => choose(page, path));
+        expect(pegs.screen).toBe('found');
         expect(pegs.found).toBe('sure');
-        await expect(page.getByTestId('g-found')).toContainText('skadify found connectors this part already has.');
-        await seated(page);
-        const show = await clickTimed(page, 'g-found-show', 'preview');
+        await expect(page.getByTestId('g-found-card')).toContainText('skadify found connectors this part already has.');
+        await foundCard(page);
+        const show = await clickTimed(page, 'g-found-go', 'preview');
         await expect(page.getByTestId('g-old-mount-status')).toHaveText('This removes 4 pieces that stick out up to 10 mm.');
         record('detect1M', {
           big: plain,

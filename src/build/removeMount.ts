@@ -2,7 +2,9 @@
 // plane the user marked, as a pure function of the model and the plane. build.removal shows its result and
 // session.removeMount applies it, so the two cannot differ. Every handle is recorded in one arena, freed as soon as it
 // has been read, and the rest in `finally` (§6.2: no handle outlives the op). Each manifold call is one WASM call; the
-// paces fall between bodies, so a cancel inside one is the hard cancel (§4.4).
+// paces fall between bodies, so a cancel inside one is the hard cancel (§4.4). Its refusals are restated for the raw
+// mesh in analysis/standsOn.ts (`cutRefusal`, §8.1): a rule changed here is changed there, and `standsOn.test` 6 holds
+// the two together.
 import type { Manifold } from 'manifold-3d';
 import { Arena, bodyMesh, meshOfManifold, toManifold } from '../geom/manifoldBridge';
 import { PACE_EVERY, type Pace } from '../geom/pace';

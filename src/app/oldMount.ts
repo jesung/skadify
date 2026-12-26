@@ -26,6 +26,7 @@ import type { MarkedSurface, ModelData, Plane, Vec3 } from '../geom/types';
 import { AppError, type AppErrorJSON, type GeomOps, type OpArgs, type OpName, type OpResult } from '../rpc/protocol';
 import type { Controller, GeomClient, ModelHost } from './controller';
 import { toErrorJSON } from './errors';
+import { foundMountOf, foundOf } from './foundMount';
 import type { RemovalState } from './store';
 
 /** A removal that was never sent ends as one the user cancelled does: only the user's Cancel stops it before it is sent. */
@@ -62,6 +63,8 @@ export class OldMount {
     private readonly host: ModelHost,
     private readonly geom: () => Pick<GeomClient, 'call'>,
     private readonly cancelAll: () => void,
+    /** The user keeps the connectors of a model (app/foundMount.ts's `keep`): what "Put them back" says of the part. */
+    private readonly keep: (model: ModelData) => void,
   ) {}
 
   /** The open card, while the store's is this object's last write on the model it was opened on. */
@@ -227,9 +230,10 @@ export class OldMount {
   }
 
   /**
-   * "Remove them": session.removeMount at the previewed plane, as a model update of kind 'part'. No effect without a
-   * card, while it works, after a failure, on a refused preview, or on another model than the previewed one. The
-   * controller's update resolves to nothing, so what happened is read here when it settles.
+   * "Remove them": session.removeMount at the previewed plane, with the way the found lips hang when that plane is the
+   * found wall's, as a model update of kind 'part'. No effect without a card, while it works, after a failure, on a
+   * refused preview, or on another model than the previewed one. The controller's update resolves to nothing, so what
+   * happened is read here when it settles.
    */
   async remove(): Promise<void> {
     const card = this.card();
@@ -238,6 +242,10 @@ export class OldMount {
     if (!card || !model || !plane || card.working !== null || card.failed || !card.preview?.removed) return;
     const n = ++this.seq;
     const { restore } = this.host.store.get();
+    // Only a cut at the found surface carries the way the old connectors hung (§6.7): the lips of hooks, the slots of a
+    // plate. On another surface they did not stand.
+    const find = foundOf(this.host.store.get());
+    const down = find && samePlane(plane, find.surface.plane) ? find.down : null;
     this.write(n, { working: 'remove' });
     const out: { model: ModelData | null; error: AppErrorJSON; own: boolean } = { model: null, error: NOT_SENT, own: true };
     await this.host.replace((now) =>
@@ -245,7 +253,7 @@ export class OldMount {
         ? null
         : async (options) => {
             try {
-              out.model = await this.geom().call('session.removeMount', { plane }, options);
+              out.model = await this.geom().call('session.removeMount', down ? { plane, down } : { plane }, options);
             } catch (e) {
               out.error = toErrorJSON(e);
               // Its own signal aborted: the user cancelled it, by the card's Cancel or the status strip's.
@@ -295,11 +303,17 @@ export class OldMount {
    * kept, not the worker's copy of it. No effect with nothing to put back, while something is in flight, or with the
    * card open. A failure is the error phase, with the part to put back kept; so is a put-back another call's respawn
    * interrupted. Only one the user cancelled ends without a word.
+   *
+   * It counts as "Keep them" for the part that comes back (§8.4): the user has just asked for its connectors, so the
+   * scan of it brings the seat card with its line, not the card that asks whether to remove them first. Said before the
+   * part is restored, so the answer of its scan is written kept; on a put-back that fails it marks a part that is not
+   * on screen, which changes nothing.
    */
   async putBack(): Promise<void> {
     const { restore, busy, removal, model } = this.host.store.get();
     if (!restore || busy !== null || removal) return;
     const out: { error: AppErrorJSON | null; own: boolean } = { error: null, own: false };
+    this.keep(restore);
     this.restoring = true;
     await this.host.replace(() => async (options) => {
       try {
@@ -346,7 +360,7 @@ const mounts = new WeakMap<Controller, OldMount>();
 export function oldMountOf(controller: Controller): OldMount {
   let mount = mounts.get(controller);
   if (!mount) {
-    mount = new OldMount(controller.modelHost(), () => controller.geom(), () => controller.cancel());
+    mount = new OldMount(controller.modelHost(), () => controller.geom(), () => controller.cancel(), (model) => foundMountOf(controller).keep(model));
     mounts.set(controller, mount);
   }
   return mount;

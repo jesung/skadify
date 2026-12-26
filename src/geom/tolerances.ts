@@ -178,6 +178,10 @@ export const UP_WIDE_TIE = 1e-4;
 export const UP_CONFIDENCE_SPAN = 0.25;
 /** §6's preference order for up candidates: +Z, +Y, +X of the model frame. */
 export const UP_PREFERENCE: readonly Vec3[] = [[0, 0, 1], [0, 1, 0], [1, 0, 0]];
+/** §6.7, after a removal: the removed lips name a candidate when their top is within this of it. The four are 90°
+ *  apart, so within 30° one is named without doubt; from 30° to 45° (lips on a diagonal of the part's own edges) the
+ *  order is left alone. */
+export const UP_LIPS_DEG = 30;
 /** §6 maskCell = max(MASK_CELL_MIN, maxExtent / MASK_MAX_CELLS): the mount context's raster cell (mm). */
 export const MASK_CELL_MIN = 0.25;
 export const MASK_MAX_CELLS = 4096;
@@ -301,6 +305,21 @@ export const DETECT_WIDTH: readonly [number, number] = [4.2, 4.95];
  *  the high end takes hooks drawn as wide as the slot (4.9927 measured on a third-party part, `hooksMeasuredWidths`;
  *  `hooksSlotWide` at 4.99, 5 and 5.05). 5.1 and 3.9 are not matched. */
 export const DETECT_LIP_WIDTH: readonly [number, number] = [4.0, 5.05];
+/** §8.1 step 5b: skadify's own Skadis hook and tab as the scan measures them (mm): how far each stands out of its
+ *  wall (`Piece.depth`) and its section's length (`Measures.neck`). The hook: boardT + clearT + lipT and neckH; the tab:
+ *  boardT less its 0.5 back and neckH less tabClear, at the registry's defaults, which no screen changes
+ *  (detectMount.test 46 pins the four to `hookProfile` and `tabProfile`, and fails if a screen names one of the five
+ *  params). Read 9.79999 to 9.80000, 6.29999 to 6.30001, 4.5 and 5.8 on every own file measured, in every pose. */
+export const DETECT_OWN_HOOK = { depth: 9.8, neck: 6.3 } as const;
+export const DETECT_OWN_TAB = { depth: 4.5, neck: 5.8 } as const;
+/** §8.1 step 5b: a piece is of skadify's own shape within this of both of its numbers (mm), a bound that gives
+ *  DETECT_SLACK as every bound of these bands does: a piece drawn 0.05 off is own wherever on the part it is drawn,
+ *  and a hook drawn 10 deep, or with a section of 6.2 or 6.4, is not. One step of the bands. */
+export const DETECT_OWN_TOL = 0.05;
+/** §8.1 step 5b, an own hook's mate: an own tab this wide (mm), under the plain band, counts at a lattice offset from
+ *  an own hook. The low end is the narrowest tab skadify builds, the narrowest hook's width (DETECT_LIP_WIDTH's low
+ *  end): on its side at Adjust's 4.4 the tab is built 4.0 wide, at 4.5 4.1. The high end is where the plain band begins. */
+export const DETECT_MATE_WIDTH: readonly [number, number] = [4.0, 4.2];
 /** §8.1, the lip band: under a lip of DETECT_LIP_STRONG or more the section may be this short (mm). Third-party hooks
  *  measured 4.0 and 4.75 (`hooksShortStem` at 4 and at 3.5); 3.4 is not matched. */
 export const DETECT_LIP_NECK = 3.5;
@@ -364,3 +383,40 @@ export const DETECT_SHALLOW_DEG = 15;
  *  sliver's normal is coarser (0.03° in the file poses, 0.17° at 400 mm), which only keeps a point of its face. The
  *  least real turn is a 48-sided pin's 7.5°. A round of 3 600 sides or more would have no corner left. */
 export const DETECT_FLAT_DEG = 0.1;
+
+/** §8.1, a slot cut into the part: how far a ray's hit, a floor's width or its depth may be from the template (mm). */
+export const RECESS_TOL = 0.15;
+/** §8.1: a run of passing stations must span this much (mm). Five stations span 5.0 and four 3.75: the gate lies on
+ *  neither. */
+export const RECESS_MIN_STRAIGHT = 4.5;
+/** §8.1: the distance between stations along a slot's axis (mm). */
+export const RECESS_STATION = 1.25;
+/** §8.1: the first station is this far below the seat (mm). A station at the seat itself would fire along the mesh
+ *  edge where the channel meets the revolved end. */
+export const RECESS_START = 0.5;
+/** §8.1: `intersect`'s `eps` for the profile's rays, so that a ray through an edge or a vertex is not lost between
+ *  two triangles. */
+export const RECESS_RAY_EPS = 1e-6;
+/** §8.1: the slack on a floor's width against the template's range of scales (mm). A flat floor's width is exact, and
+ *  the scales 0.985 and 0.99 are 0.1 mm apart. */
+export const RECESS_EDGE = 0.02;
+/** §8.1: a ray along the wall's normal starts this far above the floor (mm). */
+export const RECESS_LIFT = 0.05;
+/** §8.1: how far off the centre line a ray starts, times the slot's scale (mm). A detent on the centre line is 3
+ *  across (a cone of r 1.5, §7.3). */
+export const RECESS_OFF_CENTRE = 3;
+/** §8.1: the floor triangles, and the band triangles, of one wall; a wall with more is left. */
+export const RECESS_MAX_TRIS = 50_000;
+/** §8.1: the floor groups looked at on one wall. */
+export const RECESS_MAX_FLOORS = 64;
+/** §8.1: the triangles round one floor group that the rays are tried against, one by one; a group with more fails. */
+export const RECESS_MAX_LOCAL = 5_000;
+/** §8.1: the stations tried along one candidate axis of a floor group, from the seat: 30 mm under it. Without it a
+ *  floor that fails is tried along its whole length (1 600 stations on a channel 2 000 long). On every part found the
+ *  run that holds starts at the first station and takes five. */
+export const RECESS_MAX_STATIONS = 24;
+/** §8.1: what the rays of one find may cost over all its walls, one for each triangle a ray is tried against; a find
+ *  that would take more answers nothing. The rays only: the choice of a floor's triangles and the grouping of the
+ *  floors are bounded by the caps above. About 1.5 s at the 75 ns a triangle measured in Node. The stations' bound
+ *  alone leaves 64 floors of up to 4 axes, 24 stations of about 20 rays and RECESS_MAX_LOCAL triangles on each wall. */
+export const RECESS_MAX_WORK = 20_000_000;

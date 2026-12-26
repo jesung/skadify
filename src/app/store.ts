@@ -1,7 +1,7 @@
 // App state (DESIGN §4.7). Later landings add fields and reshape none.
 import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, TriMesh, UpCandidate, Vec2, Vec3 } from '../geom/types';
 import { rolled } from '../geom/vec';
-import type { AppErrorJSON, FoundMount, RemovalPreview, StageName } from '../rpc/protocol';
+import type { AppErrorJSON, FoundMount, FoundRecess, RemovalPreview, StageName } from '../rpc/protocol';
 import type { AttachMode, Placement, Suggestion, SuggestResult } from '../systems/types';
 import type { BuildSummary } from '../build/apply';
 import type { Orientation } from '../export/orient';
@@ -193,6 +193,22 @@ export interface RemovalState {
   failed: AppErrorJSON | null;
 }
 
+/** The one find that is said and offered (§8.4): what the found card and the seat card's line are about. */
+export interface FoundLead {
+  kind: 'mount' | 'recess';
+  /**
+   * What the marking card opens on: the wall the connectors stand on, or the surface the slotted plate stands on. The
+   * find's own object (`mount.surface` or `recess.standsOn`), so the card's chip can tell it by identity.
+   */
+  surface: MarkedSurface;
+  tier: 'sure' | 'maybe';
+  /**
+   * The way down on the board (§6.7): the hooks' lips', or for a plate that leads the way its slots hung; null where
+   * they say none.
+   */
+  down: Vec3 | null;
+}
+
 /**
  * The scan for the connectors a part already has (§8.1), once it has ended for `model`. Written by the later steps'
  * chunk (`app/foundMount.ts`). It means something only while `model` is the store's model.
@@ -200,8 +216,14 @@ export interface RemovalState {
 export interface FoundState {
   /** The model the scan read. */
   model: ModelData;
-  /** What it found; null when nothing, or when the scan could not finish. */
+  /** As answered; null when nothing, or when the scan could not finish. */
   mount: FoundMount | null;
+  /** As answered. Nothing on screen reads it but through `lead`. */
+  recess: FoundRecess | null;
+  /** What is said and offered of the two: `leadOf` (app/foundMount.ts). Null when nothing is. */
+  lead: FoundLead | null;
+  /** The user said to keep the connectors of this part ("Keep them", or "Put them back"): a sure find no longer asks first. */
+  kept?: true;
 }
 
 export interface AppState {

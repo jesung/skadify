@@ -329,6 +329,10 @@ export async function withOldHooksShells(): Promise<TriMesh> {
   return shells.reduce(join);
 }
 
+/** `withOldHooksRough`'s connectors as [x cell, z cell, reach]: the pegs in z ∈ [14, 26], the tabs in z ∈ [−24, −16], at
+ *  x ∈ ±[37.7, 42.3]. */
+const ROUGH_PIECES = [[1, 4, 10.6], [10, 4, 10.6], [1, 1, 5], [10, 1, 5]] as const;
+
 /**
  * `withOldHooks` with a wall that is flat only to tolerance, built by hand (no manifold-3d, so the wall's triangles
  * are these): the −Y wall is a grid on the lines x = ±50, ±42.3, ±37.7, ±30, ±20, ±10, 0 and z = −30, −24, −16, 0, 14,
@@ -338,9 +342,10 @@ export async function withOldHooksShells(): Promise<TriMesh> {
  * −9.97), so a cut through the wall's highest vertices leaves a 0.06 stub of each of those two. One closed solid, 218
  * triangles, volume 121 524.38; every wall triangle is within 0.7° of −Y (0.51° at most), and the wall's mean normal
  * is −Y exactly: the pattern is the same along both edges of each pair of opposite edges and around each connector.
- * `rough` is the ± 0.03 (mm): a rougher wall for §8.1's limits, the numbers above being those of 0.03.
+ * `rough` is the ± 0.03 (mm): a rougher wall for §8.1's limits, the numbers above being those of 0.03. `pieces` are the
+ * connectors as [x cell, z cell, reach]; none leaves the rough slab alone.
  */
-export function withOldHooksRough(rough = 0.03): TriMesh {
+export function withOldHooksRough(rough = 0.03, pieces: readonly (readonly [number, number, number])[] = ROUGH_PIECES): TriMesh {
   const X = [-50, -42.3, -37.7, -30, -20, -10, 0, 10, 20, 30, 37.7, 42.3, 50];
   const Z = [-30, -24, -16, 0, 14, 26, 30];
   const SX = [1, -1, -1, 1, -1, 1, -1, 1, -1, 1, 1, 1, 1];
@@ -353,8 +358,6 @@ export function withOldHooksRough(rough = 0.03): TriMesh {
   const w = (i: number, j: number): number => wall[i]?.[j] ?? 0;
   const tri = (a: number, b: number, c: number): void => void indices.push(a, b, c);
   const quad = (a: number, b: number, c: number, d: number): void => (tri(a, b, c), tri(a, c, d));
-  // [x cell, z cell, reach]: the pegs in z ∈ [14, 26], the tabs in z ∈ [−24, −16], at x ∈ ±[37.7, 42.3].
-  const pieces = [[1, 4, 10.6], [10, 4, 10.6], [1, 1, 5], [10, 1, 5]] as const;
   for (let i = 0; i < nx; i++) {
     for (let j = 0; j < nz; j++) if (!pieces.some(([pi, pj]) => pi === i && pj === j)) quad(w(i, j), w(i + 1, j), w(i + 1, j + 1), w(i, j + 1));
   }
@@ -726,19 +729,22 @@ export interface HookShape {
   reach?: number;
   lip?: number;
   hang?: number;
+  /** The lip stands `hang` above the stem instead of hanging below it. */
+  rise?: boolean;
 }
 
 /**
  * One closed hook on the wall y = −10: a stem x ∈ [x0, x1], z ∈ [z0, z0 + stem] reaching `reach` (10) past the wall,
  * and at its tip a lip `lip` (4) thick hanging `hang` (8) below the stem: an L seen along X. 12 vertices, 20
- * triangles, none folded. With `hang` 0 it is a plain peg (the lip's faces have no area then).
+ * triangles, none folded. With `hang` 0 it is a plain peg (the lip's faces have no area then). With `rise` it is the
+ * same hook mirrored about the middle of its stem: the lip stands above.
  */
-export function lippedHook({ x0, x1, z0, stem, reach = 10, lip = 4, hang = 8 }: HookShape): TriMesh {
+export function lippedHook({ x0, x1, z0, stem, reach = 10, lip = 4, hang = 8, rise = false }: HookShape): TriMesh {
   const [z1, zl, tip] = [z0 + stem, z0 - hang, -10 - reach];
   const profile: [z: number, y: number][] = [[zl, tip], [zl, tip + lip], [z0, tip + lip], [z0, -10], [z1, -10], [z1, tip]];
   const face = [[0, 1, 2], [0, 2, 5], [2, 3, 4], [2, 4, 5]] as const;
   const n = profile.length;
-  const positions = [x1, x0].flatMap((x) => profile.flatMap(([z, y]) => [x, y, z]));
+  const positions = (rise ? [x0, x1] : [x1, x0]).flatMap((x) => profile.flatMap(([z, y]) => [x, y, rise ? 2 * z0 + stem - z : z]));
   const indices: number[] = [];
   for (const [a, b, c] of face) indices.push(a, b, c, n + a, n + c, n + b);
   for (let i = 0; i < n; i++) {
@@ -889,6 +895,14 @@ export const hooksOnThinSide = (): TriMesh => withLippedHooks(hookPair(-2, { ste
  *  hooks cut off the back takes three. */
 export const hooksNoSeat = (): TriMesh => join(withLippedHooks(hookPair(10), 0, [[-50, -10, -30], [50, 0, 30]]), shells([[[-3, 0, -3], [3, 25, 3]]]));
 
+/** `slab` with two lipped hooks 80 apart whose lips point opposite ways, one hanging below its stem and one standing
+ *  above it: hooks that cannot hang. They are found; their lips say no way down. */
+export const hooksOpposed = (): TriMesh => withLippedHooks([{ ...about(-40, 4.6), z0: 14, stem: 6.3 }, { ...about(40, 4.6), z0: 14, stem: 6.3, rise: true }]);
+
+/** `hooksOnSmallSide` hooked upside down against its file: both lips stand above their stems (to z 18.3 on a wall to
+ *  20), so the way down on the board is the file's +Z. */
+export const hooksRisen = (): TriMesh => withLippedHooks(hookPair(4).map((h) => ({ ...h, rise: true })), 0, [[-50, -10, -20], [50, 70, 20]]);
+
 /**
  * `slab` (as a shell) and a closed ridge through its −Y face as a shell of its own: a prism along Z, 20 long, with a
  * triangular section whose base (12 wide) is 5 behind the wall and whose ridge is 6 past it. 6 vertices, 8 triangles,
@@ -899,6 +913,201 @@ export function withRidge(): TriMesh {
   const positions = [10, -10].flatMap((z) => section.flatMap(([x, y]) => [x, y, z]));
   const indices = [0, 2, 1, 3, 4, 5, 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 2, 0, 3, 2, 3, 5];
   return join(shells([SLAB_BOX]), { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
+}
+
+// Parts with a slot to hang by (DESIGN §8.1, §11.1): a recess of the Multiconnect slot's published profile cut into a
+// plate's −Y face, its look-alikes, and plain pockets and holes. Every number is a literal here and nothing is built
+// by src/systems, so what finds a slot is not tested against our own cut alone.
+
+/** A slot's half-profile in (x, e): x from the centre line, e the depth behind the wall; from (0, 0) out along the
+ *  mouth, down the side and back along the floor to (0, depth). */
+export type HalfProfile = readonly (readonly [x: number, e: number])[];
+
+/**
+ * The Multiconnect slot's half-profile as published (§7.3's numbers, written out): a mouth 7.65 from the centre line
+ * to 0.438 deep, a 45° undercut out to 10.15 at 2.938, and the floor at 4.15. Scaled by `across` in x and by `deep`
+ * in e: (0.9) and (1.2) are the profile outside the scales a slot is made at, (1, 0.5) the profile at half depth,
+ * (1.075, 1) the widest slot with its depth left as it was.
+ */
+export const slotHalf = (across = 1, deep = across): HalfProfile =>
+  ([[0, 0], [7.65, 0], [7.65, 0.438], [10.15, 2.938], [10.15, 4.15], [0, 4.15]] as const).map(([x, e]) => [x * across, e * deep] as const);
+
+/** A T-slot of the same mouth, floor and depth: the side steps out square at 2.938 where the published one slopes. */
+export const T_SLOT_HALF: HalfProfile = [[0, 0], [7.65, 0], [7.65, 2.938], [10.15, 2.938], [10.15, 4.15], [0, 4.15]];
+
+/** A straight channel `w` wide and `depth` deep: no undercut. 20.3 is the published slot's floor, 15.3 its mouth. */
+export const channelHalf = (w: number, depth = 4.15): HalfProfile => [[0, 0], [w / 2, 0], [w / 2, depth], [0, depth]];
+
+/** `withProfileSlot`'s choices. */
+export interface ProfileSlot {
+  /** From the seat (the round top's centre) down to the lower end: to its flat face, or to the centre of a ramp or of
+   *  a second round end (mm). Not read when the slot is `open` or a `rail`. */
+  length?: number;
+  /** The channel runs out of the plate's lower edge (−Z). */
+  open?: boolean;
+  /** Segments per full turn of a round end, of the ramp and of a detent. */
+  segments?: number;
+  /** The lower end is an on-ramp: a frustum about the end's centre, as wide as the floor at the floor and 11.9 / 10.15
+   *  of that at the mouth. */
+  ramp?: boolean;
+  /** The lower end is a second round end, the first one's mirror image. */
+  round?: boolean;
+  /** No round end at all: the channel runs out of the plate's upper and lower edges. */
+  rail?: boolean;
+  /** Detent cones standing on the floor on the centre line: 1 at the seat, 2 with a second 10 below it. */
+  detents?: 0 | 1 | 2;
+  /** A detent's radius at the floor; it is 1.5 tall. */
+  detentR?: number;
+  /** The seat, (x, z) on the plate's −Y face. */
+  at?: readonly [x: number, z: number];
+  /** The plate, centred: X × Y × Z. */
+  plate?: Vec3;
+  /** Boxes (lo, hi) unioned to the plate before the slot is cut. */
+  add?: readonly (readonly [lo: Vec3, hi: Vec3])[];
+  /** The plate's lower edge is a chevron: a prism under it that falls from the edge's two ends to a point under
+   *  x = 0, at this angle to the edge (degrees). An `open` slot, or a `rail`, runs out past the point. 0: none. */
+  point?: number;
+  /** A plate this thick over the slot's mouth, standing on the wall and reaching 0.2 into it, from 3 above the slot's
+   *  tip to 1 past the plate's lower edge and 3 wider than the slot's floor on each side. 0: none. */
+  cover?: number;
+}
+
+/**
+ * The slot's void in the part's frame: the wall at y = `yBack` facing −Y, the seat at (at[0], yBack, at[1]), the
+ * channel running down −Z between the plate's edges `zLow` and `zHigh`. The mouth is carried 0.01 past the wall, so
+ * no face of the cut lies on it.
+ */
+function slotVoid(
+  { Manifold }: ManifoldToplevel,
+  keep: (m: Manifold) => Manifold,
+  half: HalfProfile,
+  { length = 25, open = false, segments = 32, ramp = false, round = false, rail = false, detents = 0, detentR = 1.5, at = [0, 20] }: ProfileSlot,
+  yBack: number,
+  zLow: number,
+  zHigh: number,
+): Manifold {
+  const mouth = 0.01;
+  const depth = Math.max(...half.map(([, e]) => e));
+  const R = Math.max(...half.map(([x]) => x));
+  // In (x, e): up the right side from the mouth to the floor, then the left side back; counter-clockwise.
+  const side = half.filter(([x]) => x > 0).map(([x, e]): [number, number] => [x, e === 0 ? -mouth : e]);
+  const section: [number, number][] = [...side, ...[...side].reverse().map(([x, e]): [number, number] => [-x, e])];
+  const turn: [number, number][] = [[0, -mouth], ...side, [0, depth]];
+  // About the seat: x across, y = e, z along the slot.
+  const z1 = rail ? zHigh - at[1] + 1 : 0;
+  const z0 = rail || open ? zLow - at[1] - 1 : -length;
+  let cut = keep(keep(Manifold.extrude([section], z1 - z0)).translate([0, 0, z0]));
+  // revolve: (X, Y) → (X cos θ, X sin θ, Y), θ ∈ [0°, 180°]; then (X, Y, Z) → (−X, Z, Y), a rotation: the axis is the
+  // depth through the seat and the half turn lies at z ≥ 0.
+  const end = (): Manifold => keep(keep(Manifold.revolve([turn], segments, 180)).transform([-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]));
+  if (!rail) cut = keep(cut.add(end()));
+  if (!rail && !open && round) cut = keep(cut.add(keep(keep(end().rotate([0, 180, 0])).translate([0, 0, -length]))));
+  if (!rail && !open && ramp) {
+    // A cylinder along Z turned to run along +y from the mouth (the wider end) to the floor.
+    const grow = (R * (11.9 / 10.15) - R) / depth;
+    const frustum = keep(Manifold.cylinder(depth + mouth, R + grow * (depth + mouth), R, segments));
+    cut = keep(cut.add(keep(keep(frustum.rotate([-90, 0, 0])).translate([0, -mouth, -length]))));
+  }
+  for (let k = 0; k < detents; k++) {
+    // A cone 1.5 tall on the floor, its base carried 0.5 under the floor at the same slope, its tip towards the mouth.
+    const cone = keep(Manifold.cylinder(2, (detentR * 2) / 1.5, 0, segments));
+    cut = keep(cut.subtract(keep(keep(cone.rotate([90, 0, 0])).translate([0, depth + 0.5, -10 * k]))));
+  }
+  return keep(cut.translate([at[0], yBack, at[1]]));
+}
+
+/**
+ * A plate 60 × 8 × 80 (centred, unless `plate` is given) with one slot of the half-profile `half` cut into its −Y
+ * face (the wall n = −Y, d = plate[1] / 2): the profile extruded from the seat `at` (0, 20) down −Z for `length` (25)
+ * and, above the seat, the half-profile revolved a half turn of `segments` (32) a full turn, the round top. The lower
+ * end is flat as given; `open` runs the channel out of the plate's lower edge, `round` closes it with a second round
+ * end and `ramp` with an on-ramp, each centred `length` below the seat; `rail` has no round end and runs out of both
+ * edges. With `point` the plate's lower edge is a chevron, and an open slot runs out of its point. With `slotHalf()`
+ * it is a slot as another maker would cut it; with the other profiles it is a look-alike.
+ *
+ * The on-ramp (a frustum of radius 11.9 at the mouth and 10.15 at the floor) is a reading of the published
+ * generator's numbers that was not checked against it. The detents are cones of radius `detentR` (1.5; one published
+ * version has 1.0) and height 1.5 left standing on the floor on the centre line, at the seat and 10 below it: their
+ * place is unverified too. One solid by manifold.
+ */
+export function withProfileSlot(half: HalfProfile, shape: ProfileSlot = {}): Promise<TriMesh> {
+  const { plate = [60, 8, 80], add = [], cover = 0, at = [0, 20], point = 0 } = shape;
+  const [yBack, zLow, zHigh] = [-plate[1] / 2, -plate[2] / 2, plate[2] / 2];
+  // How far the chevron's point lies under the plate's lower edge.
+  const tip = point > 0 ? (plate[0] / 2) * Math.tan((point * Math.PI) / 180) : 0;
+  return meshOf((top, keep) => {
+    let body = add.map(([lo, hi]) => boxAt(top, keep, [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], lo)).reduce((a, b) => keep(a.add(b)), keep(top.Manifold.cube(plate, true)));
+    if (tip > 0) {
+      // In (x, z), from 1 inside the plate; extruded along +Z and turned so that it runs along −Y from the plate's +Y face.
+      const under: [number, number][] = [[-plate[0] / 2, zLow + 1], [-plate[0] / 2, zLow], [0, zLow - tip], [plate[0] / 2, zLow], [plate[0] / 2, zLow + 1]];
+      body = keep(body.add(keep(keep(top.Manifold.extrude([under], plate[1])).rotate([90, 0, 0])).translate([0, plate[1] / 2, 0])));
+    }
+    const cut = keep(body.subtract(slotVoid(top, keep, half, shape, yBack, zLow - tip, zHigh)));
+    if (cover <= 0) return cut;
+    const R = Math.max(...half.map(([x]) => x));
+    return keep(cut.add(boxAt(top, keep, [2 * R + 6, cover + 0.2, at[1] + R + 3 - (zLow - 1)], [at[0] - R - 3, yBack - cover, zLow - 1])));
+  });
+}
+
+/** A slot of the published profile, open to the lower edge, in a plate 23 × 8 × 40: the floor (730 mm²) is larger
+ *  than what the slot leaves of the face it is cut into (400 mm²). */
+export const slotFloorHeavier = (): Promise<TriMesh> => withProfileSlot(slotHalf(), { open: true, at: [0, 8], plate: [23, 8, 40] });
+
+/** A closed slot of the published profile with a peg 4.6 × 12 standing 10 past the slot's wall at (20, −20), fused 0.6 in. */
+export const slotWithPeg = (): Promise<TriMesh> => withProfileSlot(slotHalf(), { add: [[[17.7, -14, -26], [22.3, -3.4, -14]]] });
+
+/** A closed slot of the published profile under a flange 60 × 6 along the wall's top edge (z ∈ [34, 40]) that reaches
+ *  8 past the wall, fused 0.6 in. */
+export const slotWithFlange = (): Promise<TriMesh> => withProfileSlot(slotHalf(), { add: [[[-30, -12, 34], [30, -3.4, 40]]] });
+
+/**
+ * A slot of the published profile, open to the lower edge, in the face of a boss 30 × 60 (y = −4) on a body with two
+ * larger faces the same way round: a step 60 × 60 at y = −1 (x ∈ [−80, −20]) and the body's own face at y = 2, 70 × 60
+ * of it bare. The slot's wall is the outermost of the three and the smallest: 1 800 mm² less the mouth.
+ */
+export const slotWallThird = (): Promise<TriMesh> =>
+  withProfileSlot(slotHalf(), { open: true, at: [0, 10], plate: [30, 8, 60], add: [[[-80, 2, -30], [80, 14, 30]], [[-80, -1, -30], [-20, 14, 30]]] });
+
+/**
+ * `withProfileSlot(slotHalf(), shape)` with a wall that is flat only to tolerance, after `withOldHooksRough`'s way:
+ * the part is made by manifold with a flat wall, and then every vertex on the wall's plane (the plate's four corners
+ * there and the vertices of the mouth's rim) is moved along Y by hand, by `rough` · cos(πx / 30) · cos(πz / 20): the
+ * corners of the default plate by −`rough` (0.03), the rim by up to ±`rough`. Each moved vertex stays in its other
+ * faces' planes (the plate's sides and the mouth's sides run along Y), so the solid stays closed and the slot's sides
+ * and floor are as they were; only the wall's triangles lean, and the rim follows them.
+ */
+export async function withProfileSlotRough(rough = 0.03, shape: ProfileSlot = {}): Promise<TriMesh> {
+  const { positions, indices } = await withProfileSlot(slotHalf(), shape);
+  const yBack = -(shape.plate?.[1] ?? 8) / 2;
+  const out = Float32Array.from(positions);
+  for (let i = 0; i < out.length; i += 3) {
+    if (Math.abs((out[i + 1] ?? 0) - yBack) > 1e-4) continue;
+    out[i + 1] = yBack + rough * Math.cos((Math.PI * (out[i] ?? 0)) / 30) * Math.cos((Math.PI * (out[i + 2] ?? 0)) / 20);
+  }
+  return { positions: out, indices };
+}
+
+/**
+ * `slab` with a box pocket `w` (X) × `h` (Z) centred at each (x, z) of `sites` cut `depth` into its −Y face; by default
+ * a pocket 4.6 × 12, 6 deep: `withPegsAt`'s peg as a hole. One solid of 12 + 16 triangles per site while no two
+ * pockets touch and none reaches the slab's edge; volume 120 000 − w · h · depth per site.
+ */
+export function withPocketsAt(sites: readonly (readonly [x: number, z: number])[], { w = 4.6, h = 12, depth = 6 }: { w?: number; h?: number; depth?: number } = {}): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    sites.map(([x, z]) => boxAt(top, keep, [w, depth + 0.6, h], [x - w / 2, -10.6, z - h / 2])).reduce((a, b) => keep(a.subtract(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
+}
+
+/**
+ * `slab` with a round hole of `dia` (`segments` sides, 48 unless given) through it along Y at each (x, z) of `sites`:
+ * a screw hole, or a board's own hole. One solid while no two holes touch and none reaches the slab's edge.
+ */
+export function withThroughHoles(sites: readonly (readonly [x: number, z: number])[], dia: number, segments = 48): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    sites
+      .map(([x, z]) => keep(keep(keep(top.Manifold.cylinder(22, dia / 2, dia / 2, segments, true)).rotate([90, 0, 0])).translate([x, 0, z])))
+      .reduce((a, b) => keep(a.subtract(b)), keep(top.Manifold.cube([100, 20, 60], true))),
+  );
 }
 
 /** The mesh moved by `d` (float32). */
@@ -1095,6 +1304,25 @@ export function binaryStl(mesh: TriMesh, header = 'skadify test fixture'): Uint8
   return bytes;
 }
 
+/**
+ * A binary STL's bytes with every normal and vertex turned by R (rows): the 84-byte head as it is, 50 bytes a triangle,
+ * float32 in and float32 out. For a file whose bytes are at hand and whose mesh is not (a committed part in a browser
+ * journey).
+ */
+export function stlTurned(bytes: Uint8Array, R: readonly (readonly number[])[]): Uint8Array {
+  const out = bytes.slice();
+  const view = new DataView(out.buffer);
+  const n = view.getUint32(80, true);
+  for (let t = 0; t < n; t++) {
+    for (let k = 0; k < 4; k++) {
+      const at = 84 + 50 * t + 12 * k;
+      const p = [view.getFloat32(at, true), view.getFloat32(at + 4, true), view.getFloat32(at + 8, true)];
+      for (let c = 0; c < 3; c++) view.setFloat32(at + 4 * c, R[c]![0]! * p[0]! + R[c]![1]! * p[1]! + R[c]![2]! * p[2]!, true);
+    }
+  }
+  return out;
+}
+
 /** ASCII STL. String() of a float32 value reads back as the same float32. */
 export function asciiStl(mesh: TriMesh, name = 'fixture'): Uint8Array {
   const values = flatCorners(mesh);
@@ -1256,4 +1484,70 @@ function bigStl({ positions, indices }: TriMesh, header: string): Uint8Array {
     }
   }
   return bytes;
+}
+
+/** [by hand] `slab` with one lipped hook `w` (4.6) wide about x = 0 on its −Y face: z0 0, stem 6.3, the rest `lippedHook`'s. */
+export function hookAlone(shape: Partial<HookShape> & { w?: number } = {}): TriMesh {
+  const { w = 4.6, ...rest } = shape;
+  return withLippedHooks([{ x0: -w / 2, x1: w / 2, z0: 0, stem: 6.3, ...rest }]);
+}
+
+/** [by hand] `slab` with one such hook, 4.6 wide, about each x of `xs` (none: the bare slab); `shape(k)` changes the k-th. */
+export function hooksApart(xs: readonly number[], shape: (k: number) => Partial<HookShape> = () => ({})): TriMesh {
+  return withLippedHooks(xs.map((x, k) => ({ x0: x - 2.3, x1: x + 2.3, z0: 0, stem: 6.3, ...shape(k) })));
+}
+
+/** [by hand] One lipped hook 4.6 wide, stem 6.3, turned `deg` about the wall's normal through (x, 0), the middle of its
+ *  stem: a shell on y = −10. */
+function hookTurned(x: number, deg: number): TriMesh {
+  const h = lippedHook({ x0: -2.3, x1: 2.3, z0: -3.15, stem: 6.3 });
+  const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+  const positions = Float32Array.from(h.positions);
+  for (let i = 0; i < positions.length; i += 3) {
+    const [px, pz] = [h.positions[i] as number, h.positions[i + 2] as number];
+    positions[i] = x + c * px - s * pz;
+    positions[i + 2] = s * px + c * pz;
+  }
+  return { positions, indices: h.indices };
+}
+
+/** [by hand] `slab` with two lipped hooks 33 apart on −Y, 4.6 wide, stem 6.3, the second turned `deg` about the wall's normal. */
+export function hooksTurned(deg: number): TriMesh {
+  return join(join(shells([SLAB_BOX]), hookTurned(-16.5, 0)), hookTurned(16.5, deg));
+}
+
+/** [by hand] A look-alike: `slab` with a row of three prongs on −Y, 5.0 wide, 30 apart, reaching 15, their tips rising 5:
+ *  a key rack's, no connector. */
+export function prongRow(): TriMesh {
+  return withLippedHooks([-30, 0, 30].map((x) => ({ x0: x - 2.5, x1: x + 2.5, z0: 0, stem: 5, reach: 15, lip: 3, hang: 5, rise: true })));
+}
+
+/** [by hand] A back in two coplanar regions: two feet 42 × 20 × 60, 16 apart, on a bar behind them (y ∈ [10, 20]), with
+ *  one lipped hook 4.6 wide, stem 6.3, on each foot's −Y face, 33 apart: a spread pair that fits one board. */
+export function hooksOnTwoFeet(): TriMesh {
+  const feet = shells([[[-50, -10, -30], [-8, 10, 30]], [[8, -10, -30], [50, 10, 30]], [[-50, 10, -30], [50, 20, 30]]]);
+  return [-16.5, 16.5].reduce((mesh, x) => join(mesh, lippedHook({ x0: x - 2.3, x1: x + 2.3, z0: 0, stem: 6.3 })), feet);
+}
+
+/** [by hand] `withOldHooksRough`'s slab without its connectors, its −Y wall rough by ± 0.1 (one level of 138 mm² to the
+ *  scan, and a click on it marks no surface), with one lipped hook 4.6 wide on that wall and two plain pegs 4.6 × 12,
+ *  40 apart, on its +X face, their long sides along Y so that their own −Y faces are the lighter level. 230 triangles. */
+export function hookOnRoughWall(): TriMesh {
+  const hook = lippedHook({ x0: -2.3, x1: 2.3, z0: 0, stem: 6.3 });
+  return join(join(withOldHooksRough(0.1, []), hook), shells([[[49.4, -6, 17.7], [60, 6, 22.3]], [[49.4, -6, -22.3], [60, 6, -17.7]]]));
+}
+
+/** [by hand] skadify's own hook and tab by their measures and nothing of `src/systems`: `hooksApart([-20])` with the
+ *  hook reaching 9.8 on its stem of 6.3 (lip 4.5 thick, hanging 5), unless `hook` says otherwise, and one plain piece
+ *  beside it: `w` (4.1) wide, `h` (5.8) long and reaching `reach` (4.5) about (`x`, `z`), (20, 3.15) unless given: one
+ *  lattice step across from the hook, level with its section. */
+export function hookAndRib(rib: { w?: number; x?: number; z?: number; h?: number; reach?: number } = {}, hook: Partial<HookShape> = {}): TriMesh {
+  const { w = 4.1, x = 20, z = 3.15, h = 5.8, reach = 4.5 } = rib;
+  return join(hooksApart([-20], () => ({ reach: 9.8, lip: 4.5, hang: 5, ...hook })), shells([pegBox(x, z, { w, h, reach })]));
+}
+
+/** [by hand] `slab` with plain pieces on its −Y face, each `w` (4.6) wide about (x, z), `shape.h` (12) long and
+ *  reaching `shape.reach` (10): no hook. */
+export function ribsAt(at: readonly (readonly [x: number, z: number, w?: number])[], shape: { h?: number; reach?: number } = {}): TriMesh {
+  return shells([SLAB_BOX, ...at.map(([x, z, w]) => pegBox(x, z, { ...shape, ...(w === undefined ? {} : { w }) }))]);
 }

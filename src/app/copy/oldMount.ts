@@ -66,5 +66,13 @@ export const DOWNLOAD_REMOVED = 'skadify removed the old connectors from this pa
 export const FOUND_SURE = 'skadify found connectors this part already has.';
 export const FOUND_MAYBE = 'This part may already have connectors.';
 export const FOUND_STILL = 'This part may still have connectors.';
-/** In the line's place while "Looks good!" waits for a scan that takes long. */
+/** On the wait card, with its bar, while the seat card waits for a scan that takes long. */
 export const FOUND_CHECKING = 'Checking for connectors the part already has…';
+
+/**
+ * The card a sure find brings before the seat card (§8.4; owner, 2026-12-24): its title, the sentence after
+ * `FOUND_SURE` in its help, and its second button. `FOUND_SHOW` is its primary.
+ */
+export const FOUND_TITLE = 'Remove the old connectors first?';
+export const FOUND_WHY = 'The side that goes on the board is easier to find without them.';
+export const FOUND_KEEP = 'Keep them';

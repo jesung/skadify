@@ -3,10 +3,11 @@
 // that finds the hooked wall and no bare side. The numbers in the names are the R1a1 plan's acceptance items.
 import { describe, expect, it } from 'vitest';
 import { planeAt } from '../../src/analysis/backFace';
-import { surfaceAt, surfaces } from '../../src/analysis/surface';
+import { surfaceAt, surfaces, wallLevels } from '../../src/analysis/surface';
 import { triNormal } from '../../src/geom/contact';
 import { NO_PACE } from '../../src/geom/pace';
-import { MIN_WALL_AREA, SURFACE_MIN_DEPTH, SURFACES } from '../../src/geom/tolerances';
+import { MIN_WALL_AREA, SURFACE_LEVEL, SURFACE_MIN_DEPTH, SURFACE_NORMALS, SURFACES } from '../../src/geom/tolerances';
+import { triData } from '../../src/geom/triData';
 import type { TriMesh, Vec3 } from '../../src/geom/types';
 import { createSession } from '../../src/workers/session';
 import {
@@ -17,6 +18,7 @@ import {
   meshOf,
   oldHooksBridging,
   slab,
+  slotWallThird,
   translated,
   withOldHooks,
   withOldHooksLip,
@@ -292,5 +294,104 @@ describe('analysis/surface: surfaces, the card’s list (§8.3)', () => {
       };
       await expect(surfaces(mesh, all(mesh), pace), `pace ${k}`).rejects.toThrow('cancelled');
     }
+  });
+});
+
+// The levels the card's list, the scan for what stands out and the find of what is cut in share (DESIGN §8.1, §8.3).
+// The number in the name is the R1c1 plan's acceptance item.
+describe('analysis/surface: wallLevels (§8.1, §8.3)', () => {
+  const unit = (v: Vec3): Vec3 => [v[0] / Math.hypot(...v), v[1] / Math.hypot(...v), v[2] / Math.hypot(...v)];
+
+  it('12. `outer` is each direction’s outermost level of 9 mm² or more, the true face when that is third by area; `levels` and `levelOfTri` are as before', async () => {
+    const ctx = { progress: () => {}, yield: async () => {}, check: () => {} };
+    const big = await createSession().load({ file: (await bigWithPegs(752)).slice().buffer, name: 'big.stl' }, ctx);
+    // Every part of this file, with how many levels the list is given, their summed area, and how many are outermost.
+    const parts: [name: string, mesh: Soup, levels: number, area: number, outer: number][] = [
+      ['slab', await slab(), 6, 18400, 6],
+      ['binOnPlate', await binOnPlate(), 12, 59474, 6],
+      ['binWithPegs', await binWithPegs(), 12, 59253, 6],
+      ['withOldHooks', await withOldHooks(), 11, 18856, 6],
+      ['withOldHooks tilted', await withOldHooks([17, 23, 5]), 11, 18856, 6],
+      ['withOldHooksLip', await withOldHooksLip(), 11, 20298, 6],
+      ['withOldHooksRough', withOldHooksRough(), 11, 18854, 6],
+      ['withOldHooksShells', await withOldHooksShells(), 12, 19259, 6],
+      ['withOldHooksTwoBodies', (await withOldHooksTwoBodies()).mesh, 11, 20726, 6],
+      ['oldHooksBridging', await oldHooksBridging(), 12, 18752, 6],
+      ['withRidge', withRidge(), 11, 19273, 8],
+      ['withThirdPartyPegs', await withThirdPartyPegs(), 22, 18838, 10],
+      ['withSkadisHooks', await withSkadisHooks(), 23, 18796, 8],
+      ['bigWithPegs(752)', big.mesh, 12, 59474, 6],
+      ['slotWallThird', await slotWallThird(), 15, 24532, 8],
+    ];
+    for (const [name, mesh, count, area, outermost] of parts) {
+      const tris = all(mesh);
+      const N = await triData(mesh, NO_PACE);
+      const { levels, outer, levelOfTri, total } = await wallLevels(mesh, tris, N, NO_PACE);
+      expect([levels.length, Math.round(levels.reduce((sum, level) => sum + level.area, 0)), outer.length], name).toEqual([count, area, outermost]);
+
+      // Every level, kept or not, summed again from `levelOfTri`: its area, its vector area, where its first triangle's
+      // centre lies along its own direction, and its largest triangle.
+      const { positions: P, indices: I } = mesh;
+      const again = new Map<number, { area: number; normal: Vec3; tris: number[]; largest: number }>();
+      let included = 0;
+      tris.forEach((t, k) => {
+        const a = N[4 * t + 3] ?? 0;
+        included += a;
+        const id = levelOfTri[k] ?? -1;
+        if (id < 0) return;
+        const level = again.get(id) ?? { area: 0, normal: [0, 0, 0] as Vec3, tris: [], largest: 0 };
+        again.set(id, level);
+        level.area += a;
+        for (let j = 0; j < 3; j++) level.normal[j as 0 | 1 | 2] += a * (N[4 * t + j] ?? 0);
+        level.tris.push(t);
+        level.largest = Math.max(level.largest, a);
+      });
+      expect(total, name).toBeCloseTo(included, 6);
+      const offsetOf = (t: number, n: Vec3): number => [0, 1, 2].reduce((sum, j) => sum + (n[0] * (P[3 * (I[3 * t + j] ?? 0)] ?? 0) + n[1] * (P[3 * (I[3 * t + j] ?? 0) + 1] ?? 0) + n[2] * (P[3 * (I[3 * t + j] ?? 0) + 2] ?? 0)) / 3, 0);
+      for (const level of [...levels, ...outer]) {
+        const own = again.get(level.id);
+        expect(own, name).toBeDefined();
+        if (!own) continue;
+        expect(level.area, name).toBeCloseTo(own.area, 6);
+        expect(angle(unit(level.normal), unit(own.normal)), name).toBeLessThan(1e-3);
+        expect(own.tris, name).toContain(level.tri);
+        expect(level.triArea, name).toBe(own.largest);
+      }
+      // `levels` is as it was: at most two a direction, the heavier first, of at most SURFACE_NORMALS directions; no id twice.
+      expect(levels.length, name).toBeLessThanOrEqual(2 * SURFACE_NORMALS);
+      expect(new Set(levels.map((level) => level.id)).size, name).toBe(levels.length);
+
+      // `outer`: at most one a direction, each of MIN_WALL_AREA or more; no level of that area facing the same way
+      // lies further out, and every level of that area has an outermost one within its cell's width of its direction.
+      expect(outer.length, name).toBeLessThanOrEqual(SURFACE_NORMALS);
+      expect(new Set(outer.map((level) => level.id)).size, name).toBe(outer.length);
+      for (const level of outer) {
+        expect(level.area, name).toBeGreaterThanOrEqual(MIN_WALL_AREA);
+        const n = unit(level.normal);
+        for (const other of again.values()) {
+          if (other.area < MIN_WALL_AREA || angle(unit(other.normal), n) > 0.01) continue;
+          expect(offsetOf(other.tris[0] ?? 0, n), name).toBeLessThanOrEqual(offsetOf(level.tri, n) + SURFACE_LEVEL);
+        }
+      }
+      for (const other of again.values()) {
+        if (other.area >= MIN_WALL_AREA) expect(outer.some((level) => angle(unit(level.normal), unit(other.normal)) < 1.5), name).toBe(true);
+      }
+    }
+
+    const rows = async (mesh: Soup): Promise<{ levels: unknown[]; outer: unknown[] }> => {
+      const { levels, outer } = await wallLevels(mesh, all(mesh), await triData(mesh, NO_PACE), NO_PACE);
+      const backs = (list: typeof levels): unknown[] => list.filter((level) => angle(unit(level.normal), BACK) < 0.1).map((level) => [Math.round(-1e3 * (mesh.positions[3 * (mesh.indices[3 * level.tri] ?? 0) + 1] ?? 0)) / 1e3, Math.round(10 * level.area) / 10]);
+      return { levels: backs(levels), outer: backs(outer) };
+    };
+    // A box: each face is its direction's only level, and so its outermost.
+    const bare = await slab();
+    const box = await wallLevels(bare, all(bare), await triData(bare, NO_PACE), NO_PACE);
+    expect(box.outer).toEqual(box.levels);
+    // What faces −Y, as [offset, area]. The hooked wall and the tips of the two hooks that reach furthest: the tips are
+    // the outermost.
+    expect(await rows(await withOldHooks())).toEqual({ levels: [[10, 5816], [20.6, 110.4]], outer: [[20.6, 110.4]] });
+    // A slot’s wall that is the smallest of three faces the same way round (1 800 mm² less the mouth): not among the
+    // two heaviest, and the outermost.
+    expect(await rows(await slotWallThird())).toEqual({ levels: [[-2, 4200], [1, 3600]], outer: [[4, 1096.7]] });
   });
 });

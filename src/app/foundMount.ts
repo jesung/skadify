@@ -1,12 +1,13 @@
-// The scan for the connectors a part already has, asked for the part the seat card shows (DESIGN §8.1, §8.4; what the
-// card says of it is ui/steps/OldMount.tsx's `SeatNote`). In the `steps` chunk: nothing in the first load imports this
-// file. The first load reads only its answer's place in the store (`found`), which "Looks good!" waits for.
+// The scan for the connectors a part already has, asked for the part the seat card is about to show (DESIGN §8.1, §8.4;
+// the wait for it, the card a sure find brings and the seat card's line are ui/steps/OldMount.tsx's `ScanWait`,
+// `FoundCard` and `SeatNote`). In the `steps` chunk: nothing in the first load imports this file. The first load reads
+// only its answer's place in the store (`found`), which the seat card waits for (app/guided.ts's `scanHeld`).
 //
 // The rules:
 // - Once per model object. `want()` asks for the store's model when no scan of that object is out or written; a turn,
 //   a board change, Back and a reopened step keep the object, so they ask nothing.
 // - After the example. The scan is sent once the seat card's example of the pose shown has answered (or none will be
-//   asked), so the example connectors are drawn first; "Looks good!" waits for both either way.
+//   asked), so the example connectors are drawn first; the seat card waits for both either way.
 // - Nothing is aborted and nothing aborts it. The call has no signal and goes straight to the client, outside the
 //   controller's queue, and never sets `busy`. A call nobody wants any more runs to its end and its answer is dropped.
 // - Every scan ends in the store or is forgotten. An answer, nothing found and a failure are each written as `found`
@@ -14,22 +15,68 @@
 //   not written" always means "still out": the part asks again when it is shown again.
 // - A call answered `cancelled` (a respawn another call caused) is sent once more. A second one, or any other error,
 //   ends the scan as nothing to say.
-import type { ModelData } from '../geom/types';
-import { AppError, type FoundMount } from '../rpc/protocol';
+// - Both finds come in one answer; one of them leads (`leadOf`).
+// - How far it is. The worker's fractions are kept as the highest of the scan out, so the wait's bar never moves back,
+//   not even when the call is sent once more. A fraction of a scan the store has left is dropped.
+// - Kept is the part's. "Keep them" and "Put them back" mark a model object; every answer for a marked object is
+//   written with `kept`. A unit change or a body switched off makes a new object, which is asked again. Nothing is
+//   stored in the browser.
+import { DETECT_PARALLEL_DEG } from '../geom/tolerances';
+import type { ModelData, Vec3 } from '../geom/types';
+import { AppError, type FoundExisting, type FoundMount, type FoundRecess, type RecessSlot } from '../rpc/protocol';
 import type { Controller, GeomClient } from './controller';
 import { flowView } from './flow';
 import { exampleOf, type HangsExample } from './side';
-import type { AppState, Store } from './store';
+import type { AppState, FoundLead, FoundState, Store } from './store';
 
-/** How long a scan is out before the seat card says it is checking: a scan of a few milliseconds says nothing. */
+/** How long a scan is out before the wait card says it is checking: a scan of a few milliseconds says nothing. */
 export const CHECKING_AFTER_MS = 300;
 
+const PARALLEL_COS = Math.cos((DETECT_PARALLEL_DEG * Math.PI) / 180);
+
 /**
- * What the scan of the state's model found: undefined while it has not ended, null for nothing to say (nothing found,
- * or a scan that could not finish), else the find.
+ * The way down the slots say (§6.7): a slot hangs from its round top and is entered at its other end, so down is
+ * against the `axis` of a slot that has a way up. The unit mean of them; null when there is no slot, when one of them
+ * has no way up (two round ends), or when one is not within DETECT_PARALLEL_DEG of the first: slots that could not go
+ * onto one board together say nothing.
  */
-export function foundOf({ found, model }: Pick<AppState, 'found' | 'model'>): FoundMount | null | undefined {
-  return found && found.model === model ? found.mount : undefined;
+export function slotsDown(slots: readonly RecessSlot[]): Vec3 | null {
+  const first = slots[0]?.axis;
+  if (!first) return null;
+  let [x, y, z] = [0, 0, 0];
+  for (const { up, axis: a } of slots) {
+    if (!up || a[0] * first[0] + a[1] * first[1] + a[2] * first[2] < PARALLEL_COS) return null;
+    [x, y, z] = [x + a[0], y + a[1], z + a[2]];
+  }
+  const len = Math.hypot(x, y, z);
+  return [-x / len + 0, -y / len + 0, -z / len + 0];
+}
+
+/**
+ * Which find is said (§8.4): sure hooks; else a slotted plate the cut can take off, said as sure; else hooks that are
+ * a maybe; else nothing. Slots with no `standsOn` say nothing. A plate that leads says the way its slots hung
+ * (`slotsDown`), as hooks say their lips'.
+ */
+export function leadOf(mount: FoundMount | null, recess: FoundRecess | null): FoundLead | null {
+  const plate = recess?.standsOn ?? null;
+  if (mount?.tier === 'sure') return { kind: 'mount', surface: mount.surface, tier: 'sure', down: mount.down };
+  if (plate && recess) return { kind: 'recess', surface: plate, tier: 'sure', down: slotsDown(recess.slots) };
+  if (mount) return { kind: 'mount', surface: mount.surface, tier: 'maybe', down: mount.down };
+  return null;
+}
+
+/** The store's `found` for an answer of the scan of `model`. */
+export function foundState(model: ModelData, { mount, recess }: FoundExisting, kept = false): FoundState {
+  const found: FoundState = { model, mount, recess, lead: leadOf(mount, recess) };
+  return kept ? { ...found, kept: true } : found;
+}
+
+/**
+ * What the scan of the state's model found, as it is said: undefined while it has not ended, null for nothing to say
+ * (nothing found, nothing that leads, or a scan that could not finish), else the find that leads.
+ */
+export function foundOf({ found, model }: Pick<AppState, 'found' | 'model'>): FoundLead | null | undefined {
+  return found && found.model === model ? found.lead : undefined;
 }
 
 export class FoundMounts {
@@ -40,6 +87,10 @@ export class FoundMounts {
   /** The scan out has been out for CHECKING_AFTER_MS. */
   private slow = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** How far the scan out is: the highest fraction the worker has said of it; null before the first and after its end. */
+  private frac: number | null = null;
+  /** The models whose connectors the user said to keep. */
+  private readonly kept = new WeakSet<ModelData>();
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -60,18 +111,38 @@ export class FoundMounts {
     return this.slow;
   }
 
-  /** Calls `listener` when `checking()` changes; returns the unsubscribe function. */
+  /** How far the scan out is, from 0 to under 1; null while the worker has said no fraction of it. It never goes back. */
+  progress(): number | null {
+    return this.frac;
+  }
+
+  /** Calls `listener` when `checking()` or `progress()` changes; returns the unsubscribe function. */
   watch(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
   }
 
+  private tell(): void {
+    for (const listener of [...this.listeners]) listener();
+  }
+
   private settle(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (!this.slow) return;
+    const said = this.slow || this.frac !== null;
     this.slow = false;
-    for (const listener of [...this.listeners]) listener();
+    this.frac = null;
+    if (said) this.tell();
+  }
+
+  /**
+   * The user keeps the connectors of `model`: a sure find of it no longer asks first. The answer already written for it
+   * is written again with the flag; one still to come is written with it.
+   */
+  keep(model: ModelData): void {
+    this.kept.add(model);
+    const { found } = this.store.get();
+    if (found && found.model === model && !found.kept) this.store.set({ found: { ...found, kept: true } });
   }
 
   private forget(): void {
@@ -94,7 +165,7 @@ export class FoundMounts {
   }
 
   /**
-   * The seat card's wish, at each of its renders: the scan of the store's model, unless one is out or written. No
+   * The wait card's wish, at each of its renders: the scan of the store's model, unless one is out or written. No
    * effect outside ready, while something is in flight (a model update on its way would be what the scan reads), or
    * while the example is still to come: the render that follows each of those ends asks again.
    */
@@ -106,26 +177,35 @@ export class FoundMounts {
     const seq = ++this.seq;
     this.timer = setTimeout(() => {
       this.slow = true;
-      for (const listener of [...this.listeners]) listener();
+      this.tell();
     }, CHECKING_AFTER_MS);
     void this.scan(seq, model);
   }
 
   private async scan(seq: number, model: ModelData): Promise<void> {
-    let mount: FoundMount | null = null;
+    let said: FoundExisting = { mount: null, recess: null };
+    // Only while the scan is out and still the one that may be written, and only forward: the call sent once more
+    // starts at nothing again, which must not move the bar back.
+    let out = true;
+    const onProgress = ({ frac }: { frac: number | null }): void => {
+      if (!out || seq !== this.seq || frac === null || frac <= (this.frac ?? -1)) return;
+      this.frac = frac;
+      this.tell();
+    };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        mount = await this.geom().call('analyze.mounts', {});
+        said = await this.geom().call('analyze.existing', {}, { onProgress });
         break;
       } catch (e) {
         // Sent once more only after another call's respawn, and only while the model is still the store's.
         if (!(e instanceof AppError && e.code === 'cancelled') || seq !== this.seq) break;
       }
     }
+    out = false;
     // The store has left the model: `forget` has cleared its place already.
     if (seq !== this.seq) return;
     this.settle();
-    this.store.set({ found: { model, mount } });
+    this.store.set({ found: foundState(model, said, this.kept.has(model)) });
   }
 }
 

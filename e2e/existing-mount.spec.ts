@@ -1,15 +1,17 @@
-// Removing the connectors a part already has (DESIGN §8.1 to §8.4, §11.3): the seat card's line about the ones skadify
-// found and its link, the link on the seat card's detour, the marking card with its list, its click on the part and its
-// red preview, "Remove them", what is said afterwards and "Put them back"; the side the connectors were cut off as the
-// seat afterwards (§6.6), and the card that asks for another side, with the line, both links and its click (§8.4). At
-// `/`, the one page visitors get.
-import { readFileSync } from 'node:fs';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+// Removing the connectors a part already has (DESIGN §8.1 to §8.4, §11.3): the wait for the scan that looks for them,
+// with its sentence and its bar; the card a sure find brings before the seat card, and its "Keep them"; the seat card's
+// line about the ones skadify found and its link, the link on the seat card's detour, the marking card with its list,
+// its click on the part and its red preview, "Remove them", what is said afterwards and "Put them back"; the side the
+// connectors were cut off as the seat afterwards (§6.6), and the card that asks for another side, with the line, both
+// links and its click (§8.4). At `/`, the one page visitors get.
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { NO_PACE } from '../src/geom/pace.ts';
 import { LIMITS } from '../src/io/limits.ts';
 import { parse3mf } from '../src/io/threemf/read.ts';
-import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, objFile, scaled, slab, solidOf, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withStackedTabs, withThirdPartyPegs } from '../test/fixtures/gen.ts';
-import { answerUse, built, cardReady, dropFile, dropTo, found, holdableWorker, inDrawer, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, seated, showFound, toDownload, viewerReady } from './helpers.ts';
+import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, solidOf, stlTurned, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withProfileSlot, withStackedTabs, withThirdPartyPegs, slotHalf } from '../test/fixtures/gen.ts';
+import { answerUse, built, cardReady, dropFile, dropTo, found, foundCard, holdableWorker, inDrawer, keepThem, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, seated, showFound, toDownload, viewerReady } from './helpers.ts';
 
 type File = { name: string; bytes: Uint8Array };
 const hooked = async (): Promise<File> => ({ name: 'hooked.stl', bytes: binaryStl(await withOldHooks()) });
@@ -26,14 +28,25 @@ const MAYBE = 'This part may already have connectors.';
 const STILL = 'This part may still have connectors.';
 const CHECKING = 'Checking for connectors the part already has…';
 const LINK = 'Show what would come off';
+const FOUND_TITLE = 'Remove the old connectors first?';
+const FOUND_HELP = `${SURE} The side that goes on the board is easier to find without them.`;
+const SEAT_TITLE = 'Here’s how it will hang';
 /** A find as its element says it: the sentence, a space, and the Beta mark, which is announced with it. */
 const withBeta = (sentence: string): string => `${sentence} Beta`;
 const note = (page: Page): Locator => page.getByTestId('g-found');
-/** The sentence's own element: a live region when the card was drawn before the scan ended. */
+/** The sentence's own element, with its Beta mark. */
 const said = (page: Page): Locator => note(page).locator('> span').first();
 const show = (page: Page): Locator => page.getByTestId('g-found-show');
+/** The card a sure find brings before the seat card, its two buttons, and the screen the page is on. */
+const asks = (page: Page): Locator => page.getByTestId('g-found-card');
+const showFirst = (page: Page): Locator => page.getByTestId('g-found-go');
+const keep = (page: Page): Locator => page.getByTestId('g-found-keep');
+const screen = (page: Page): Locator => page.getByTestId('guided');
+/** The wait card's line that says what the scan checks, and its bar. */
+const scanLine = (page: Page): Locator => page.getByTestId('g-scan');
+const scanBar = (page: Page): Locator => page.getByTestId('g-scan-bar');
 const focusOf = (page: Page): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.id ?? document.activeElement?.tagName ?? 'none');
-/** How many scans for a part's own connectors the page has sent its worker (`analyze.mounts`; counted in the page). */
+/** How many scans for a part's own connectors the page has sent its worker (`analyze.existing`; counted in the page). */
 const scans = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { scansAsked: number }).scansAsked);
 
 type Held = Awaited<ReturnType<typeof holdableWorker>>;
@@ -46,23 +59,24 @@ test.beforeEach(async ({ page }) => {
     Object.assign(window, { scansAsked: 0 });
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]): void {
-      if ((args[0] as { op?: string } | null)?.op === 'analyze.mounts') (window as unknown as { scansAsked: number }).scansAsked++;
+      if ((args[0] as { op?: string } | null)?.op === 'analyze.existing') (window as unknown as { scansAsked: number }).scansAsked++;
       (post as (...a: unknown[]) => void).apply(this, args);
     } as typeof post;
   });
 });
 
-/** `/` with Skadis picked and `file` dropped: the seat card, ready. */
-async function dropped(page: Page, file: File): Promise<void> {
+/** `/` with Skadis picked and `file` dropped: the card that follows the wait, ready (the found card for a sure find). */
+async function dropped(page: Page, file: File, card: 'seat' | 'found' = 'seat'): Promise<void> {
   await openGuided(page);
   await viewerReady(page);
   await pickBoardCard(page);
-  await dropTo(page, file);
+  await dropTo(page, file, card);
 }
 
 /**
- * `file` dropped with the worker's answers held, and passed one by one until the seat card's example is drawn: the scan
- * is then with the worker, its answer held until `worker.release()`.
+ * `file` dropped with the worker's messages held, and its answers passed one by one until the example connectors are
+ * drawn: the scan is then with the worker, its answer and its progress reports held until `worker.release()`, and the
+ * wait card stays.
  */
 async function droppedToHeldScan(page: Page, file: File): Promise<void> {
   await openGuided(page);
@@ -72,7 +86,7 @@ async function droppedToHeldScan(page: Page, file: File): Promise<void> {
   await dropFile(page, file.name, file.bytes);
   const canvas = canvasOf(page);
   for (let passed = 0; ; passed++) {
-    if (passed > 40) throw new Error('the seat card’s example was never drawn');
+    if (passed > 40) throw new Error('the example connectors were never drawn');
     await expect.poll(worker.answers, { intervals: [20, 50, 100], timeout: 30_000 }).toBeGreaterThan(0);
     // What the last answer changed is drawn, and what it led to is posted, a frame later.
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
@@ -114,7 +128,7 @@ function expectAsSlab(got: Awaited<ReturnType<typeof downloaded>>, plain: Awaite
 
 test('one press shows it, one press removes it; the download says it', async ({ page }) => {
   test.setTimeout(90_000);
-  await dropped(page, await hooked());
+  await dropped(page, await hooked(), 'found');
   await openOldMount(page);
   await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'old-mount');
   const card = page.getByTestId('g-old-mount');
@@ -241,7 +255,7 @@ test('by keyboard alone', async ({ page }) => {
 });
 
 test('a click marks another surface', async ({ page }) => {
-  await dropped(page, await hooked());
+  await dropped(page, await hooked(), 'found');
   await openOldMount(page);
   const canvas = canvasOf(page);
   const ofA = 'This removes 4 pieces that stick out up to 10.6 mm.';
@@ -284,6 +298,9 @@ test('a click marks another surface', async ({ page }) => {
   await expect(canvas).toHaveAttribute('data-camera-from', orbited ?? '');
 });
 
+/** The found card's heading and bar at 390 × 844 on a touch screen, in px, as measured (DESIGN §9.9 states them). */
+const [FOUND_HEAD, FOUND_BAR] = [105, 113];
+
 /** The rows five chips take in the card's bar, by the width of the screen, as measured (DESIGN §9.9 states them). */
 const CHIP_ROWS: Record<number, number> = { 390: 2, 360: 3 };
 
@@ -295,7 +312,7 @@ test('on a phone the card fits: the bar, its chips and the part above it @phone'
   const pegs = { name: 'pegs.stl', bytes: await bigWithPegs(752) };
   for (const size of [{ width: 390, height: 844 }, { width: 360, height: 780 }]) {
     await page.setViewportSize(size);
-    await dropped(page, pegs);
+    await dropped(page, pegs, 'found');
     await openOldMount(page);
     const card = page.getByTestId('g-old-mount');
     const chips = page.getByTestId('g-old-mount-list').getByRole('radio');
@@ -365,12 +382,15 @@ test('on a phone the card fits: the bar, its chips and the part above it @phone'
     await tap(back);
     await expect(canvasOf(page)).toHaveAttribute('data-model-triangles', '752', { timeout: 60_000 });
     await expect(page.getByTestId('g-removed')).toHaveCount(0);
+    // The part that comes back is kept as it is: the seat card, not the card that asks.
     await seated(page);
+    await expect(asks(page)).toHaveCount(0);
   }
 });
 
 test('a double click on Remove them removes them and stops nothing', async ({ page }) => {
-  await dropped(page, await hooked());
+  // A sure find: the found card comes first (R1b4), and `openOldMount` presses its primary.
+  await dropped(page, await hooked(), 'found');
   await openOldMount(page);
   await expect(go(page)).toBeEnabled();
   // On this small part the removal is over at once, and the waiting card's Cancel, a narrower button, comes to stand at
@@ -388,7 +408,7 @@ test('a double click on Remove them removes them and stops nothing', async ({ pa
 });
 
 test('Back removes nothing', async ({ page }) => {
-  await dropped(page, await hooked());
+  await dropped(page, await hooked(), 'found');
   const canvas = canvasOf(page);
   const view = page.getByTestId('viewer');
   const label = await view.getAttribute('aria-label');
@@ -397,11 +417,10 @@ test('Back removes nothing', async ({ page }) => {
   await openOldMount(page);
   await expect(canvas).toHaveAttribute('data-board', '0');
   await page.getByTestId('g-back').click();
-  // The detour it was opened from, with everything of it drawn again.
-  await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText('Click the side that goes on the board');
-  await expect(page.getByTestId('g-side-list')).toBeVisible();
+  // The card it was opened from, with everything under it drawn again.
+  await expect(asks(page).locator('#g-title')).toHaveText(FOUND_TITLE);
   await expect(page.getByTestId('g-removed')).toHaveCount(0);
-  await seated(page);
+  await foundCard(page);
   await expect(view).toHaveAttribute('aria-label', label ?? '');
   await expect(canvas).toHaveAttribute('data-model-uploads', uploads ?? '');
   await expect(canvas).toHaveAttribute('data-removal-triangles', '0');
@@ -409,7 +428,7 @@ test('Back removes nothing', async ({ page }) => {
 });
 
 test('Put them back restores the part', async ({ page }) => {
-  await dropped(page, await hooked());
+  await dropped(page, await hooked(), 'found');
   const canvas = canvasOf(page);
   await expect(canvas).toHaveAttribute('data-model-triangles', '76');
   await openOldMount(page);
@@ -439,7 +458,9 @@ test('Put them back restores the part', async ({ page }) => {
   await expect(canvas).toHaveAttribute('data-model-triangles', '76', { timeout: 60_000 });
   await expect(page.getByTestId('g-removed')).toHaveCount(0);
   await seated(page);
-  // The part has its connectors again, and the link opens the card on them.
+  // The part has its connectors again, kept until the user says otherwise: the seat card, whose link opens the card
+  // on them.
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
   await openOldMount(page);
   await expect(status(page)).toHaveText('This removes 4 pieces that stick out up to 10.6 mm.');
 });
@@ -464,7 +485,7 @@ test('a part with a notice passes Model again', async ({ page }) => {
   await inDrawer(page, 'model');
   await expect(page.getByTestId('not-solid-banner')).toBeVisible();
   await page.getByTestId('model-primary').click();
-  await seated(page);
+  await foundCard(page);
   await openOldMount(page);
   await expect(status(page)).toHaveText('This removes 4 pieces that stick out up to 10.6 mm.');
   await go(page).click();
@@ -479,7 +500,8 @@ test('a part with a notice passes Model again', async ({ page }) => {
 
 test('removing after the hooks were chosen asks them again', async ({ page }) => {
   test.setTimeout(90_000);
-  await dropped(page, await hooked());
+  await dropped(page, await hooked(), 'found');
+  await keepThem(page);
   await looksGood(page);
   await answerUse(page, 'rarely');
   // The hooks skadify picked for that answer, taken: only what was answered is asked again.
@@ -500,42 +522,57 @@ test('removing after the hooks were chosen asks them again', async ({ page }) =>
   await expect(page.getByTestId('asked-hooks')).toHaveText(/^You changed the model, so check this again\./);
 });
 
-// --- The connectors skadify finds itself (DESIGN §8.1, §8.4): the seat card's line and its link ---
+// --- The connectors skadify finds itself (DESIGN §8.1, §8.4): the wait for the scan, the card a sure find brings, and
+// the seat card's line and its link ---
 
 const staticHooks = (): File => ({ name: 'withSkadisHooks.stl', bytes: new Uint8Array(readFileSync(new URL('../test/fixtures/static/withSkadisHooks.stl', import.meta.url))) });
 const lip = async (): Promise<File> => ({ name: 'lip.stl', bytes: binaryStl(await withOldHooksLip()) });
 const plain = async (): Promise<File> => ({ name: 'slab.stl', bytes: binaryStl(await slab()) });
 const checked = (page: Page): Locator => page.getByTestId('g-old-mount-list').locator('[aria-checked="true"]');
 
-test('a part with old hooks: the seat card says so, the link shows what would come off, and after Remove them the line is gone', async ({ page }) => {
-  await dropped(page, await hooked());
+test('a part with old hooks: the found card comes with the focus on its title, its button shows what would come off, Back returns to it, and after Remove them the line is gone', async ({ page }) => {
+  await dropped(page, await hooked(), 'found');
   await found(page, 'sure');
-  const seat = page.getByTestId('g-seat');
-  await expect(said(page)).toHaveText(withBeta(SURE));
-  await expect(note(page).locator('.g-beta')).toHaveText('Beta');
-  await expect(show(page)).toHaveText(LINK);
-  await expect(show(page)).toBeEnabled();
-  // The line as a reader or a copy gets it: the sentence, the mark and the link, each a space apart.
-  expect(await note(page).evaluate((line) => line.textContent)).toBe(`${SURE} Beta ${LINK}`);
-  // The card's one help line is still its own, and the bar has no second link to the marking card.
-  await expect(seat.locator('.g-help')).toHaveCount(1);
-  await expect(page.getByTestId('g-old-mount-link')).toHaveCount(0);
+  const card = asks(page);
+  const canvas = canvasOf(page);
+  await expect(card).toHaveAttribute('data-found', 'sure');
+  await expect(card.locator('#g-title')).toHaveText(FOUND_TITLE);
+  await expect(card.locator('#g-title')).toBeFocused();
+  await expect(card.locator('.g-help')).toHaveText(FOUND_HELP);
+  await expect(card.locator('.g-beta')).toHaveText('Beta');
+  // Its primary shows and removes nothing yet, so it has the link's words alone; the second button keeps them.
+  await expect(showFirst(page)).toHaveText(LINK);
+  await expect(keep(page)).toHaveText('Keep them');
+  await expect(keep(page)).toBeEnabled();
+  await expect(page.getByTestId('g-back')).toBeVisible();
+  // The seat card has not been shown: nothing of it is on the page.
+  for (const id of ['g-seat', 'g-seat-good', 'g-seat-no', 'g-found', 'g-old-mount-link']) await expect(page.getByTestId(id), id).toHaveCount(0);
   expect(await scans(page)).toBe(1);
 
-  await showFound(page);
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(page.getByTestId('g-old-mount').locator('#g-title')).toBeFocused();
   await expect(checked(page)).toHaveText('● Surface A');
   await expect(status(page)).toHaveText('This removes 4 pieces that stick out up to 10.6 mm.');
-  const canvas = canvasOf(page);
   await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
   await expect(canvas).toHaveAttribute('data-model-triangles', '76');
-  // Back from a card opened by the note's link is the seat card as it was, not the detour.
+  // Back from the marking card is the card that asked, with nothing removed and no second scan.
   await page.getByTestId('g-back').click();
-  await expect(seat.locator('#g-title')).toHaveText('Here’s how it will hang');
-  await expect(said(page)).toHaveText(withBeta(SURE));
-  await showFound(page);
+  await foundCard(page);
+  await expect(card.locator('#g-title')).toHaveText(FOUND_TITLE);
+  await expect(card.locator('#g-title')).toBeFocused();
+  await expect(page.getByTestId('g-removed')).toHaveCount(0);
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '0');
+  await expect(canvas).toHaveAttribute('data-model-triangles', '76');
+  expect(await scans(page)).toBe(1);
+  await showFirst(page).click();
+  await oldMountReady(page);
 
+  // The cleaned part is scanned in its turn, and its card is the seat card.
   await removed(page);
   await expect(page.getByTestId('g-removed')).toContainText('skadify removed the old connectors.');
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(card).toHaveCount(0);
   await found(page, 'none');
   await expect(said(page)).toHaveText('');
   await expect(note(page).locator('.g-beta')).toHaveCount(0);
@@ -543,37 +580,115 @@ test('a part with old hooks: the seat card says so, the link shows what would co
   expect(await scans(page)).toBe(2);
 });
 
-test('while the scan is out the card says it is checking and Looks good! waits; the answer brings the line, then the button', async ({ page }) => {
-  await droppedToHeldScan(page, await hooked());
-  const good = page.getByTestId('g-seat-good');
-  // The example is drawn already: the scan goes to the worker after it.
-  await expect(canvasOf(page)).not.toHaveAttribute('data-example-triangles', '0');
-  await expect(note(page)).not.toHaveAttribute('data-found');
-  await expect(said(page)).toHaveRole('status');
-  // Said once the scan has been out for 300 ms, in the live region, with no Beta mark and no link yet.
-  await expect(said(page)).toHaveText(CHECKING);
-  await expect(note(page).locator('.g-beta')).toHaveCount(0);
-  await expect(show(page)).toHaveCount(0);
-  await expect(good).toBeDisabled();
-  const focus = await focusOf(page);
+test('while the scan is out the wait card stays and says what it checks, with a bar; the answer brings one card with the focus on its title', async ({ page }) => {
+  test.setTimeout(60_000);
+  for (const part of [
+    { file: await hooked(), card: 'found' },
+    { file: await plain(), card: 'seat' },
+  ] as const) {
+    await droppedToHeldScan(page, part.file);
+    const wait = page.getByTestId('g-wait');
+    // The example is drawn already: the scan goes to the worker after it. The card is still the wait card.
+    await expect(canvasOf(page)).not.toHaveAttribute('data-example-triangles', '0');
+    await expect(screen(page)).toHaveAttribute('data-screen', 'wait');
+    await expect(wait.locator('#g-title')).toHaveText('Working…');
+    await expect(wait.locator('#g-title')).toBeFocused();
+    for (const id of ['g-seat', 'g-seat-good', 'g-seat-no', 'g-found', 'g-found-card']) await expect(page.getByTestId(id), id).toHaveCount(0);
+    // The scan sets nothing under way: the strip reads READY with no bar of its own, and nothing offers to cancel.
+    await expect(page.getByTestId('status-text')).toHaveText('READY');
+    for (const id of ['status-progress', 'cancel', 'g-cancel', 'g-back']) await expect(page.getByTestId(id), id).toHaveCount(0);
+    // Said once the scan has been out for 300 ms, in a live line of the card, with a bar the sentence names. The
+    // worker's reports are held with its answer, so the bar has no value: it says only that something is under way.
+    await expect(scanLine(page)).toHaveRole('status');
+    await expect(scanLine(page)).toHaveText(CHECKING);
+    await expect(wait.getByTestId('g-scan')).toHaveCount(1);
+    await expect(wait.getByTestId('g-scan-bar')).toBeVisible();
+    await expect(scanBar(page)).toHaveAccessibleName(CHECKING);
+    await expect(scanBar(page)).not.toHaveAttribute('value');
+    expect(await scanBar(page).evaluate((bar) => (bar as HTMLProgressElement).position)).toBe(-1);
+    await expect(wait.locator('#g-title')).toHaveText('Working…');
+    await expect(wait.locator('#g-title')).toBeFocused();
+    await expect(screen(page)).toHaveAttribute('data-screen', 'wait');
 
-  await worker.release();
-  await found(page, 'sure');
-  // The sentence takes the checking line's place, in the same live region, and its Beta mark is in that region with
-  // it: the find is announced as the unverified thing it is. Nothing took the focus.
-  await expect(said(page)).toHaveRole('status');
-  await expect(said(page).locator('.g-beta')).toHaveText('Beta');
-  await expect(said(page)).toHaveText(withBeta(SURE));
-  await expect(show(page)).toBeVisible();
-  await expect(good).toBeEnabled();
-  expect(await focusOf(page)).toBe(focus);
-  expect(await scans(page)).toBe(1);
+    // The answer brings one card, with the focus on its title.
+    await worker.release();
+    if (part.card === 'found') {
+      await foundCard(page);
+      await expect(asks(page).locator('#g-title')).toHaveText(FOUND_TITLE);
+      await expect(asks(page).locator('#g-title')).toBeFocused();
+      await expect(page.getByTestId('g-seat')).toHaveCount(0);
+    } else {
+      await seated(page);
+      await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText(SEAT_TITLE);
+      await expect(page.getByTestId('g-seat').locator('#g-title')).toBeFocused();
+      await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+      await found(page, 'none');
+      await expect(asks(page)).toHaveCount(0);
+    }
+    await expect(scanLine(page)).toHaveCount(0);
+    await expect(scanBar(page)).toHaveCount(0);
+    expect(await scans(page)).toBe(1);
+  }
 });
 
-test('a small part is not told it is being checked: the sentence is said only by a scan that has been out for 300 ms', async ({ page }) => {
+test('Cancel goes from the wait card under the focus: the focus is on the card’s title, not on the page', async ({ page }) => {
+  test.setTimeout(60_000);
+  const file = await hooked();
+  // `left`: the user took the focus off Cancel again while it was there, to nothing, as a click on the page does.
+  for (const left of [false, true]) {
+    await openGuided(page);
+    await viewerReady(page);
+    await pickBoardCard(page);
+    await worker.hold();
+    await dropFile(page, file.name, file.bytes);
+    const wait = page.getByTestId('g-wait');
+    const cancel = wait.getByTestId('g-cancel');
+    const onPage = (): Promise<boolean> => page.evaluate(() => document.activeElement === document.body);
+    // The worker's answers are passed one at a time. With the file read and the analysis under way the card is
+    // "Working…" with Cancel, which takes the focus as a keyboard user would give it; then on, until Cancel has gone.
+    let focused = false;
+    for (let passed = 0; ; passed++) {
+      if (passed > 40) throw new Error('the wait card’s Cancel never went');
+      await expect.poll(worker.answers, { intervals: [20, 50, 100], timeout: 30_000 }).toBeGreaterThan(0);
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
+      const there = (await cancel.count()) === 1;
+      if (!focused && there && (await screen(page).getAttribute('data-screen')) === 'wait') {
+        await cancel.focus();
+        await expect(cancel).toBeFocused();
+        expect(await focusOf(page)).toBe('g-cancel');
+        if (left) {
+          await cancel.blur();
+          expect(await onPage()).toBe(true);
+        }
+        focused = true;
+      } else if (focused && !there) break;
+      await worker.pass();
+    }
+    // The analysis has ended and the scan's answer is held: the card is the same wait card, without Cancel. The focus
+    // that was on Cancel is on the card's title; the one the user had taken off it is where they left it.
+    await expect(screen(page)).toHaveAttribute('data-screen', 'wait');
+    await expect(page.getByTestId('status-text')).toHaveText('READY');
+    await expect(page.getByTestId('g-cancel')).toHaveCount(0);
+    await expect(wait.locator('#g-title')).toHaveText('Working…');
+    for (const id of ['g-seat', 'g-found-card']) await expect(page.getByTestId(id), id).toHaveCount(0);
+    if (left) expect(await onPage()).toBe(true);
+    else {
+      await expect(wait.locator('#g-title')).toBeFocused();
+      expect(await focusOf(page)).toBe('g-title');
+    }
+
+    // The answer brings the found card, with the focus on its title, as from any wait.
+    await worker.release();
+    await foundCard(page);
+    await expect(asks(page).locator('#g-title')).toBeFocused();
+    expect(await scans(page)).toBe(1);
+  }
+});
+
+test('a small part is not told it is being checked: the sentence and the bar come only with a scan that has been out for 300 ms', async ({ page }) => {
   // The page counts the timers of the scan's own delay (CHECKING_AFTER_MS, which foundMount.test holds to 300) that
   // are set and that run, so the test does not rest on how fast this machine answers a scan: whether the sentence was
-  // said is held to whether the scan's timer ran.
+  // said and the bar drawn is held to whether the scan's timer ran.
   await page.addInitScript(() => {
     const timers = { set: 0, ran: 0 };
     Object.assign(window, { checkingTimers: timers });
@@ -591,26 +706,33 @@ test('a small part is not told it is being checked: the sentence is said only by
   await openGuided(page);
   await viewerReady(page);
   await pickBoardCard(page);
-  // Every text the found line ever has, from the drop on.
+  // Every text the wait card's line ever has, from the drop on; whether its bar was ever on the page; and whether
+  // either was ever anywhere but on the wait card.
   await page.evaluate(() => {
-    const texts: string[] = [];
-    Object.assign(window, { foundTexts: texts });
+    const seen = { texts: [] as string[], bar: false, elsewhere: false };
+    Object.assign(window, { scanSeen: seen });
     new MutationObserver(() => {
-      const text = document.querySelector('[data-testid="g-found"] > span')?.textContent ?? '';
-      if (texts[texts.length - 1] !== text) texts.push(text);
+      const line = document.querySelector('[data-testid="g-scan"]');
+      const bar = document.querySelector('[data-testid="g-scan-bar"]');
+      const text = line?.textContent ?? '';
+      if (seen.texts[seen.texts.length - 1] !== text) seen.texts.push(text);
+      if (bar) seen.bar = true;
+      for (const el of [line, bar]) if (el && !el.closest('[data-testid="g-wait"]')) seen.elsewhere = true;
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
   });
-  await dropTo(page, await hooked());
+  await dropTo(page, await hooked(), 'found');
   await found(page, 'sure');
-  const { texts, timers } = await page.evaluate(() => {
-    const w = window as unknown as { foundTexts: string[]; checkingTimers: { set: number; ran: number } };
-    return { texts: w.foundTexts.filter((t) => t !== ''), timers: w.checkingTimers };
+  const { seen, timers } = await page.evaluate(() => {
+    const w = window as unknown as { scanSeen: { texts: string[]; bar: boolean; elsewhere: boolean }; checkingTimers: { set: number; ran: number } };
+    return { seen: { ...w.scanSeen, texts: w.scanSeen.texts.filter((t) => t !== '') }, timers: w.checkingTimers };
   });
-  // One scan, one timer. A scan of a few milliseconds is answered long before it runs, and nothing but the find is
-  // ever said; on a machine so loaded that it ran, the sentence came first and the find took its place.
+  // One scan, one timer. A scan of a few milliseconds is answered long before it runs, and the wait shows its spinner
+  // to the end; on a machine so loaded that it ran, the sentence and the bar came, and then the card.
   expect(timers.set).toBe(1);
   expect(timers.ran).toBeLessThanOrEqual(1);
-  expect(texts).toEqual(timers.ran === 0 ? [withBeta(SURE)] : [CHECKING, withBeta(SURE)]);
+  expect(seen.texts).toEqual(timers.ran === 0 ? [] : [CHECKING]);
+  expect(seen.bar).toBe(timers.ran === 1);
+  expect(seen.elsewhere).toBe(false);
   expect(await scans(page)).toBe(1);
 });
 
@@ -623,11 +745,23 @@ for (const part of [
   { name: 'two stacked tabs', file: async () => ({ name: 'tabs.stl', bytes: binaryStl(await withStackedTabs()) }), tier: 'maybe', sentence: MAYBE, chip: null, removes: 'This removes 2 pieces that stick out up to 12 mm.' },
 ] as const) {
   test(`${part.name}: ${part.tier}, and the link opens the card on the wall they stand on`, async ({ page }) => {
-    await dropped(page, await part.file());
-    await found(page, part.tier);
-    await expect(said(page)).toHaveText(withBeta(part.sentence));
-    await expect(note(page).locator('.g-beta')).toHaveText('Beta');
-    await showFound(page);
+    if (part.tier === 'sure') {
+      // A sure find asks on a card of its own, whose primary is the link.
+      await dropped(page, await part.file(), 'found');
+      await found(page, 'sure');
+      await expect(asks(page).locator('.g-help')).toHaveText(FOUND_HELP);
+      await expect(asks(page).locator('.g-beta')).toHaveText('Beta');
+      await expect(showFirst(page)).toHaveText(LINK);
+      await showFirst(page).click();
+      await oldMountReady(page);
+    } else {
+      await dropped(page, await part.file());
+      await found(page, part.tier);
+      await expect(asks(page)).toHaveCount(0);
+      await expect(said(page)).toHaveText(withBeta(part.sentence));
+      await expect(note(page).locator('.g-beta')).toHaveText('Beta');
+      await showFound(page);
+    }
     if (part.chip) await expect(checked(page)).toHaveText(part.chip);
     else await expect(checked(page)).toHaveCount(1);
     await expect(status(page)).toHaveText(part.removes);
@@ -649,39 +783,108 @@ test('a plain part: no line, no link, and the heading as tall as it was @phone',
   expect(Math.abs(head.height - (phone ? 109 : 84)), `the heading is ${head.height} px`).toBeLessThanOrEqual(1);
 });
 
-test('declined: Looks good! goes on, the next card says nothing of it, and Back shows the line again without a second scan', async ({ page }) => {
-  await dropped(page, await hooked());
-  await found(page, 'sure');
-  await page.getByTestId('g-seat-good').click();
-  await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
-  await expect(note(page)).toHaveCount(0);
-  await page.getByTestId('g-back').click();
-  await expect(page.getByTestId('g-seat')).toBeVisible();
+test('Keep them: the seat card with its line and link, Looks good! goes on, and Back shows the seat card again, not the found card @phone', async ({ page }, info) => {
+  const phone = info.project.name === 'phone';
+  const tap = (target: Locator): Promise<void> => (phone ? target.tap() : target.click());
+  const boxOf = async (target: Locator) => (await target.boundingBox())!;
+  const size = { width: 390, height: 844 };
+  // The desktop project runs it at the phone's size with a mouse.
+  await page.setViewportSize(size);
+  await dropped(page, await hooked(), 'found');
+  // From here on the page counts each time the found card comes.
+  await page.evaluate(() => {
+    const came = { count: 0, on: true };
+    Object.assign(window, { foundCards: came });
+    new MutationObserver(() => {
+      const on = document.querySelector('[data-testid="g-found-card"]') !== null;
+      if (on && !came.on) came.count++;
+      came.on = on;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const again = (): Promise<number> => page.evaluate(() => (window as unknown as { foundCards: { count: number } }).foundCards.count);
+  const card = asks(page);
+  const [head, bar, first, second] = [await boxOf(card.locator('.g-head')), await boxOf(card.locator('.g-bar')), await boxOf(showFirst(page)), await boxOf(keep(page))];
+  info.annotations.push({ type: 'the found card', description: `${size.width} × ${size.height}: heading ${head.height} px, bar ${bar.height} px` });
+  // Both buttons are in view, and the page does not scroll.
+  for (const [name, box] of [['Show what would come off', first], ['Keep them', second]] as const) {
+    expect(box.x, name).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, name).toBeLessThanOrEqual(size.width);
+    expect(box.y, name).toBeGreaterThanOrEqual(head.y + head.height);
+    expect(box.y + box.height, name).toBeLessThanOrEqual(size.height);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(size.height);
+  if (phone) {
+    // As read at 390 × 844 and written into DESIGN §9.9; each button a full tap high.
+    expect(Math.abs(head.height - FOUND_HEAD), `the heading is ${head.height} px`).toBeLessThanOrEqual(4);
+    expect(Math.abs(bar.height - FOUND_BAR), `the bar is ${bar.height} px`).toBeLessThanOrEqual(4);
+    for (const box of [first, second]) expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+
+  await tap(keep(page));
+  await seated(page);
+  const seat = page.getByTestId('g-seat');
+  await expect(seat.locator('#g-title')).toHaveText(SEAT_TITLE);
+  await expect(seat.locator('#g-title')).toBeFocused();
+  await expect(card).toHaveCount(0);
+  // The two buttons stood where the seat card's two now stand: the same rows, the primary ending at the bar's right
+  // as "Looks good!" does, the second centred as "No, this isn't right" is.
+  const [good, no] = [await boxOf(page.getByTestId('g-seat-good')), await boxOf(page.getByTestId('g-seat-no'))];
+  for (const [name, was, now] of [['Show what would come off', first, good], ['Keep them', second, no]] as const) {
+    expect(Math.abs(now.y - was.y), `${name}: its row`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(now.height - was.height), `${name}: its height`).toBeLessThanOrEqual(0.5);
+  }
+  expect(Math.abs(good.x + good.width - (first.x + first.width)), 'Show what would come off: its right edge').toBeLessThanOrEqual(0.5);
+  expect(Math.abs(no.x + no.width / 2 - (second.x + second.width / 2)), 'Keep them: its centre').toBeLessThanOrEqual(0.5);
+  // The found line, drawn with the answer in hand: a plain line read with the card, no live region. As a reader or a
+  // copy gets it: the sentence, the mark and the link, each a space apart.
   await found(page, 'sure');
   await expect(said(page)).toHaveText(withBeta(SURE));
-  // Drawn with the answer in hand, the line is a plain paragraph, read with the card: no live region.
   await expect(said(page)).not.toHaveAttribute('role');
-  await expect(show(page)).toBeVisible();
+  await expect(note(page).locator('.g-beta')).toHaveText('Beta');
+  await expect(show(page)).toHaveText(LINK);
+  await expect(show(page)).toBeEnabled();
+  expect(await note(page).evaluate((line) => line.textContent)).toBe(`${SURE} Beta ${LINK}`);
+  // The card's one help line is still its own, and the bar has no second link to the marking card.
+  await expect(seat.locator('.g-help')).toHaveCount(1);
+  await expect(page.getByTestId('g-old-mount-link')).toHaveCount(0);
+
+  // "Looks good!" goes on; the next card says nothing of it; Back shows the seat card and its line again.
+  await tap(page.getByTestId('g-seat-good'));
+  await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
+  await expect(note(page)).toHaveCount(0);
+  await tap(page.getByTestId('g-back'));
+  await expect(seat).toBeVisible();
   await seated(page);
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await found(page, 'sure');
+  await expect(said(page)).toHaveText(withBeta(SURE));
+  await expect(show(page)).toBeVisible();
   expect(await scans(page)).toBe(1);
-  // A turn asks no scan either: the part is the same.
-  await page.getByTestId('g-seat-no').click();
-  await page.getByTestId('g-flip').click();
+  // A turn asks no scan either, and brings no card that asks: the part is the same, and it is kept.
+  await tap(page.getByTestId('g-seat-no'));
+  await tap(page.getByTestId('g-flip'));
   await seated(page);
   await found(page, 'sure');
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
   expect(await scans(page)).toBe(1);
+  expect(await again()).toBe(0);
 });
 
-test('Put them back brings the line back', async ({ page }) => {
-  await dropped(page, await hooked());
+test('Put them back brings the seat card with its line, not the found card', async ({ page }) => {
+  await dropped(page, await hooked(), 'found');
   await found(page, 'sure');
-  await showFound(page);
+  await openOldMount(page);
   await removed(page);
   await found(page, 'none');
   expect(await scans(page)).toBe(2);
   await page.getByTestId('g-put-back').click();
   await expect(canvasOf(page)).toHaveAttribute('data-model-triangles', '76', { timeout: 60_000 });
+  // The part that comes back is scanned again, and counts as kept: its card is the seat card.
   await seated(page);
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(asks(page)).toHaveCount(0);
+  await expect(page.getByTestId('g-seat').locator('#g-title')).toBeFocused();
   await found(page, 'sure');
   await expect(said(page)).toHaveText(withBeta(SURE));
   await expect(show(page)).toBeVisible();
@@ -702,7 +905,7 @@ test('the part scanned is the part as Model’s drawer leaves it: one scan, afte
   };
   await toDrawer();
   await page.getByTestId('model-primary').click();
-  await seated(page);
+  await foundCard(page);
   await found(page, 'sure');
   expect(await scans(page)).toBe(1);
 
@@ -824,42 +1027,113 @@ test('on the detour the line has its link and the bar keeps its own: each opens 
   expect(await scans(page)).toBe(1);
 });
 
-test('a line that arrives on the detour: said there with its link, and the focus stays where it was', async ({ page }) => {
-  await droppedToHeldScan(page, await lip());
-  await page.getByTestId('g-seat-no').click();
-  await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText('Click the side that goes on the board');
-  await expect(note(page)).not.toHaveAttribute('data-found');
-  await page.getByTestId('g-side-list').focus();
-  await worker.release();
-  await found(page, 'maybe');
-  await expect(said(page)).toHaveText(withBeta(MAYBE));
-  // The link is there once the answer is; nothing of it takes the focus.
-  await expect(show(page)).toHaveCount(1);
-  await expect(show(page)).toHaveText(LINK);
-  await expect(show(page)).toBeEnabled();
-  await expect(page.getByTestId('g-side-list')).toBeFocused();
-  expect(await scans(page)).toBe(1);
-});
-
-test('the line by keyboard alone: it takes no focus when it arrives, Tab reaches its link, Enter opens the card', async ({ page }) => {
-  await droppedToHeldScan(page, await hooked());
-  const before = await focusOf(page);
-  await worker.release();
-  await found(page, 'sure');
-  await seated(page);
-  expect(await focusOf(page)).toBe(before);
-  await page.getByTestId('g-seat').locator('#g-title').focus();
-  let reached = false;
-  for (let i = 0; i < 12 && !reached; i++) {
-    await page.keyboard.press('Tab');
-    reached = (await focusOf(page)) === 'g-found-show';
-  }
-  expect(reached, 'Tab reaches “Show what would come off”').toBe(true);
+test('the found card by keyboard alone', async ({ page }) => {
+  await dropped(page, await hooked(), 'found');
+  /** Tab, until the focus is on `id`. */
+  const tabTo = async (id: string): Promise<void> => {
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      if ((await focusOf(page)) === id) return;
+    }
+    throw new Error(`Tab never reached ${id}: the focus is on ${await focusOf(page)}`);
+  };
+  // The card took the focus when it came, on its title.
+  await expect(asks(page).locator('#g-title')).toBeFocused();
+  await tabTo('g-found-go');
   await page.keyboard.press('Enter');
   await oldMountReady(page);
   await expect(page.getByTestId('g-old-mount').locator('#g-title')).toBeFocused();
   await expect(checked(page)).toHaveText('● Surface A');
+  // Back, by the keyboard: the card that asked, with the focus on its title again.
+  await page.keyboard.press('Shift+Tab');
+  for (let i = 0; i < 12 && (await focusOf(page)) !== 'g-back'; i++) await page.keyboard.press('Tab');
+  expect(await focusOf(page)).toBe('g-back');
+  await page.keyboard.press('Enter');
+  await foundCard(page);
+  await expect(asks(page).locator('#g-title')).toBeFocused();
+  await tabTo('g-found-keep');
+  await page.keyboard.press('Enter');
+  // The seat card, with the focus on its title; Tab reaches the line's link, and Enter opens the card from there too.
+  await seated(page);
+  await expect(page.getByTestId('g-seat').locator('#g-title')).toHaveText(SEAT_TITLE);
+  await expect(page.getByTestId('g-seat').locator('#g-title')).toBeFocused();
+  await tabTo('g-found-show');
+  await page.keyboard.press('Enter');
+  await oldMountReady(page);
+  await expect(page.getByTestId('g-old-mount').locator('#g-title')).toBeFocused();
+  await expect(checked(page)).toHaveText('● Surface A');
+  expect(await scans(page)).toBe(1);
 });
+
+/**
+ * The triangles of the part whose scan the bar is read on: large enough for the scan's pace to yield more than once
+ * (a report goes out only when it does, every 25 ms at most), small enough to load in a few seconds. At 200 000 the
+ * scan sent 14 to 19 reports on the machine this was written on.
+ */
+const BAR_PART = 200_000;
+
+test('the bar moves: the scan reports fractions, and the bar’s value only rises', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  // Through the drop card's Choose a file, from a file on disk: a part this size is not sent through the page's
+  // script. Nothing leaves the machine. The file is in the run's output directory, whose path is plain ASCII (the
+  // chooser reads nothing from a path through this test's own, whose name carries the title's "’"), and it is there
+  // until the test ends: the page reads it when it loads it.
+  const path = join(info.project.outputDir, `pegs-${BAR_PART}-${info.parallelIndex}.stl`);
+  try {
+    writeFileSync(path, await bigWithPegs(BAR_PART));
+    await openGuided(page);
+    await viewerReady(page);
+    await pickBoardCard(page);
+    await worker.hold();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByTestId('g-choose').click();
+    await (await chooser).setFiles(path);
+    await barRises(page, info);
+  } finally {
+    rmSync(path, { force: true });
+  }
+});
+
+/** The rest of that test, from the file chosen with the worker's messages held. */
+async function barRises(page: Page, info: TestInfo): Promise<void> {
+  // The worker's answers, passed one by one until the scan is asked for: from there every message is the scan's.
+  for (let passed = 0; ; passed++) {
+    if (passed > 40) throw new Error('the scan was never asked for');
+    await expect.poll(worker.answers, { intervals: [20, 50, 100], timeout: 60_000 }).toBeGreaterThan(0);
+    // What the last answer led to is posted a frame later.
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
+    if ((await scans(page)) > 0) break;
+    await worker.pass();
+  }
+  // The 300 ms pass, and the scan ends in the worker: its reports and its answer are held, in the order they came.
+  await expect(scanLine(page)).toHaveText(CHECKING);
+  await expect(scanBar(page)).not.toHaveAttribute('value');
+  await expect.poll(worker.answers, { intervals: [50, 100, 250], timeout: 60_000 }).toBe(1);
+  // Given to the page one at a time, the bar read after each. A report's fraction is the bar's value; the answer takes
+  // the wait card away.
+  const values: number[] = [];
+  for (let left = 1; left > 0; ) {
+    left = await worker.one();
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
+    const value = await page.evaluate(() => document.querySelector('[data-testid="g-scan-bar"]')?.getAttribute('value') ?? null);
+    if (value !== null) values.push(Number(value));
+    if (left > 0) await expect(screen(page), 'the wait card stays until the answer').toHaveAttribute('data-screen', 'wait');
+  }
+  info.annotations.push({ type: 'the bar’s values', description: values.join(', ') });
+  const distinct = [...new Set(values)];
+  expect(distinct.length, `the bar’s values: ${values.join(', ')}`).toBeGreaterThanOrEqual(2);
+  for (const [i, value] of values.entries()) {
+    expect(value, `value ${i}`).toBeGreaterThan(0);
+    expect(value, `value ${i}: never full before the answer`).toBeLessThan(1);
+    if (i > 0) expect(value, `value ${i}: never lower than the one before`).toBeGreaterThanOrEqual(values[i - 1] ?? NaN);
+  }
+  await worker.release();
+  await foundCard(page);
+  await expect(asks(page).locator('#g-title')).toBeFocused();
+  await expect(scanBar(page)).toHaveCount(0);
+  expect(await scans(page)).toBe(1);
+}
+
 
 test('the line on a phone: its link a full tap high, the heading’s height, and the bar where it is without it @phone', async ({ page }, info) => {
   const phone = info.project.name === 'phone';
@@ -871,7 +1145,8 @@ test('the line on a phone: its link a full tap high, the heading’s height, and
     await dropped(page, await plain());
     await found(page, 'none');
     const bare = (await boxOf(seat.locator('.g-bar'))).y;
-    await dropped(page, await hooked());
+    await dropped(page, await hooked(), 'found');
+    await keepThem(page);
     await found(page, 'sure');
     await expect(show(page)).toBeVisible();
     // The sentence is whole on its first line at both widths: the Beta mark is a space apart from it, so a line that
@@ -926,8 +1201,10 @@ test('after Remove them the cut side is on the board and the card says why; when
   test.setTimeout(120_000);
   const canvas = canvasOf(page);
   // A shelf whose hooked wall is not its largest side: before the removal it sits on a 100 × 80 face.
-  await dropped(page, { name: 'shelf.stl', bytes: binaryStl(hooksOnSmallSide()) });
+  await dropped(page, { name: 'shelf.stl', bytes: binaryStl(hooksOnSmallSide()) }, 'found');
   await found(page, 'sure');
+  // Kept, the seat card shows the side the analysis picks with the hooks on.
+  await keepThem(page);
   await expect(said(page)).toHaveText(withBeta(SURE));
   await expect(seatHelp(page)).toHaveText('skadify picked this side and this way up: it is the largest flat side.');
   await expect(sideLine(page)).toHaveText('Back: the bottom (−Z)', { useInnerText: false });
@@ -946,8 +1223,9 @@ test('after Remove them the cut side is on the board and the card says why; when
   await expect(seatHelp(page)).toHaveText(CUT_HELP);
 
   // A bar whose hooked wall is 100 × 12: no hook fits it once they are off, so the side is the analysis's own.
-  await dropped(page, { name: 'bar.stl', bytes: binaryStl(hooksOnThinSide()) });
+  await dropped(page, { name: 'bar.stl', bytes: binaryStl(hooksOnThinSide()) }, 'found');
   await found(page, 'sure');
+  await keepThem(page);
   const before = (await seatHelp(page).textContent()) ?? '';
   expect(before).toMatch(/^skadify picked this side and this way up: /);
   const side = (await sideLine(page).textContent()) ?? '';
@@ -966,6 +1244,30 @@ test('after Remove them the cut side is on the board and the card says why; when
   expect(own.reason).not.toBe(CUT_REASON);
 });
 
+/** The height (model Z, mm) of the example's centre. */
+const exampleZ = async (page: Page): Promise<number> => Number(((await canvasOf(page).getAttribute('data-example-at')) ?? '').split(',')[2]);
+
+test('after Remove them a part hooked upside down in its file is shown the way its old hooks held it', async ({ page }) => {
+  test.setTimeout(120_000);
+  const canvas = canvasOf(page);
+  // The shelf of the journey above with its lips standing above their stems: on its board it hung the file's −Z up.
+  await dropped(page, { name: 'risen.stl', bytes: binaryStl(hooksRisen()) }, 'found');
+  await found(page, 'sure');
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+  await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 10 mm.');
+  await removed(page);
+  // The seat card is the one any removal brings: the side the hooks stood on, in the same words.
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  // The example hooks go at the top of the part as it hangs. That top is the file's −Z, where the old lips' top was:
+  // their centre is below the part's middle in the file, and above it the file's way up.
+  expect(await exampleZ(page)).toBeLessThan(0);
+});
+
 test('a sure find on a part no hook fits: the card that asks for another side has the line, its link and the bar’s; a click picks a side @phone', async ({ page }, info) => {
   test.setTimeout(180_000);
   const phone = info.project.name === 'phone';
@@ -974,17 +1276,20 @@ test('a sure find on a part no hook fits: the card that asks for another side ha
   const canvas = canvasOf(page);
   const seat = page.getByTestId('g-seat');
   const part: File = { name: 'plate.stl', bytes: binaryStl(hooksNoSeat()) };
-  /** The part dropped: the card that asks for another side, with the scan's answer in. */
-  const deadEnd = async (): Promise<void> => {
+  /** The part dropped: the found card, which a sure find brings whether or not a hook fits the side shown. */
+  const asked = async (): Promise<void> => {
     await openGuided(page);
     await viewerReady(page);
     await pickBoardCard(page);
-    await dropFile(page, part.name, part.bytes);
-    await expect(seatHelp(page)).toHaveText(NO_HOOKS, { timeout: 60_000 });
+    await dropTo(page, part, 'found');
     await found(page, 'sure');
-    await expect(page.getByTestId('status-text')).toHaveText('READY');
   };
-  await deadEnd();
+  // "Keep them": the card that asks for another side, with the scan's answer on it.
+  await asked();
+  await tap(keep(page));
+  await expect(seatHelp(page)).toHaveText(NO_HOOKS, { timeout: 60_000 });
+  await found(page, 'sure');
+  await expect(page.getByTestId('status-text')).toHaveText('READY');
   await expect(seat.locator('#g-title')).toHaveText(ASKS_SIDE);
   await expect(page.getByTestId('g-seat-good')).toBeDisabled();
   await expect(page.getByTestId('g-seat-no')).toHaveCount(0);
@@ -1101,10 +1406,9 @@ test('a sure find on a part no hook fits: the card that asks for another side ha
   expect(await answers()).toBe(before);
   await expect(sideLine(page)).toHaveText(picked ?? '', { useInnerText: false });
 
-  // From a fresh drop: the line's link and "Remove them" give the seat card of the side the hooks stood on.
-  await deadEnd();
-  await cardReady(page, 'g-found-show');
-  await tap(show(page));
+  // From a fresh drop: the found card's primary and "Remove them" give the seat card of the side the hooks stood on.
+  await asked();
+  await tap(showFirst(page));
   await oldMountReady(page);
   await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 10 mm.');
   await removed(page);
@@ -1116,3 +1420,208 @@ test('a sure find on a part no hook fits: the card that asks for another side ha
   await expect(page.getByTestId('g-seat-good')).toBeEnabled();
 });
 
+
+// A slotted plate on a part's back (§8.1, §8.4): skadify's own, built by the registry, which Playwright cannot load,
+// so the two parts are committed files (fixtures.test pins each to its function). On the slab the plate's back is a
+// surface of the card's list; on the narrow slab it is not.
+const staticPart = (name: string): File => ({ name, bytes: new Uint8Array(readFileSync(new URL(`../test/fixtures/static/${name}`, import.meta.url))) });
+const plate = (): File => staticPart('withMulticonnectBacker.stl');
+const OF_PLATE = 'This removes 1 piece that sticks out 6.5 mm.';
+
+test('skadify’s own slotted plate: the found card asks, its button shows the plate in red, and Remove them takes it off', async ({ page }) => {
+  test.setTimeout(90_000);
+  await dropped(page, plate(), 'found');
+  await found(page, 'sure');
+  const card = asks(page);
+  const canvas = canvasOf(page);
+  await expect(card).toHaveAttribute('data-found', 'sure');
+  await expect(card.locator('#g-title')).toHaveText(FOUND_TITLE);
+  await expect(card.locator('.g-help')).toHaveText(FOUND_HELP);
+  await expect(card.locator('.g-beta')).toHaveText('Beta');
+  await expect(showFirst(page)).toHaveText(LINK);
+  await expect(keep(page)).toHaveText('Keep them');
+  await expect(canvas).toHaveAttribute('data-model-triangles', '844');
+  expect(await scans(page)).toBe(1);
+
+  // The card opens on the surface the plate stands on, which the list has.
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(page.getByTestId('g-old-mount').locator('.g-beta')).toHaveText('Beta');
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(chip(page, 'picked')).toHaveCount(0);
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+
+  // The cut part is a new model, scanned in its turn: the bare slab, with nothing found.
+  await removed(page);
+  await expect(page.getByTestId('g-removed')).toContainText('skadify removed the old connectors.');
+  await expect(page.getByTestId('g-put-back')).toHaveText('Put them back');
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(card).toHaveCount(0);
+  await found(page, 'none');
+  await expect(said(page)).toHaveText('');
+  await expect(show(page)).toHaveCount(0);
+  expect(await scans(page)).toBe(2);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '12');
+  // The side the plate stood on is on the board.
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+  // The example connectors go at the top of the part as it hangs: the file stands as the plate's slots held it, and
+  // their centre is above the part's middle.
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  expect(await exampleZ(page)).toBeGreaterThan(0);
+});
+
+test('after Remove them a slotted plate upside down in its file is shown the way its slots held it', async ({ page }) => {
+  test.setTimeout(120_000);
+  const canvas = canvasOf(page);
+  // The plate of the journey above, its file turned half a turn about Y: on its board the part hung the file's −Z up.
+  await dropped(page, { name: 'plate-turned.stl', bytes: stlTurned(plate().bytes, [[-1, 0, 0], [0, 1, 0], [0, 0, -1]]) }, 'found');
+  await found(page, 'sure');
+  await expect(canvas).toHaveAttribute('data-model-triangles', '844');
+  await expect(showFirst(page)).toHaveText(LINK);
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await removed(page);
+  // The seat card is the one any removal brings: the side the plate stood on, in the same words.
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(sideLine(page)).toHaveText('Back: the −Y side', { useInnerText: false });
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+  // The example connectors go at the top of the part as it hangs. That top is the file's −Z, where the slots' round
+  // tops are: their centre is below the part's middle in the file, and above it the file's way up.
+  expect(await exampleZ(page)).toBeLessThan(0);
+});
+
+test('Keep them on a slotted plate: the seat card says what was found, and its link opens the card on the plate’s back', async ({ page }) => {
+  await dropped(page, plate(), 'found');
+  await keepThem(page);
+  await found(page, 'sure');
+  await expect(said(page)).toHaveText(withBeta(SURE));
+  await expect(note(page).locator('.g-beta')).toHaveText('Beta');
+  await expect(show(page)).toHaveText(LINK);
+  await showFound(page);
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await expect(canvasOf(page)).not.toHaveAttribute('data-removal-triangles', '0');
+  // Back is the seat card, with its line; the card that asks does not come again.
+  await page.getByTestId('g-back').click();
+  await seated(page);
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(asks(page)).toHaveCount(0);
+  await expect(said(page)).toHaveText(withBeta(SURE));
+  await expect(canvasOf(page)).toHaveAttribute('data-model-triangles', '844');
+  expect(await scans(page)).toBe(1);
+});
+
+test('a slotted plate whose back is not in the list: the card opens on the chip that names the surface skadify found', async ({ page }) => {
+  await dropped(page, staticPart('plateOnNarrowSlab.stl'), 'found');
+  await found(page, 'sure');
+  await showFirst(page).click();
+  await oldMountReady(page);
+  // No surface is listed, so the one chip is the found surface's own, checked, with its preview.
+  await expect(page.getByTestId('g-old-mount-list').getByRole('radio')).toHaveCount(1);
+  await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
+  await expect(chip(page, 'picked')).toHaveText('● The surface skadify found');
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await expect(canvasOf(page)).not.toHaveAttribute('data-removal-triangles', '0');
+  await expect(go(page)).toBeEnabled();
+});
+
+test('slots in a part’s own wall: nothing is said (fork 3)', async ({ page }) => {
+  await dropped(page, { name: 'slot.stl', bytes: binaryStl(await withProfileSlot(slotHalf())) });
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await found(page, 'none');
+  await expect(said(page)).toHaveText('');
+  await expect(note(page).locator('.g-beta')).toHaveCount(0);
+  await expect(show(page)).toHaveCount(0);
+  await expect(asks(page)).toHaveCount(0);
+  expect(await scans(page)).toBe(1);
+});
+
+// One hook of skadify's own by itself (§8.1 step 7b): built by the registry, so a committed file (fixtures.test pins it
+// to `withSkadisHook()`). It is said hedged on the seat card, and the link and "Remove them" do the rest.
+test('one hook of skadify’s own: the seat card says it may have connectors, the link shows the hook in red, and Remove them takes it off', async ({ page }) => {
+  test.setTimeout(90_000);
+  const canvas = canvasOf(page);
+  await dropped(page, staticPart('withSkadisHook.stl'));
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await found(page, 'maybe');
+  await expect(asks(page)).toHaveCount(0);
+  await expect(said(page)).toHaveText(withBeta(MAYBE));
+  await expect(note(page).locator('.g-beta')).toHaveText('Beta');
+  await expect(show(page)).toHaveText(LINK);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '416');
+  expect(await scans(page)).toBe(1);
+
+  // The link opens the marking card on the wall the hook stands on, the list's one row, with the hook in red.
+  await showFound(page);
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(chip(page, 1)).toHaveCount(0);
+  await expect(chip(page, 'picked')).toHaveCount(0);
+  await expect(status(page)).toHaveText('This removes 1 piece that sticks out 9.8 mm.');
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '400');
+  await expect(go(page)).toBeEnabled();
+
+  // The cut part is the bare box, scanned in its turn with nothing found; the side the hook stood on is on the board.
+  await go(page).click();
+  await expect(page.getByTestId('g-removed')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('g-removed')).toHaveText('skadify removed the old connectors. Put them back');
+  await expect(canvas).toHaveAttribute('data-model-triangles', '12');
+  await found(page, 'none');
+  expect(await scans(page)).toBe(2);
+  await expect(said(page)).toHaveText('');
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+});
+
+// A hook and its tab of skadify's own, built on its side at the loosest fit (§8.1 step 5b): the tab is under the plain
+// band and counts as its hook's mate, so the find is sure. Built by the registry, so a committed file (fixtures.test
+// pins it to `withSkadisHookAndTab(0.1, 0.4)`).
+test('a hook and its tab of skadify’s own, built on its side at the loosest fit: the card asks first, the button shows both in red, and Remove them takes them off', async ({ page }) => {
+  test.setTimeout(90_000);
+  const canvas = canvasOf(page);
+  const part = staticPart('withSkadisHookAndTab.stl');
+  // `dropped`'s steps without its wait for one card: a hedged find fails on the find, not on a timeout.
+  await openGuided(page);
+  await viewerReady(page);
+  await pickBoardCard(page);
+  await dropFile(page, part.name, part.bytes);
+  await found(page, 'sure');
+  await foundCard(page);
+  await expect(screen(page)).toHaveAttribute('data-screen', 'found');
+  await expect(asks(page).locator('#g-title')).toHaveText(FOUND_TITLE);
+  await expect(asks(page).locator('.g-help')).toHaveText(FOUND_HELP);
+  await expect(asks(page).locator('.g-beta')).toHaveText('Beta');
+  await expect(showFirst(page)).toHaveText(LINK);
+  await expect(keep(page)).toHaveText('Keep them');
+  await expect(page.getByTestId('g-seat')).toHaveCount(0);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '440');
+  expect(await scans(page)).toBe(1);
+
+  // The button opens the marking card on the hook's wall, the list's one row, with the hook and the tab in red.
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(chip(page, 1)).toHaveCount(0);
+  await expect(chip(page, 'picked')).toHaveCount(0);
+  await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 9.8 mm.');
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '420');
+  await expect(go(page)).toBeEnabled();
+
+  // The cut part is the bare box, scanned in its turn with nothing found; the side they stood on is on the board.
+  await go(page).click();
+  await expect(page.getByTestId('g-removed')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('g-removed')).toHaveText('skadify removed the old connectors. Put them back');
+  await seated(page);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '12');
+  expect(await scans(page)).toBe(2);
+  await found(page, 'none');
+  await expect(said(page)).toHaveText('');
+  await expect(asks(page)).toHaveCount(0);
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+});
