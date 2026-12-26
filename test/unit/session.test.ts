@@ -17,7 +17,7 @@ import { leadOf } from '../../src/app/foundMount';
 import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
-import { hooksAcrossPlate, hooksBesidePlate, hooksOnTwoWalls, loneHookAcrossPlate, plateAsBody, plated, withMulticonnectBacker, withMulticonnectSlots, withSkadisHook } from './mountFixtures';
+import { hooksAcrossPlate, hooksBesidePlate, hooksOnTwoWalls, loneHookAcrossPlate, plateAsBody, plated, withMulticonnectBacker, withMulticonnectSlots, withSkadisHook, withSkadisHookAndTab } from './mountFixtures';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
 import { intersect } from '../../src/geom/bvh';
@@ -1854,5 +1854,21 @@ describe('workers/session: analyze.existing (§8.1)', () => {
     const bare = await cutSideUp(false);
     expect(round4(bare.candidates[0]?.u)).toEqual([0, 0, 1]);
     expect(bare.opening).toBe(true);
+  });
+
+  it('28. a hook and its tab of skadify’s own, built on its side at the loosest fit: asked first, both come off, nothing after', async () => {
+    const session = await loadedStl(await withSkadisHookAndTab(0.1, 0.4));
+    const { mount, recess } = await session.existing({}, context());
+    expect(mount).toMatchObject({ tier: 'sure', confidence: 0.75, matched: 2, others: 0 });
+    expect(recess).toBeNull();
+    const lead = leadOf(mount, recess);
+    expect(lead).toEqual({ kind: 'mount', surface: mount?.surface, tier: 'sure', down: mount?.down });
+    if (!lead) throw new Error('no lead');
+    const pre = await session.removal({ plane: lead.surface.plane }, context());
+    expect([pre.pieces, Math.round(pre.depth * 10) / 10, pre.blocked]).toEqual([2, 9.8, null]);
+    const next = await session.removeMount({ plane: lead.surface.plane, down: lead.down }, context());
+    expect(next.mesh.indices.length / 3).toBe(12);
+    expect(next.volume).toBeCloseTo(36000, 3);
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
   });
 });

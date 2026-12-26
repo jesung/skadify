@@ -16,12 +16,16 @@ import {
   DETECT_LIP_NECK,
   DETECT_LIP_STRONG,
   DETECT_LIP_WIDTH,
+  DETECT_MATE_WIDTH,
   DETECT_MAX_LENGTH,
   DETECT_MAX_PIECES,
   DETECT_MAX_TRIS,
   DETECT_MAX_WORK,
   DETECT_NECK,
   DETECT_NECK_LENGTH,
+  DETECT_OWN_HOOK,
+  DETECT_OWN_TAB,
+  DETECT_OWN_TOL,
   DETECT_PARALLEL_DEG,
   DETECT_PITCH_TOL,
   DETECT_SHALLOW_DEG,
@@ -94,6 +98,11 @@ export interface Seat {
   axis: Vec2;
   at: Vec2;
   lip: boolean;
+  /** skadify's own hook by its shape (`ownHook`): as the anchor it takes mates. Absent: not one. */
+  own?: boolean;
+  /** A mate (`mateLike`): skadify's own tab under the plain band. No anchor, and a member only of an own hook's set.
+   *  Absent: not one. */
+  mate?: boolean;
 }
 
 /** A set of seats on one lattice (§8.1 step 6). */
@@ -149,6 +158,26 @@ export function slotLike({ depth, measures: m }: Piece): boolean {
 /** §8.1 step 5: the piece is longer higher up than at its section by DETECT_LIP or more. */
 export const hasLip = (m: Measures): boolean => lipOf(m) >= DETECT_LIP - DETECT_SLACK;
 
+/** Within DETECT_OWN_TOL of one of skadify's own numbers; the bound gives DETECT_SLACK, as `within` does. */
+const near = (x: number, y: number): boolean => Math.abs(x - y) <= DETECT_OWN_TOL + DETECT_SLACK;
+
+/** §8.1 step 5b: skadify's own Skadis hook by its shape: slot-like with a lip of DETECT_LIP_STRONG or more to one
+ *  side, standing DETECT_OWN_HOOK.depth out of its wall on a section DETECT_OWN_HOOK.neck long. */
+export function ownHook(piece: Piece): boolean {
+  const m = piece.measures;
+  return m !== null && slotLike(piece) && strongLip(m) && near(piece.depth, DETECT_OWN_HOOK.depth) && near(m.neck, DETECT_OWN_HOOK.neck);
+}
+
+/**
+ * §8.1 step 5b, a mate: skadify's own Skadis tab by its shape where it is under the plain band: no lip,
+ * DETECT_MATE_WIDTH wide, standing DETECT_OWN_TAB.depth out of its wall on a section DETECT_OWN_TAB.neck long. No
+ * connector by itself (not `slotLike`), and evidence only at a lattice offset from an own hook (`latticeFit`).
+ */
+export function mateLike(piece: Piece): boolean {
+  const m = piece.measures;
+  return m !== null && !slotLike(piece) && !hasLip(m) && within(m.width, DETECT_MATE_WIDTH) && near(piece.depth, DETECT_OWN_TAB.depth) && near(m.neck, DETECT_OWN_TAB.neck);
+}
+
 /** The way the lips of `pieces` hang, in the plane's coordinates, unit: the mean `sense` of those that have a lip
  *  (`hasLip`) and a side. Null when none has, or when any of them has no positive dot with the first. */
 export function lipsDown(pieces: readonly Measures[]): Vec2 | null {
@@ -184,12 +213,17 @@ export function confidenceOf(matched: number, lip: boolean, spread: boolean): Pi
  * on the anchor's own site never was. The lattice is its own mirror image along both axes, so neither axis needs a
  * direction. The best set is the one the evidence table rates highest, then the largest, then the first anchor's.
  * Null when no two seats fit.
+ *
+ * A mate (`Seat.mate`) fits under skadify's own hook (`Seat.own`) only (R1f3a): the tab skadify builds under the plain
+ * band is evidence at a lattice offset from its hook, as a second hook would be. It is no anchor, and under any other
+ * anchor it is no member. Every pair without a mate is tested as it was.
  */
 export async function latticeFit(seats: readonly Seat[], { a, b }: Points, pace: Pace): Promise<LatticeFit | null> {
   const det = a[0] * b[1] - a[1] * b[0];
   let best: (LatticeFit & { confidence: number }) | null = null;
   let work = 0;
   for (const [k, anchor] of seats.entries()) {
+    if (anchor.mate) continue;
     const [xx, xy] = anchor.axis;
     const members = [k];
     const cells: Vec2[] = [];
@@ -197,7 +231,7 @@ export async function latticeFit(seats: readonly Seat[], { a, b }: Points, pace:
     let lip = anchor.lip;
     for (const [m, seat] of seats.entries()) {
       if ((work++ & (PACE_EVERY - 1)) === 0) await pace();
-      if (m === k || Math.abs(xx * seat.axis[0] + xy * seat.axis[1]) < PARALLEL_COS) continue;
+      if (m === k || (seat.mate && !anchor.own) || Math.abs(xx * seat.axis[0] + xy * seat.axis[1]) < PARALLEL_COS) continue;
       const [ox, oy] = [seat.at[0] - anchor.at[0], seat.at[1] - anchor.at[1]];
       // The offset along the anchor's narrow axis (x) and its long axis (z), then in lattice vectors.
       const [dx, dz] = [ox * xx + oy * xy, oy * xx - ox * xy];
@@ -724,8 +758,10 @@ export function hooksAlone(slots: readonly Measures[]): HooksAlone | null {
  * `lattice` (the board's point lattice); or, where no such set is sure on any wall and one wall alone has them, the
  * hooks that stand on it by themselves, said as a maybe (`hooksAlone`). On each candidate wall (`scanWalls`) the
  * slot-like pieces are fitted to the lattice (`latticeFit`) and the fit is rated by the evidence table
- * (`confidenceOf`); `others` is every other piece standing on that wall. A wall with more than DETECT_MAX_PIECES
- * slot-like pieces is not fitted: the fit is quadratic. The wall chosen is the one `ahead` of the others; it is then
+ * (`confidenceOf`); `others` is every other piece standing on that wall. On a wall with an own hook (`ownHook`) its
+ * mates (`mateLike`) go with the slot-like pieces: counted where a hook's set takes them, others where none does. A
+ * wall with more than DETECT_MAX_PIECES slot-like pieces, mates among them where it has an own hook, is not fitted:
+ * the fit is quadratic. The wall chosen is the one `ahead` of the others; it is then
  * fitted exactly as a click on it would be (`surfaceAt`), and when that gives no surface the answer is null: no other wall is tried, but one: where
  * hooks by themselves came before a set that is a maybe and their wall gives no surface, the set is answered as it
  * was before them. `matched` and `others` are what the scan saw on the level's own plane: the cut's count is the
@@ -750,8 +786,14 @@ export async function detectMounts(
   const scanned = SCAN_SHARE.passes + SCAN_SHARE.walls;
   for (const [k, { wall, pieces }] of scan.entries()) {
     await pace();
-    const slots = pieces.filter(slotLike);
-    const seats = slots.map(({ measures }): Seat => ({ axis: (measures as Measures).axis, at: (measures as Measures).at, lip: hasLip(measures as Measures) }));
+    // On a wall with an own hook a mate is kept with the slot-like pieces, marked: it is counted where a hook's set
+    // takes it, and is an other where none does. A wall without an own hook is fitted, and capped, as it was.
+    const owned = pieces.some(ownHook);
+    const slots = pieces.filter((piece) => slotLike(piece) || (owned && mateLike(piece)));
+    const seats = slots.map((piece): Seat => {
+      const m = piece.measures as Measures;
+      return { axis: m.axis, at: m.at, lip: hasLip(m), own: ownHook(piece), mate: mateLike(piece) };
+    });
     if (seats.length > DETECT_MAX_PIECES) continue;
     // The fit's share: the walls fitted and, of this one, the pairs of seats tried over all its pairs.
     const pairs = seats.length * seats.length;

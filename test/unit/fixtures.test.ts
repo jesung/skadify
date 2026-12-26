@@ -44,6 +44,8 @@ import {
   pegBox,
   pegField,
   prongRow,
+  hookAndRib,
+  ribsAt,
   quartered,
   refanned,
   roundDish,
@@ -183,6 +185,7 @@ describe('test fixtures (DESIGN §11.1)', () => {
   it.each([
     ['withMulticonnectBacker.stl', () => withMulticonnectBacker('multiboard', 'slab'), 844, 128768.64, { min: [-50, -16.5, -30], max: [50, 10, 30] }],
     ['plateOnNarrowSlab.stl', plateOnNarrowSlab, 844, 64939.36, { min: [-25, -16.5, -30], max: [25, 10, 30] }],
+    ['withSkadisHookAndTab.stl', () => withSkadisHookAndTab(0.1, 0.4), 440, 36420.46, { min: [-15, -19.8, -30], max: [15, 10, 30] }],
   ])('static/%s is its function’s part written out', async (name, make, triangles, volume, bounds) => {
     const path = fileURLToPath(new URL(`../fixtures/static/${name}`, import.meta.url));
     const made = await make();
@@ -826,6 +829,9 @@ describe('test fixtures (DESIGN §11.1)', () => {
       ['hooksApart, none', hooksApart([]), 12, [-50, -10, -30], [50, 10, 30]],
       ['hooksTurned(10)', hooksTurned(10), 12 + 2 * 20, [-50, -20, -30], [50, 10, 30]],
       ['prongRow', prongRow(), 12 + 3 * 20, [-50, -25, -30], [50, 10, 30]],
+      // R1f3a: skadify's own hook and tab drawn by hand, and two plain pieces with no hook.
+      ['hookAndRib', hookAndRib(), 12 + 20 + 12, [-50, -19.8, -30], [50, 10, 30]],
+      ['ribsAt, two', ribsAt([[-20, 3], [20, 3, 4.1]]), 12 + 2 * 12, [-50, -20, -30], [50, 10, 30]],
       // Two feet and the bar behind them, a hook on each foot; and the rough slab (186 triangles) with a hook on its
       // rough wall and two pegs on its +X face.
       ['hooksOnTwoFeet', hooksOnTwoFeet(), 3 * 12 + 2 * 20, [-50, -20, -30], [50, 20, 30]],

@@ -1576,3 +1576,52 @@ test('one hook of skadify’s own: the seat card says it may have connectors, th
   await expect(page.getByTestId('g-seat-good')).toBeEnabled();
   await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
 });
+
+// A hook and its tab of skadify's own, built on its side at the loosest fit (§8.1 step 5b): the tab is under the plain
+// band and counts as its hook's mate, so the find is sure. Built by the registry, so a committed file (fixtures.test
+// pins it to `withSkadisHookAndTab(0.1, 0.4)`).
+test('a hook and its tab of skadify’s own, built on its side at the loosest fit: the card asks first, the button shows both in red, and Remove them takes them off', async ({ page }) => {
+  test.setTimeout(90_000);
+  const canvas = canvasOf(page);
+  const part = staticPart('withSkadisHookAndTab.stl');
+  // `dropped`'s steps without its wait for one card: a hedged find fails on the find, not on a timeout.
+  await openGuided(page);
+  await viewerReady(page);
+  await pickBoardCard(page);
+  await dropFile(page, part.name, part.bytes);
+  await found(page, 'sure');
+  await foundCard(page);
+  await expect(screen(page)).toHaveAttribute('data-screen', 'found');
+  await expect(asks(page).locator('#g-title')).toHaveText(FOUND_TITLE);
+  await expect(asks(page).locator('.g-help')).toHaveText(FOUND_HELP);
+  await expect(asks(page).locator('.g-beta')).toHaveText('Beta');
+  await expect(showFirst(page)).toHaveText(LINK);
+  await expect(keep(page)).toHaveText('Keep them');
+  await expect(page.getByTestId('g-seat')).toHaveCount(0);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '440');
+  expect(await scans(page)).toBe(1);
+
+  // The button opens the marking card on the hook's wall, the list's one row, with the hook and the tab in red.
+  await showFirst(page).click();
+  await oldMountReady(page);
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(chip(page, 1)).toHaveCount(0);
+  await expect(chip(page, 'picked')).toHaveCount(0);
+  await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 9.8 mm.');
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '420');
+  await expect(go(page)).toBeEnabled();
+
+  // The cut part is the bare box, scanned in its turn with nothing found; the side they stood on is on the board.
+  await go(page).click();
+  await expect(page.getByTestId('g-removed')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('g-removed')).toHaveText('skadify removed the old connectors. Put them back');
+  await seated(page);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '12');
+  expect(await scans(page)).toBe(2);
+  await found(page, 'none');
+  await expect(said(page)).toHaveText('');
+  await expect(asks(page)).toHaveCount(0);
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+});

@@ -2,16 +2,17 @@
 // on, in any pose; other designs' connectors; what is only a maybe; the cut that agrees with the count; and, above all,
 // nothing on a part that has no connectors. The numbers in the names are the R1b1 plan's acceptance items, and from 16
 // on R1b3's (the scan after its first test on parts published by others: a slack on the bands, the lip as a longer
-// section higher up, the lip band, the caps, a site counted once), 26 R1c2a's (the basis given) and 31 to 41 R1f1's (hooks by
-// themselves, §8.1 step 7b); the tests without
+// section higher up, the lip band, the caps, a site counted once), 26 R1c2a's (the basis given), 31 to 41 R1f1's (hooks by
+// themselves, §8.1 step 7b) and 42 to 47 R1f3a's (skadify's own tab as its own hook's mate, step 5b); the tests without
 // a number pin the rules and limits found while building them. [by hand] are closed shells written out vertex by vertex. Fixtures marked [own] are built by skadis.ts,
 // [boxes] are plain boxes of gen.ts, [third-party] are gen.ts's reading of another design's numbers, [shells] are
 // closed boxes put together by hand. Every part is loaded through a session, so the mesh is the welded one the worker
 // holds.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { fitSteps } from '../../src/app/fitValue';
 import { sampleMesh } from '../../src/app/sampleShapes';
-import { ahead, ALONE, confidenceOf, detectMounts, hasLip, hooksAlone, latticeFit, lipsDown, planeAxes, SCAN_SHARE, scanWalls, slotLike, type Measures, type Piece, type Ranked, type Seat, type Wall } from '../../src/analysis/detectMount';
+import { ahead, ALONE, confidenceOf, detectMounts, hasLip, hooksAlone, latticeFit, lipsDown, mateLike, ownHook, planeAxes, SCAN_SHARE, scanWalls, slotLike, type Measures, type Piece, type Ranked, type Seat, type Wall } from '../../src/analysis/detectMount';
 import { MAX_BEYOND, surfaceAt, wallLevels } from '../../src/analysis/surface';
 import { cutAt } from '../../src/build/removeMount';
 import { triNormal } from '../../src/geom/contact';
@@ -22,21 +23,30 @@ import {
   DETECT_DEPTH,
   DETECT_LIP_NECK,
   DETECT_LIP_STRONG,
+  DETECT_LIP_WIDTH,
+  DETECT_MATE_WIDTH,
   DETECT_MAX_PIECES,
   DETECT_MAX_TRIS,
   DETECT_MAX_WORK,
+  DETECT_OWN_HOOK,
+  DETECT_OWN_TAB,
+  DETECT_OWN_TOL,
   DETECT_PARALLEL_DEG,
   DETECT_PITCH_TOL,
   DETECT_SHALLOW_DEG,
   DETECT_SLACK,
+  DETECT_WIDTH,
   MIN_WALL_AREA,
+  SUPPORT_MARGIN,
 } from '../../src/geom/tolerances';
 import { triData } from '../../src/geom/triData';
 import type { Body, ModelData, TriMesh, Vec2, Vec3 } from '../../src/geom/types';
 import type { FoundMount } from '../../src/rpc/protocol';
 import type { OpContext } from '../../src/rpc/server';
 import type { Points } from '../../src/systems/lattice';
-import { SKADIS } from '../../src/systems/skadis';
+import { connectorOf, effectiveParams, GLOBAL_PARAMS } from '../../src/systems/registry';
+import { HOOK_PARAMS, hookProfile, seat, SKADIS, SKADIS_PARAMS, tabProfile } from '../../src/systems/skadis';
+import type { ConnectorDef } from '../../src/systems/types';
 import { createSession } from '../../src/workers/session';
 import {
   big,
@@ -47,6 +57,7 @@ import {
   facetedWithBall,
   gridCube,
   hookAlone,
+  hookAndRib,
   hookOnRoughWall,
   hooksApart,
   hooksDoubled,
@@ -75,6 +86,7 @@ import {
   quartered,
   refanned,
   reversed,
+  ribsAt,
   scaled,
   shells,
   slab,
@@ -224,6 +236,20 @@ const SURE_PAIR: Pick<FoundMount, 'tier' | 'confidence' | 'matched' | 'others'> 
 const round4 = (v: readonly number[] | null | undefined): number[] => (v ?? [NaN]).map((x) => Math.round(x * 1e4) / 1e4 + 0);
 /** Half a turn about Z. */
 const HALF_Z: M3 = [[-1, 0, 0], [0, -1, 0], [0, 0, 1]];
+
+// R1f3a: skadify's own hook and tab as drawn by hand (what `hookAndRib` draws by default), and two hooks `d` apart.
+const OWN_HOOK = { reach: 9.8, lip: 4.5, hang: 5 };
+const OWN_TAB = { h: 5.8, reach: 4.5 };
+const own = (): Partial<HookShape> => OWN_HOOK;
+const WIDE240: [Vec3, Vec3] = [[-120, -10, -30], [120, 10, 30]];
+const WIDE260: [Vec3, Vec3] = [[-130, -10, -60], [130, 10, 60]];
+/** An own hook drawn by hand about (x, z) of a plate 260 × 120 and an own tab 40 across from it, each as `shape` says. */
+const ownAt = (x: number, z: number, hook: Partial<HookShape> = {}, rib: { w?: number; h?: number; reach?: number } = {}, w = 4.6): TriMesh => {
+  const stem = hook.stem ?? 6.3;
+  return join(withLippedHooks([{ x0: x - w / 2, x1: x + w / 2, z0: z - stem / 2, stem, ...OWN_HOOK, ...hook }], 0, WIDE260), shells([pegBox(x + 40, z, { w: 4.1, ...OWN_TAB, ...rib })]));
+};
+const apartBy = (d: number, plate: readonly [Vec3, Vec3] | undefined = undefined, shape: (k: number) => Partial<HookShape> = () => ({})): TriMesh =>
+  withLippedHooks([-d / 2, d / 2].map((x, k) => ({ x0: x - 2.3, x1: x + 2.3, z0: 0, stem: 6.3, ...shape(k) })), 0, plate);
 
 describe('analysis/detectMount: the connectors a part already has (§8.1)', () => {
   it.each(FOUR)('1. four on the lattice: %s', async (_name, make, n, d, eps = 1e-3) => {
@@ -934,10 +960,13 @@ describe('analysis/detectMount: the connectors a part already has (§8.1)', () =
         expect(said(await find(model)), name).toEqual(SURE_4);
         continue;
       }
-      // At 4.0 the two hooks are in the lip band (lip 5.0) and the two plain tabs are in no band: a sure pair.
+      // At 4.0 the two hooks are in the lip band (lip 5.0) and the two plain tabs are their mates (step 5b): all four.
+      const tabs = pieces.filter((p) => !lipped.includes(p));
       expect(lipped.map(slotLike), name).toEqual([true, true]);
-      expect(pieces.filter((p) => !lipped.includes(p)).map(slotLike), name).toEqual([false, false]);
-      expect(said(await find(model)), name).toEqual({ tier: 'sure', confidence: 0.75, matched: 2, others: 2 });
+      expect(lipped.map(mateLike), name).toEqual([false, false]);
+      expect(tabs.map(slotLike), name).toEqual([false, false]);
+      expect(tabs.map(mateLike), name).toEqual([true, true]);
+      expect(said(await find(model)), name).toEqual(SURE_4);
     }
   });
 
@@ -1132,7 +1161,7 @@ describe('analysis/detectMount: the connectors a part already has (§8.1)', () =
     // changed its rules (filled from the scan as it was at R1b2): the tier, the matched count and the wall. Not here:
     // the two parts of 1 000 000 triangles the perf tests drop (`bigWithPegs(752)` is the same part, smaller), and
     // the three parts R1b3 made for its own browser tests, which are meant to be found (session.test 17), and the part
-    // R1f1 made for its journey, session.test 23.
+    // R1f1 made for its journey, session.test 23, and the part R1f3a made for its journey, session.test 28.
     type Was = null | [tier: FoundMount['tier'], matched: number, n: Vec3, d: number];
     const BACK_10 = (tier: FoundMount['tier'], matched: number): Was => [tier, matched, BACK, 10];
     const sheet = { positions: Float32Array.of(-1, 0, -0.5, 1, 0, -0.5, 0, 0, 0.5), indices: Uint32Array.of(0, 1, 2) };
@@ -1345,9 +1374,9 @@ describe('analysis/detectMount: the connectors a part already has (§8.1)', () =
     }
   });
 
-  it('32. a hook whose tab is under the plain band: found by the hook, the tab an other; with the tab in band the lattice answers [own]', async () => {
-    expect(said(await found(await withSkadisHookAndTab(0.1, 0.4)))).toEqual(HOOK(1, 1));
-    expect(said(await found(await withSkadisHookAndTab(0.05, 0.4)))).toEqual(HOOK(1, 1));
+  it('32. a hook whose tab is under the plain band: the tab is the hook’s mate and the two are a pair, as with the tab in band [own]', async () => {
+    expect(said(await found(await withSkadisHookAndTab(0.1, 0.4)))).toEqual(SURE_PAIR);
+    expect(said(await found(await withSkadisHookAndTab(0.05, 0.4)))).toEqual(SURE_PAIR);
     expect(said(await found(await withSkadisHookAndTab(0, 0.4)))).toEqual(SURE_PAIR);
     expect(said(await found(await withSkadisHookAndTab()))).toEqual(SURE_PAIR);
   });
@@ -1733,5 +1762,190 @@ describe('analysis/detectMount: the connectors a part already has (§8.1)', () =
     const answer = await find(model);
     expect(said(answer)).toEqual({ tier: 'maybe', confidence: 0.6, matched: 2, others: 0 });
     expect(answer?.surface.plane).toEqual({ n: [1, 0, 0], d: 50 });
+  });
+
+  it('42. skadify’s own tab under the plain band is its hook’s mate: counted with it, in every pose [own]', async () => {
+    for (const fitXy of [0.1, 0.05]) {
+      const mesh = await withSkadisHookAndTab(fitXy, 0.4);
+      const f = await found(mesh);
+      expect(said(f), String(fitXy)).toEqual(SURE_PAIR);
+      expect(round4(f?.surface.plane.n)).toEqual([0, -1, 0]);
+      expect(f?.surface.plane.d).toBeCloseTo(10, 3);
+      expect(round4(f?.down)).toEqual([0, 0, -1]);
+      for (const { name, R, t } of POSES) {
+        const g = await found(posed(mesh, R, t));
+        expect(said(g), name).toEqual(SURE_PAIR);
+        expect(round4(natural(R, g?.surface.plane.n as Vec3)), name).toEqual([0, -1, 0]);
+        expect(round4(natural(R, g?.down as Vec3)), name).toEqual([0, 0, -1]);
+      }
+    }
+    // [slotLike, mateLike, ownHook] of the hooked wall's two pieces: under the band the tab is a mate; in band it is slot-like, as it was.
+    const kinds = async (fitXy: number, margin: number) => {
+      const { model } = await loaded(await withSkadisHookAndTab(fitXy, margin));
+      const wall = (await scanWalls(model.mesh, included(model), NO_PACE)).find(({ wall }) => wall.n[1] < -0.99 && Math.abs(wall.d - 10) < 0.05);
+      return wall?.pieces.map((p) => [slotLike(p), mateLike(p), ownHook(p)]).sort();
+    };
+    expect(await kinds(0.1, 0.4)).toEqual([[false, true, false], [true, false, true]]);
+    expect(await kinds(0, 0)).toEqual([[true, false, false], [true, false, true]]);
+    for (const [fitXy, margin] of [[0.1, 0.4], [0.05, 0.4], [0, 0.4], [0, 0]] as const) expect(said(await found(await withSkadisHooks(fitXy, margin))), `${fitXy}`).toEqual(SURE_4);
+  });
+
+  it('43. a mate is a piece of the own tab’s shape beside a hook of the own hook’s shape, on its lattice [by hand]', async () => {
+    for (const w of [4.0, 4.1, 4.19]) expect(said(await found(hookAndRib({ w }))), String(w)).toEqual(SURE_PAIR);
+    // Within DETECT_OWN_TOL of each of the four numbers, and not past it.
+    for (const [rib, hook] of [[{ reach: 4.54 }, {}], [{ reach: 4.46 }, {}], [{ h: 5.84 }, {}], [{ h: 5.76 }, {}], [{}, { reach: 9.84 }], [{}, { reach: 9.76 }], [{}, { stem: 6.34 }], [{}, { stem: 6.26 }]] as const) expect(said(await found(hookAndRib(rib, hook))), JSON.stringify([rib, hook])).toEqual(SURE_PAIR);
+    for (const [rib, hook] of [[{ reach: 4.56 }, {}], [{ reach: 4.44 }, {}], [{ h: 5.86 }, {}], [{ h: 5.74 }, {}], [{}, { reach: 9.86 }], [{}, { reach: 9.74 }], [{}, { stem: 6.36 }], [{}, { stem: 6.24 }]] as const) expect(said(await found(hookAndRib(rib, hook))), JSON.stringify([rib, hook])).toEqual(HOOK(1, 1));
+    // Drawn exactly DETECT_OWN_TOL off one number a piece is own wherever on the wall it stands: the bound gives DETECT_SLACK.
+    for (const [x, z] of [[-20, 0], [33.1, -22.9]] as const) {
+      expect(said(await found(ownAt(x, z))), `${x}`).toEqual(SURE_PAIR);
+      for (const [hook, rib] of [[{ reach: 9.85 }, {}], [{ reach: 9.75 }, {}], [{ stem: 6.35 }, {}], [{ stem: 6.25 }, {}], [{}, { reach: 4.55 }], [{}, { reach: 4.45 }], [{}, { h: 5.85 }], [{}, { h: 5.75 }]] as const) expect(said(await found(ownAt(x, z, hook, rib))), JSON.stringify([x, hook, rib])).toEqual(SURE_PAIR);
+    }
+    // An own hook is slot-like: a lipped piece 9.8 deep on a section of 6.3 that is 5.2 wide is none, and takes no mate.
+    const hooked = async (w: number) => {
+      const { model } = await loaded(ownAt(-20, 0, {}, {}, w));
+      return (await wallAt(model, BACK, 10)).pieces.map((p) => [slotLike(p), mateLike(p), ownHook(p)]).sort();
+    };
+    expect(await hooked(5.0)).toEqual([[false, true, false], [true, false, true]]);
+    expect(await hooked(5.2)).toEqual([[false, false, false], [false, true, false]]);
+    expect(await found(ownAt(-20, 0, {}, {}, 5.2))).toBeNull();
+    // The width's low end, and past the plain band's high end (between the two the piece is slot-like, a pair as it
+    // was); a place off the lattice, a rib and a hook as others draw them, a lip on the mate.
+    expect(said(await found(hookAndRib({ w: 3.99 })))).toEqual(HOOK(1, 1));
+    for (const w of [4.96, 5.0]) expect(said(await found(hookAndRib({ w }))), String(w)).toEqual(HOOK(1, 1));
+    expect(said(await found(hookAndRib({ x: 13 })))).toEqual(HOOK(1, 1));
+    expect(said(await found(hookAndRib({ h: 12, reach: 10 })))).toEqual(HOOK(1, 1));
+    expect(said(await found(hookAndRib({ w: 4.0, h: 10, reach: 5 })))).toEqual(HOOK(1, 1));
+    expect(said(await found(hookAndRib({}, { reach: 10, lip: 4, hang: 8 })))).toEqual(HOOK(1, 1));
+    expect(said(await found(join(hooksApart([-20], own), lippedHook({ x0: 17.95, x1: 22.05, z0: 0.25, stem: 5.8, reach: 4.5, lip: 2, hang: 2 }))))).toEqual(HOOK(1, 1));
+    // The fixtures draw what is asked of them: `hookAndRib()` is an own hook and a mate 4.1 wide, and `ribsAt` with
+    // the own tab's shape draws mates, so the rows below are of mate-shaped pieces.
+    const drawn = async (mesh: TriMesh) => {
+      const { model } = await loaded(mesh);
+      return (await wallAt(model, BACK, 10)).pieces.map((p) => [slotLike(p), mateLike(p), ownHook(p), ...round4([p.measures?.width ?? NaN])]).sort();
+    };
+    expect(await drawn(hookAndRib())).toEqual([[false, true, false, 4.1], [true, false, true, 4.6]]);
+    expect(await drawn(ribsAt([[-20, 3, 4.1], [20, 3, 4.1]], OWN_TAB))).toEqual([[false, true, false, 4.1], [false, true, false, 4.1]]);
+    expect(await drawn(ribsAt([[-20, 3, 4.1], [20, 3, 4.1]]))).toEqual([[false, false, false, 4.1], [false, false, false, 4.1]]);
+    // No own hook: mates are nothing, alone or with plain pieces; plain pieces say what they said.
+    expect(await found(ribsAt([[-20, 3, 4.1], [20, 3, 4.1]], OWN_TAB))).toBeNull();
+    expect(await found(ribsAt([[-20, 3, 4.1], [20, 3, 4.1], [0, -17, 4.1], [40, -17, 4.1]], OWN_TAB))).toBeNull();
+    expect(await found(join(ribsAt([[-20, 3]]), shells([pegBox(20, 3, { w: 4.1, ...OWN_TAB })])))).toBeNull();
+    expect(said(await found(join(ribsAt([[-40, 3], [0, 3]]), shells([pegBox(40, 3, { w: 4.1, ...OWN_TAB })]))))).toEqual({ tier: 'maybe', confidence: 0.6, matched: 2, others: 1 });
+    expect(said(await found(join(ribsAt([[-40, 3], [0, 3], [-20, -17]]), shells([pegBox(40, 3, { w: 4.1, ...OWN_TAB })]))))).toEqual({ tier: 'sure', confidence: 0.8, matched: 3, others: 1 });
+    // On the plain band's low end a piece of the own tab's shape is slot-like and no mate: two of them are the pair they were.
+    expect(said(await found(ribsAt([[-20, 3, 4.2], [20, 3, 4.2]], OWN_TAB)))).toEqual({ tier: 'maybe', confidence: 0.6, matched: 2, others: 0 });
+    // A hook whose lip is under DETECT_LIP_STRONG is no own hook: it takes no mate (and is no hook by itself).
+    expect(await found(hookAndRib({}, { hang: 3.9 }))).toBeNull();
+    // Two mates and one own hook on two lattice directions: three. Beside a hook 10 deep they are two others.
+    const two = shells([pegBox(20, -16.85, { w: 4.1, ...OWN_TAB }), pegBox(-20, -16.85, { w: 4.1, ...OWN_TAB })]);
+    expect(said(await found(join(hooksApart([0], own), two)))).toEqual({ tier: 'sure', confidence: 0.8, matched: 3, others: 0 });
+    expect(said(await found(join(hooksApart([0]), two)))).toEqual(HOOK(1, 2));
+    // On a wall with an own hook, pieces of the own tab's shape off its lattice are nothing among themselves, on two
+    // lattice directions too; and beside a hook 10 deep on that wall, 40 across from it, such a piece is an other.
+    const off = (at: readonly (readonly [number, number])[]) => shells(at.map(([x, z]) => pegBox(x, z, { w: 4.1, ...OWN_TAB })));
+    expect(said(await found(join(hooksApart([-20], own), off([[7, 5], [47, 5], [27, 25]]))))).toEqual(HOOK(1, 3));
+    expect(said(await found(join(join(hooksApart([-20], own), lippedHook({ x0: 4.7, x1: 9.3, z0: 1.85, stem: 6.3 })), off([[47, 5]]))))).toEqual(HOOK(2, 1));
+  });
+
+  it('44. latticeFit: a mate is no anchor and fits only under an own hook, at the lattice’s offset as any seat does', async () => {
+    const S = (x: number, z: number, o: Partial<Seat> = {}): Seat => ({ axis: [1, 0], at: [x, z], lip: false, ...o });
+    const fit = async (seats: Seat[]) => (await latticeFit(seats, LATTICE, NO_PACE))?.members ?? null;
+    const hook: Partial<Seat> = { lip: true, own: true };
+    const mate: Partial<Seat> = { mate: true };
+    expect(await fit([S(0, 0, mate), S(40, 0, mate)])).toBeNull();
+    expect(await fit([S(0, 0), S(40, 0, mate)])).toBeNull();
+    expect(await fit([S(0, 0, { lip: true }), S(40, 0, mate)])).toBeNull();
+    expect(await fit([S(0, 0, hook), S(40, 0, mate)])).toEqual([0, 1]);
+    expect(await fit([S(40, 0, mate), S(0, 0, hook)])).toEqual([1, 0]);
+    expect(await fit([S(0, 0), S(40, 0), S(80, 0, mate)])).toEqual([0, 1]);
+    expect(await fit([S(0, 0), S(40, 0, hook), S(80, 0, mate)])).toEqual([1, 0, 2]);
+    // The pitch tolerance is the one it was, across and along, for a mate as for a second hook: nothing follows Spacing.
+    for (const o of [mate, hook, {}]) for (const [d, yes] of [[39.26, true], [39.24, false], [40.74, true], [40.76, false], [80.74, true], [80.76, false]] as const) {
+      expect(await fit([S(0, 0, hook), S(d, 0, o)]), `${d}`).toEqual(yes ? [0, 1] : null);
+      expect(await fit([S(0, 0, hook), S(-d, 0, o)]), `−${d}`).toEqual(yes ? [0, 1] : null);
+    }
+    expect(await fit([S(0, 0, hook), S(20, 20.74, mate)])).toEqual([0, 1]);
+    expect(await fit([S(0, 0, hook), S(20, 20.76, mate)])).toBeNull();
+    // One site counts once, the first seat on it in the input's order: a mate before a slot-like seat, too.
+    expect(await fit([S(0, 0, hook), S(40, 0, mate), S(40.3, 0)])).toEqual([0, 1]);
+    expect(await fit([S(0, 0, hook), S(40.3, 0), S(40, 0, mate)])).toEqual([0, 1]);
+  });
+
+  it('45. Spacing is not followed: skadify’s own shapes off the lattice by more than the pitch tolerance are what they were [by hand]', async () => {
+    // Two hooks of the own hook’s shape: a pair inside the tolerance, hooks alone past it, as hooks 10 deep are (test 33).
+    for (const [d, sure] of [[39.1, false], [39.3, true], [40.7, true], [40.8, false], [41.3, false]] as const) {
+      expect(said(await found(apartBy(d, undefined, own))), String(d)).toEqual(sure ? SURE_PAIR : HOOK(2));
+      expect(said(await found(apartBy(d))), String(d)).toEqual(sure ? SURE_PAIR : HOOK(2));
+    }
+    for (const d of [158.5, 162.4]) expect(said(await found(apartBy(d, WIDE240, own))), String(d)).toEqual(HOOK(2));
+    // A mate 40.7 across from its hook is its pair; 40.8 across it is an other, as Spacing +1.0 % leaves a tab 80 from its hook.
+    expect(said(await found(hookAndRib({ x: 20.7 })))).toEqual(SURE_PAIR);
+    expect(said(await found(hookAndRib({ x: 20.8 })))).toEqual(HOOK(1, 1));
+    expect(said(await found(hookAndRib({ x: 20.8, w: 4.6 })))).toEqual(HOOK(1, 1));
+  });
+
+  it('46. what the scan knows of skadify’s own pieces is the registry’s: the hook’s and the tab’s depth and section, the narrowest tab; and no screen sets what they are made of', () => {
+    const def = connectorOf(SKADIS, 'skadis.hook') as ConnectorDef;
+    const q = effectiveParams(SKADIS, def, {}).params;
+    const ys = (p: readonly (readonly [number, number])[]) => Math.max(...p.map(([y]) => y));
+    const zs = (p: readonly (readonly [number, number])[]) => Math.max(...p.map(([, z]) => z)) - Math.min(...p.map(([, z]) => z));
+    expect(DETECT_OWN_HOOK.depth).toBeCloseTo(def.rearDepth(q), 9);
+    expect(DETECT_OWN_HOOK.depth).toBeCloseTo(ys(hookProfile(q)), 9);
+    expect(DETECT_OWN_HOOK.neck).toBeCloseTo(seat(q).zT - seat(q).zSeat, 9);
+    expect(DETECT_OWN_TAB.depth).toBeCloseTo(ys(tabProfile(q)), 9);
+    expect(DETECT_OWN_TAB.neck).toBeCloseTo(zs(tabProfile(q)), 9);
+    // Adjust moves the width only: the four are the same at every fit it offers.
+    const four = (over: Record<string, number>): number[] => {
+      const f = effectiveParams(SKADIS, def, over).params;
+      return [ys(hookProfile(f)), seat(f).zT - seat(f).zSeat, ys(tabProfile(f)), zs(tabProfile(f))].map((x) => Math.round(x * 1e9) / 1e9);
+    };
+    for (const fitXy of [0.1, 0.05, -0.05, -0.1, -0.15]) expect(four({ fitXy }), String(fitXy)).toEqual([9.8, 6.3, 4.5, 5.8]);
+    expect(DETECT_OWN_TOL).toBe(0.05);
+    expect(DETECT_MATE_WIDTH[0]).toBe(DETECT_LIP_WIDTH[0]);
+    expect(DETECT_MATE_WIDTH[1]).toBe(DETECT_WIDTH[0]);
+    expect(Math.min(...fitSteps('skadis')) - SUPPORT_MARGIN).toBeCloseTo(DETECT_MATE_WIDTH[0], 9);
+    expect(Math.max(...fitSteps('skadis'))).toBeLessThanOrEqual(DETECT_WIDTH[1]);
+    // The four are made of five params and of no other the registry has: each of these at an end of its range moves one.
+    const made = [...GLOBAL_PARAMS, ...SKADIS_PARAMS, ...HOOK_PARAMS].filter((d) => [d.min, d.max].some((v) => four({ [d.key]: v }).join() !== '9.8,6.3,4.5,5.8')).map((d) => d.key).sort();
+    expect(made).toEqual(['boardT', 'clearT', 'lipT', 'neckH', 'tabClear']);
+    // And no screen sets one: no line of code under src/app, src/ui, src/pages or src/viewer names any of the five
+    // (comment lines aside). A screen that sets one makes own output the shape test does not take: this fails then,
+    // and DETECT_OWN_HOOK and DETECT_OWN_TAB have to follow the params before it may pass again.
+    const named = new RegExp(`\\b(${made.join('|')})\\b`);
+    const walked = ['app', 'ui', 'pages', 'viewer'].map((dir) => (readdirSync(new URL(`../../src/${dir}/`, import.meta.url), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).map((f) => `${dir}/${f}`));
+    // The walk found code in each of the four: one file or more a directory.
+    expect(walked.map((of) => of.length > 0)).toEqual([true, true, true, true]);
+    const files = walked.flat();
+    const naming = files.flatMap((f) => readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8').split('\n').filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line) && named.test(line)).map((line) => `${f}: ${line.trim()}`));
+    expect(naming).toEqual([]);
+  });
+
+  it('47. known limits of the mate, pinned as what the rule answers and not as what is wanted', async () => {
+    // A copy of the own shapes drawn by hand is taken for them, wherever on the lattice the tab stands: 40 straight above its hook, too.
+    expect(said(await found(hookAndRib({ x: -20, z: 43.15 })))).toEqual(SURE_PAIR);
+    // A barb under DETECT_LIP (2) is no lip: a piece of the own tab's size with a barb of 1 is a mate (with a barb of 2 it is none, test 43).
+    expect(said(await found(join(hooksApart([-20], own), lippedHook({ x0: 17.95, x1: 22.05, z0: 0.25, stem: 5.8, reach: 4.5, lip: 2, hang: 1 }))))).toEqual(SURE_PAIR);
+    // On a wall with an own hook its mates count toward DETECT_MAX_PIECES: 499 pegs and an own hook are fitted, with a rib that is no mate too; with one mate more the wall is not, and nothing is said.
+    const rib = shells([pegBox(30, 10, { w: 4.1, h: 12, reach: 4.5 })]);
+    const mate = shells([pegBox(30, 10, { w: 4.1, ...OWN_TAB })]);
+    const field = join(pegField(DETECT_MAX_PIECES - 1), lippedHook({ x0: 7.7, x1: 12.3, z0: 4, stem: 6.3, ...OWN_HOOK }));
+    expect(said(await found(join(field, rib)))).toEqual({ tier: 'sure', confidence: 0.9, matched: DETECT_MAX_PIECES - 1, others: 2 });
+    expect(await found(join(field, mate))).toBeNull();
+    // A wall with no own hook has no mates and is capped as it was: a hook 10 deep and the same piece, and the piece with no hook at all.
+    expect(said(await found(join(join(pegField(DETECT_MAX_PIECES - 1), lippedHook({ x0: 7.7, x1: 12.3, z0: 4, stem: 6.3 })), mate)))).toEqual({ tier: 'sure', confidence: 0.9, matched: DETECT_MAX_PIECES - 1, others: 2 });
+    expect(said(await found(join(pegField(DETECT_MAX_PIECES), mate)))).toEqual({ tier: 'sure', confidence: 0.9, matched: DETECT_MAX_PIECES, others: 1 });
+    // The cap stands before the hooks by themselves, too (test 41): an own hook with 499 pieces of the tab's shape off
+    // its lattice is the hedged hook it was, and with 500 its wall is over the cap and nothing is said.
+    const fins = (n: number) => join(withLippedHooks([{ x0: -102.3, x1: -97.7, z0: 46.85, stem: 6.3, ...OWN_HOOK }], 0, WIDE260), shells(Array.from({ length: n }, (_, k) => pegBox(-124 + 5 * (k % 50), -55 + 7 * Math.floor(k / 50), { w: 4.1, ...OWN_TAB }))));
+    expect(said(await found(fins(DETECT_MAX_PIECES - 1)))).toEqual(HOOK(1, DETECT_MAX_PIECES - 1));
+    expect(await found(fins(DETECT_MAX_PIECES))).toBeNull();
+    // A mate has no vote in the way down, but its count can decide which set is answered, and that set's lips say the
+    // way down or none. Two hooks 10 deep on one row; on another, 10 off their lattice, two own hooks whose lips are
+    // opposed: the first pair is answered, with its way down. With a mate beside the opposed pair their set is three
+    // and is answered, and its lips say no way down (as two opposed hooks alone say none: `hooksOpposed`).
+    const rows = (tab: boolean) => join(withLippedHooks([{ x0: -92.3, x1: -87.7, z0: 26.85, stem: 6.3 }, { x0: -52.3, x1: -47.7, z0: 26.85, stem: 6.3 }, { x0: -32.3, x1: -27.7, z0: -13.15, stem: 6.3, ...OWN_HOOK }, { x0: 7.7, x1: 12.3, z0: -13.15, stem: 6.3, ...OWN_HOOK, rise: true }], 0, WIDE260), shells(tab ? [pegBox(50, -10, { w: 4.1, ...OWN_TAB })] : []));
+    const [bare, mated] = [await found(rows(false)), await found(rows(true))];
+    expect([said(bare), round4(bare?.down)]).toEqual([{ tier: 'sure', confidence: 0.75, matched: 2, others: 2 }, [0, 0, -1]]);
+    expect([said(mated), mated?.down]).toEqual([{ tier: 'sure', confidence: 0.8, matched: 3, others: 2 }, null]);
   });
 });

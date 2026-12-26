@@ -1536,3 +1536,18 @@ export function hookOnRoughWall(): TriMesh {
   const hook = lippedHook({ x0: -2.3, x1: 2.3, z0: 0, stem: 6.3 });
   return join(join(withOldHooksRough(0.1, []), hook), shells([[[49.4, -6, 17.7], [60, 6, 22.3]], [[49.4, -6, -22.3], [60, 6, -17.7]]]));
 }
+
+/** [by hand] skadify's own hook and tab by their measures and nothing of `src/systems`: `hooksApart([-20])` with the
+ *  hook reaching 9.8 on its stem of 6.3 (lip 4.5 thick, hanging 5), unless `hook` says otherwise, and one plain piece
+ *  beside it: `w` (4.1) wide, `h` (5.8) long and reaching `reach` (4.5) about (`x`, `z`), (20, 3.15) unless given: one
+ *  lattice step across from the hook, level with its section. */
+export function hookAndRib(rib: { w?: number; x?: number; z?: number; h?: number; reach?: number } = {}, hook: Partial<HookShape> = {}): TriMesh {
+  const { w = 4.1, x = 20, z = 3.15, h = 5.8, reach = 4.5 } = rib;
+  return join(hooksApart([-20], () => ({ reach: 9.8, lip: 4.5, hang: 5, ...hook })), shells([pegBox(x, z, { w, h, reach })]));
+}
+
+/** [by hand] `slab` with plain pieces on its −Y face, each `w` (4.6) wide about (x, z), `shape.h` (12) long and
+ *  reaching `shape.reach` (10): no hook. */
+export function ribsAt(at: readonly (readonly [x: number, z: number, w?: number])[], shape: { h?: number; reach?: number } = {}): TriMesh {
+  return shells([SLAB_BOX, ...at.map(([x, z, w]) => pegBox(x, z, { ...shape, ...(w === undefined ? {} : { w }) }))]);
+}

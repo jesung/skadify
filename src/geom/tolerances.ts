@@ -305,6 +305,21 @@ export const DETECT_WIDTH: readonly [number, number] = [4.2, 4.95];
  *  the high end takes hooks drawn as wide as the slot (4.9927 measured on a third-party part, `hooksMeasuredWidths`;
  *  `hooksSlotWide` at 4.99, 5 and 5.05). 5.1 and 3.9 are not matched. */
 export const DETECT_LIP_WIDTH: readonly [number, number] = [4.0, 5.05];
+/** §8.1 step 5b: skadify's own Skadis hook and tab as the scan measures them (mm): how far each stands out of its
+ *  wall (`Piece.depth`) and its section's length (`Measures.neck`). The hook: boardT + clearT + lipT and neckH; the tab:
+ *  boardT less its 0.5 back and neckH less tabClear, at the registry's defaults, which no screen changes
+ *  (detectMount.test 46 pins the four to `hookProfile` and `tabProfile`, and fails if a screen names one of the five
+ *  params). Read 9.79999 to 9.80000, 6.29999 to 6.30001, 4.5 and 5.8 on every own file measured, in every pose. */
+export const DETECT_OWN_HOOK = { depth: 9.8, neck: 6.3 } as const;
+export const DETECT_OWN_TAB = { depth: 4.5, neck: 5.8 } as const;
+/** §8.1 step 5b: a piece is of skadify's own shape within this of both of its numbers (mm), a bound that gives
+ *  DETECT_SLACK as every bound of these bands does: a piece drawn 0.05 off is own wherever on the part it is drawn,
+ *  and a hook drawn 10 deep, or with a section of 6.2 or 6.4, is not. One step of the bands. */
+export const DETECT_OWN_TOL = 0.05;
+/** §8.1 step 5b, an own hook's mate: an own tab this wide (mm), under the plain band, counts at a lattice offset from
+ *  an own hook. The low end is the narrowest tab skadify builds, the narrowest hook's width (DETECT_LIP_WIDTH's low
+ *  end): on its side at Adjust's 4.4 the tab is built 4.0 wide, at 4.5 4.1. The high end is where the plain band begins. */
+export const DETECT_MATE_WIDTH: readonly [number, number] = [4.0, 4.2];
 /** §8.1, the lip band: under a lip of DETECT_LIP_STRONG or more the section may be this short (mm). Third-party hooks
  *  measured 4.0 and 4.75 (`hooksShortStem` at 4 and at 3.5); 3.4 is not matched. */
 export const DETECT_LIP_NECK = 3.5;
