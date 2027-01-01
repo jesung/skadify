@@ -277,15 +277,14 @@ test('untested: a word, Custom from Adjust, "Use …, untested" and "No board ne
   await shot(page, info, 'B4', 'adjust-multiboard');
 });
 
-// Beta in the interface (DESIGN §7.1; owner, 2026-12-25): what has not been printed and tried is tagged where it is
-// chosen, with a line that says what was printed. The tags are words: nothing they stand beside changes.
-const BETA_BOARD_T = 'Beta: only hooks for a 5 mm board have been printed and tried. Other thicknesses were checked on a computer model.';
-const BETA_SPACING = 'Beta: no part built with a Spacing has been printed and tried yet.';
-const BETA_HOOK_WIDTH = 'Beta: fit test pieces A, B and C have only been printed 4.6, 4.7 and 4.8 mm wide.';
+// Beta in the interface (DESIGN §7.1; owner, 2026-12-25 and 2027-01-01): what has not been printed and tried is tagged
+// where it is chosen, with the word alone: the pill or "(Beta)", and no line. Nothing a tag stands beside changes.
 /** The test id of the element just before `l` in its parent. */
 const before = (l: Locator): Promise<string | null> => l.evaluate((el) => el.previousElementSibling?.getAttribute('data-testid') ?? null);
+/** The test id of the last paragraph inside the fold `id`. */
+const lastLine = (page: Page, id: string): Promise<string | null> => page.getByTestId(id).evaluate((el) => [...el.querySelectorAll('p')].at(-1)?.getAttribute('data-testid') ?? null);
 
-test('Beta in the Fit drawer: both folds say (Beta) and hold their line; a pill stands beside Adjust and its line under the slider; on Multiboard only the Spacing fold @phone', async ({ page }, info) => {
+test('Beta in the Fit drawer: both folds say (Beta) and a pill stands beside Adjust, with no line anywhere; on Multiboard only the Spacing fold @phone', async ({ page }, info) => {
   test.setTimeout(120_000);
   const phone = info.project.name === 'phone';
   await openGuided(page);
@@ -301,8 +300,6 @@ test('Beta in the Fit drawer: both folds say (Beta) and hold their line; a pill 
   await expect(spacing).toHaveText('Hooks far apart don’t line up? (Beta)');
   expect(await page.getByTestId('board-t').evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
   expect(await page.getByTestId('spacing-fit').evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
-  await expect(page.getByTestId('beta-line-boardT')).toBeHidden();
-  await expect(page.getByTestId('beta-line-spacing')).toBeHidden();
   // No pill in a fold's title (it would be underlined with it).
   await expect(boardT.locator('.g-beta')).toHaveCount(0);
   await expect(spacing.locator('.g-beta')).toHaveCount(0);
@@ -315,43 +312,40 @@ test('Beta in the Fit drawer: both folds say (Beta) and hold their line; a pill 
   expect(await pill.evaluate((el) => [el.tagName, (el as HTMLElement).tabIndex, el.getAttribute('title'), el.getAttribute('role')])).toEqual(['SPAN', -1, null, null]);
   await expect(adjust).toHaveText('Adjust…');
   await expect(adjust).toHaveAccessibleName('Adjust…');
-  await expect(page.getByTestId('beta-line-hookWidth')).toHaveCount(0);
   await expectTargets(page, phone, [boardT, spacing, adjust]);
 
-  // Adjust opened: the line stands under the slider, whatever the width in use; the pill stays.
+  // Adjust opened: nothing stands under the slider but which way to go, when there is one; the pill stays.
   await adjust.click();
-  const widthLine = page.getByTestId('fit-adjust').getByTestId('beta-line-hookWidth');
-  await expect(widthLine).toHaveText(BETA_HOOK_WIDTH);
-  await expect(widthLine).toBeVisible();
+  await expect(page.getByTestId('fit-adjust-range')).toBeVisible();
+  await expect(page.getByTestId('fit-adjust')).not.toContainText(/Beta/);
   await expect(pill).toBeVisible();
   await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.6 mm');
-  // Each fold opened: its line is under its help line, and nothing else in the fold moved or changed.
+  // Each fold opened: its help line is its last line, and nothing else in the fold moved or changed.
   await spacing.click();
-  await expect(page.getByTestId('beta-line-spacing')).toHaveText(BETA_SPACING);
-  await expect(page.getByTestId('beta-line-spacing')).toBeVisible();
-  expect(await before(page.getByTestId('beta-line-spacing'))).toBe('spacing-help');
+  await expect(page.getByTestId('spacing-help')).toBeVisible();
+  expect(await lastLine(page, 'spacing-fit')).toBe('spacing-help');
   await expect(page.getByTestId('spacing-box')).toHaveValue('0');
   await expect(page.getByTestId('spacing-warning')).toHaveCount(0);
   await boardT.click();
-  await expect(page.getByTestId('beta-line-boardT')).toHaveText(BETA_BOARD_T);
-  await expect(page.getByTestId('beta-line-boardT')).toBeVisible();
-  expect(await before(page.getByTestId('beta-line-boardT'))).toBe('board-t-help');
+  await expect(page.getByTestId('board-t-help')).toBeVisible();
+  expect(await lastLine(page, 'board-t')).toBe('board-t-help');
   await expect(page.getByTestId('board-t-box')).toHaveValue('5');
   await expect(spacing).toHaveText('Hooks far apart don’t line up? (Beta)');
   await expect(boardT).toHaveText('Board thicker or thinner than usual? (Beta)');
-  // Every tag is text in the page, never a tooltip; the lines are paragraphs, read in order.
+  // With Adjust and both folds open: no Beta line anywhere in the page, and one pill in the panel, the one beside
+  // Adjust. The tag is text in the page, never a tooltip.
+  await expect(page.locator('[data-testid^="beta-line-"]')).toHaveCount(0);
+  await expect(panel.locator('.g-beta')).toHaveCount(1);
+  await expect(panel.locator('[data-testid^="beta-"]')).toHaveCount(1);
+  await expect(panel.locator('.g-beta')).toHaveAttribute('data-testid', 'beta-hookWidth');
   await expect(panel.locator('[data-testid^="beta-"][title]')).toHaveCount(0);
-  await expect(panel.locator('[data-testid^="beta-line-"][role]')).toHaveCount(0);
-  // With all three open: the three targets keep their size, every line is inside the screen, nothing scrolls sideways.
+  await expect(panel).not.toContainText(/Beta:/);
+  // The three targets keep their size, the pill is whole and inside the screen, nothing scrolls sideways.
   await expectTargets(page, phone, [boardT, spacing, adjust]);
   const width = page.viewportSize()?.width ?? 0;
-  for (const id of ['beta-line-hookWidth', 'beta-line-spacing', 'beta-line-boardT']) {
-    const line = page.getByTestId(id);
-    await line.scrollIntoViewIfNeeded();
-    const box = await line.boundingBox();
-    expect(box !== null && box.x >= 0 && box.x + box.width <= width, `${id} is inside the screen`).toBe(true);
-    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth), `${id} is whole`).toBe(true);
-  }
+  await pill.scrollIntoViewIfNeeded();
+  const box = await pill.boundingBox();
+  expect(box !== null && box.x >= 0 && box.x + box.width <= width, 'the pill is inside the screen').toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
   // A tag is words: nothing was built again for it, the fit is as it was, and nothing of it is stored.
   await expect(page.getByTestId('fit-value')).toHaveText('Normal · Chosen for you: the usual fit.');
@@ -365,41 +359,43 @@ test('Beta in the Fit drawer: both folds say (Beta) and hold their line; a pill 
   await expect(spacing).toHaveText('Slots far apart don’t line up? (Beta)');
   await expect(page.getByTestId('beta-hookWidth')).toHaveCount(0);
   await expect(page.getByTestId('board-t')).toHaveCount(0);
-  await expect(page.getByTestId('beta-line-boardT')).toHaveCount(0);
   await adjust.click();
   await expect(page.getByTestId('slot-fit-box')).toBeVisible();
-  await expect(page.getByTestId('beta-line-hookWidth')).toHaveCount(0);
-  await spacing.click();
-  await expect(page.getByTestId('beta-line-spacing')).toHaveText(BETA_SPACING);
+  // The fold is open, as it was left on Skadis: the board change does not close it (TODO.md, "Beta until the owner
+  // prints", Queued).
+  expect(await page.getByTestId('spacing-fit').evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
+  await expect(page.getByTestId('spacing-help')).toBeVisible();
+  expect(await lastLine(page, 'spacing-fit')).toBe('spacing-help');
   await expect(panel.locator('.g-beta')).toHaveCount(0);
+  await expect(panel.locator('[data-testid^="beta-"]')).toHaveCount(0);
   await expect(panel).not.toContainText(/hook/i);
   await expectTargets(page, phone, [spacing, adjust]);
 });
 
-test('/fit-test/: the Hook width line stands under the slider on Skadis only, and no pill is drawn @phone', async ({ page }) => {
+test('/fit-test/: no Beta word on the page, on Skadis after "None of them fit" or on a slot board @phone', async ({ page }) => {
+  /** Nothing of a tag: no element whose test id starts `beta-`, no pill, and the word nowhere in the page's own content. */
+  const untagged = async (): Promise<void> => {
+    await expect(page.locator('[data-testid^="beta-"]')).toHaveCount(0);
+    await expect(page.locator('.g-beta')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText(/\bBeta\b/);
+  };
   await page.goto('/fit-test/');
   await expect(page.getByTestId('fit-page-heading')).toHaveText('Fit test for your SKADIS board');
-  await expect(page.getByTestId('beta-line-hookWidth')).toHaveCount(0);
-  // None of them fit opens the slider: the line is under it, above which way to go.
+  await untagged();
+  // None of them fit opens the slider: under it, which way to go, and nothing else.
   await page.getByTestId('fit-test-none').click();
   const adjust = page.getByTestId('fit-adjust');
-  const line = adjust.getByTestId('beta-line-hookWidth');
-  await expect(line).toHaveText(BETA_HOOK_WIDTH);
-  await expect(line).toBeVisible();
-  expect(await before(adjust.getByTestId('fit-adjust-note'))).toBe('beta-line-hookWidth');
+  await expect(adjust.getByTestId('fit-adjust-range')).toBeVisible();
   await expect(adjust.getByTestId('fit-adjust-note')).toHaveText('All too tight? Move toward Loose. All rattle? Move toward Snug.');
-  // The page has the fit test's stylesheets only: the line is styled as its other notes, and no pill is drawn.
-  await expect(page.locator('.g-beta')).toHaveCount(0);
-  expect(await line.evaluate((el) => [getComputedStyle(el).fontSize, el.className])).toEqual(['12px', 'fit-note']);
-  const box = await line.boundingBox();
-  expect(box !== null && box.x >= 0 && box.x + box.width <= (page.viewportSize()?.width ?? 0), 'the line is inside the screen').toBe(true);
+  await expect(adjust.locator('p')).toHaveCount(1);
+  await untagged();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
   // The slider works as before: a value set with it is saved untested.
   await page.getByTestId('fit-adjust-range').focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByTestId('fit-adjusted')).toContainText('untested. Saved for your SKADIS board on this device.');
-  await expect(line).toHaveText(BETA_HOOK_WIDTH);
-  // A slot board: its slider has no such line.
+  await untagged();
+  // A slot board: the same.
   for (const board of ['Multiboard', 'openGrid']) {
     await page.getByTestId('fit-page-boards').getByText(board, { exact: true }).click();
     await expect(page.getByTestId('fit-page-heading')).toHaveText(`Fit test for your ${board} board`);
@@ -407,8 +403,7 @@ test('/fit-test/: the Hook width line stands under the slider on Skadis only, an
     await expect(page.getByTestId('fit-adjust')).toHaveCount(0);
     await page.getByTestId('fit-test-none').click();
     await expect(page.getByTestId('fit-adjust-range')).toBeVisible();
-    await expect(page.getByTestId('beta-line-hookWidth')).toHaveCount(0);
-    await expect(page.locator('.g-beta')).toHaveCount(0);
+    await untagged();
   }
 });
 

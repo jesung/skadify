@@ -11,7 +11,7 @@ import {
 } from '../../app/copy/hooks';
 import { changeSpacing } from '../../app/copy/spacing';
 import type { FactRow } from '../../app/layoutFacts';
-import { BetaLine, BetaTag } from '../Beta';
+import { BetaTag } from '../Beta';
 import { Mark } from '../Mark';
 import { LockNotes } from './LockNotes';
 
@@ -327,7 +327,6 @@ export function HooksCompare(props: CompareProps) {
         </div>
       )}
       <SpacingNote spacing={props.spacing} />
-      {view.columns.some((c) => c.beta) && <BetaLine id="apart" listed />}
       {!view.slots && (
         <p class="step-note" data-testid="compare-supports">
           {COMPARE_SUPPORTS}

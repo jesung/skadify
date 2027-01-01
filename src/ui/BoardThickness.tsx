@@ -13,7 +13,6 @@ import {
   boardTValueText,
 } from '../app/copy/boardThickness';
 import { betaSuffix } from '../app/copy/beta';
-import { BetaLine } from './Beta';
 import { BoardThicknessAsk } from './BoardThicknessAsk';
 
 /**
@@ -169,7 +168,6 @@ export function BoardThickness({ value, shown, onApply }: { value: number | null
       <p class="step-note" id="board-t-help" data-testid="board-t-help">
         {BOARD_T_HELP}
       </p>
-      <BetaLine id="boardT" />
       {asking !== null && (
         <BoardThicknessAsk
           mm={asking}

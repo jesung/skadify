@@ -1,33 +1,22 @@
-// Beta in the interface (DESIGN §7.1; owner, 2026-12-25): the one list of what has not been printed and tried
-// (app/copy/beta.ts), its words letter for letter, and that a deleted line takes its tag with it.
+// Beta in the interface (DESIGN §7.1; owner, 2026-12-25 and 2027-01-01): the one list of what has not been printed and
+// tried (app/copy/beta.ts), ids with no lines, and that a deleted id takes its tag with it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { BETA, BETA_APART_LISTED, BETA_WORD, betaLine, betaSuffix, type BetaId } from '../../src/app/copy/beta';
+import { renderToString } from 'preact-render-to-string';
+import { h } from 'preact';
+import { describe, expect, it, vi } from 'vitest';
+import { BETA, BETA_WORD, betaSuffix, isBeta, type BetaId } from '../../src/app/copy/beta';
 import { BOARD_BETA } from '../../src/app/copy/board';
-import { FIT_UNTESTED } from '../../src/app/copy/fitPanel';
 import { fitSteps } from '../../src/app/fit';
+import { BetaTag } from '../../src/ui/Beta';
 
 const src = fileURLToPath(new URL('../../src/', import.meta.url));
 const sources = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
 
-/**
- * The words as the owner is asked to approve them (PLAN.md's W3 to W8). `Partial`, as `BETA` is: a tag is removed by
- * deleting its line there and here, and `BetaId` keeps the id (TODO.md, "Beta until the owner prints").
- */
-const WORDS: Readonly<Partial<Record<BetaId, string>>> = {
-  boardT: 'Beta: only hooks for a 5 mm board have been printed and tried. Other thicknesses were checked on a computer model.',
-  spacing: 'Beta: no part built with a Spacing has been printed and tried yet.',
-  hookWidth: 'Beta: fit test pieces A, B and C have only been printed 4.6, 4.7 and 4.8 mm wide.',
-  apart: 'Beta: only two hooks 40 mm apart have been printed and tried. Here hooks or tabs are further apart than that.',
-  multiboard: 'Beta: Multiboard’s slot test pieces were printed once. No part has been hung on a board yet.',
-  opengrid: 'Beta: nothing has been printed for openGrid yet.',
-};
-/** The hook widths Adjust offers other than the three the `hookWidth` line names. */
-const REST = [4.4, 4.5, 4.9];
-const LISTED = 'Beta: only two hooks 40 mm apart have been printed and tried. In a layout marked Beta, hooks or tabs are further apart than that.';
+/** The tags as they stand. A tag is removed by deleting its id from `BETA` and from here (TODO.md, "Beta until the owner prints"). */
+const IDS: readonly BetaId[] = ['boardT', 'spacing', 'hookWidth', 'apart'];
 
 describe('app/copy/beta', () => {
   it('the pill’s word is the board cards’', () => {
@@ -35,54 +24,60 @@ describe('app/copy/beta', () => {
     expect(BETA_WORD).toBe(BOARD_BETA);
   });
 
-  it('exactly the six tags, each line letter for letter', () => {
-    expect(BETA).toEqual(WORDS);
-    expect(BETA_APART_LISTED).toBe(LISTED);
+  it('exactly the four tags, ids with no line', () => {
+    expect(BETA).toEqual(IDS);
+    expect(new Set(BETA).size).toBe(BETA.length);
   });
 
-  it('every line reads alone and keeps to what was printed: no weight, no print position, no "coupon" or "plate"', () => {
-    for (const line of [...Object.values(BETA), BETA_APART_LISTED]) {
-      expect(line).toMatch(/^Beta: /);
-      expect(line).not.toMatch(/coupon|plate|weight|load|strong|strength|on its side|upright|supports/i);
-      expect(line).not.toBe(FIT_UNTESTED);
-      expect(line).not.toContain(FIT_UNTESTED);
-    }
-  });
-
-  it('a deleted line takes its tag with it: no suffix, no line', () => {
-    for (const id of Object.keys(WORDS) as BetaId[]) {
+  it('a deleted id takes its tag with it: no suffix, no pill', () => {
+    for (const id of IDS) {
+      expect(isBeta(id)).toBe(true);
       expect(betaSuffix(id)).toBe(' (Beta)');
-      expect(betaLine(id)).toBe(WORDS[id]);
+      expect(renderToString(h(BetaTag, { id }))).toBe(`<span class="g-beta" data-testid="beta-${id}">Beta</span>`);
     }
-    // The table as it stands once `boardT` has been printed and its line deleted.
-    const { boardT: _gone, ...rest } = WORDS;
+    // The list as it stands once a 6 mm hook has been printed and `boardT` deleted.
+    const rest = IDS.filter((id) => id !== 'boardT');
+    expect(isBeta('boardT', rest)).toBe(false);
     expect(betaSuffix('boardT', rest)).toBe('');
-    expect(betaLine('boardT', rest)).toBeUndefined();
     expect(betaSuffix('spacing', rest)).toBe(' (Beta)');
   });
 
-  it('a board without a line has none: Skadis, an unknown id, and no name of Object’s own', () => {
-    for (const id of ['skadis', 'pegboard', '', 'toString', 'constructor', '__proto__']) expect(betaLine(id), id).toBeUndefined();
+  it('the pill draws nothing for an id that is not in the list', async () => {
+    // ui/Beta.tsx as it is, over a list from which `boardT` was deleted.
+    vi.resetModules();
+    vi.doMock('../../src/app/copy/beta', async () => {
+      const actual = await vi.importActual<typeof import('../../src/app/copy/beta')>('../../src/app/copy/beta');
+      const rest = actual.BETA.filter((id) => id !== 'boardT');
+      return { ...actual, BETA: rest, isBeta: (id: BetaId, list: readonly BetaId[] = rest) => actual.isBeta(id, list) };
+    });
+    try {
+      const { BetaTag: Tag } = await import('../../src/ui/Beta');
+      expect(renderToString(h(Tag, { id: 'boardT' }))).toBe('');
+      expect(renderToString(h('p', null, 'a', h(Tag, { id: 'boardT' })))).toBe('<p>a</p>');
+      expect(renderToString(h(Tag, { id: 'spacing' }))).toBe('<span class="g-beta" data-testid="beta-spacing">Beta</span>');
+    } finally {
+      vi.doUnmock('../../src/app/copy/beta');
+      vi.resetModules();
+    }
   });
 
-  it('the hook widths the line names are ones Adjust offers; the others are TODO.md’s row for this tag', () => {
-    const offered = [...fitSteps('skadis')].sort();
-    for (const w of [4.6, 4.7, 4.8]) {
-      expect(offered).toContain(w);
-      expect(WORDS.hookWidth).toContain(w.toFixed(1));
-    }
-    // What Adjust offers and the line does not name: the widths TODO.md's `hookWidth` row asks to be printed.
-    expect(offered.filter((w) => w < 4.6 || w > 4.8)).toEqual(REST);
+  it('while `hookWidth` is tagged, Adjust offers a hook width wider than was printed (4.8 mm)', () => {
+    // The fit test's pieces were printed 4.6, 4.7 and 4.8 mm wide; narrower goes in where 4.6 does (owner, 2027-01-01).
+    const wider = [...fitSteps('skadis')].filter((w) => w > 4.8 + 1e-9);
+    // The landing that ends the slider at 4.7 deletes `hookWidth` from `BETA` and from `IDS`, and this test with it
+    // (TODO.md, "Beta until the owner prints"): both assertions below fail once no wider width is offered.
+    expect(isBeta('hookWidth')).toBe(wider.length > 0);
+    expect(wider).toEqual([4.9]);
   });
 
   it('TODO.md’s removal recipe names every e2e file whose assertions name a tag', () => {
     const root = fileURLToPath(new URL('../../', import.meta.url));
     const recipe = readFileSync(join(root, 'TODO.md'), 'utf8')
       .split('\n')
-      .find((l) => l.startsWith('**Removing a tag is deleting its line'));
+      .find((l) => l.startsWith('**Removing a tag is deleting its id'));
     expect(recipe).toBeDefined();
     const naming = sources(join(root, 'e2e'))
-      .filter((f) => /beta-(line-)?[a-zA-Z]|\(Beta\)/.test(readFileSync(f, 'utf8')))
+      .filter((f) => /beta-[a-zA-Z]|\(Beta\)/.test(readFileSync(f, 'utf8')))
       .map((f) => f.slice(root.length).split('\\').join('/'))
       .sort();
     // The files as they stand; a new one that names a tag must join the recipe.

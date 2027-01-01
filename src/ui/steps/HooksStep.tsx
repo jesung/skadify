@@ -7,7 +7,7 @@ import { connectorOf, systemOf } from '../../systems/registry';
 import { comparison, kindOf, layoutName, pickedFacts, pickedSuggestion } from '../../app/compare';
 import { COMPARE_AGAIN, compareHelp, HOOKS_QUESTION, HOOKS_WAITING, hooksPrimary } from '../../app/copy/hooks';
 import type { FactRow } from '../../app/layoutFacts';
-import { BetaLine } from '../Beta';
+import { BetaTag } from '../Beta';
 import { Mark } from '../Mark';
 import { Panel } from '../Panel';
 import { FactsList, HooksCompare, LayoutWarnings, SpacingNote, useComparePreviews, type CompareSource } from './HooksCompare';
@@ -208,11 +208,12 @@ export function HooksStep({
   return panel(
     <div class="hooks-picked" data-testid="hooks-picked" data-kind={layoutKind} data-id={picked.id}>
       <h3 class="hooks-picked-name">
-        <span data-testid="hooks-picked-name">{edited?.name ?? layoutName(result, systemId, picked)}</span> · <Mark mark="you-chose" testId="hooks-picked-mark" />
+        <span data-testid="hooks-picked-name">{edited?.name ?? layoutName(result, systemId, picked)}</span>
+        {/* Beta (copy/beta.ts): outside the name, a written space before it, so the name reads as it did. */}
+        {apart && <> <BetaTag id="apart" /></>} · <Mark mark="you-chose" testId="hooks-picked-mark" />
       </h3>
       <FactsList rows={edited?.rows ? edited.rows(previews.get(picked.id)?.addedMm3) : pickedFacts(place, picked, previews.get(picked.id), spacing)} testId="hooks-picked-facts" />
       {lockLine !== null && <LockNotes line={lockLine} testId="hooks-picked-lock" />}
-      {apart && <BetaLine id="apart" />}
       <LayoutWarnings warnings={picked.warnings.map((w) => w.code)} testId="hooks-picked-warnings" />
       <SpacingNote spacing={spacing} />
       {edit}

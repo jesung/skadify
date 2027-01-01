@@ -28,7 +28,7 @@ export function Card({
   children,
 }: {
   title: string;
-  help?: string | null;
+  help?: ComponentChildren;
   /** Under the help line: what goes with it (the hooks card's lock-plug notes). */
   notes?: ComponentChildren;
   testId: string;

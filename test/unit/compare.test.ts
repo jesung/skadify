@@ -16,7 +16,8 @@ import { NO_PACE } from '../../src/geom/pace';
 import { distanceToEdge, summedArea } from '../../src/geom/raster';
 import type { Plane, TriMesh, Vec3 } from '../../src/geom/types';
 import { suggest, type SearchInput } from '../../src/placement/search';
-import { HOOK } from '../../src/systems/skadis';
+import { siteAt, type Points } from '../../src/systems/lattice';
+import { HOOK, SKADIS } from '../../src/systems/skadis';
 import type { Placement, SuggestResult, Suggestion } from '../../src/systems/types';
 import { binOnPlate, box, invertedT, slab } from '../fixtures/gen';
 
@@ -200,29 +201,51 @@ describe('app/compare: the columns', () => {
     expect(some.columns.filter((c) => c.unfit !== null).map((c) => c.beta)).toEqual([false, false]);
     expect(comparison({ ...wide, suggestions: kept.slice(0, 1) }, 'skadis', 'often', none).others.every((c) => !c.beta)).toBe(true);
     // A layout within what was printed is not tagged: the first layout cut down to its first hook, and to a pair
-    // 40 mm apart in one row.
+    // 80 mm apart in one row. A pair 120 mm apart is.
     const first = wide.suggestions[0] as Suggestion;
     const [i = 0, j = 0] = first.placement.items[0]?.site ?? [];
     const within = (sites: [number, number][]): Suggestion => ({ ...first, placement: { ...first.placement, items: sites.map((site) => ({ site, role: 'primary' as const })) } });
-    for (const s of [within([[i, j]]), within([[i, j], [i + 1, j]])]) {
+    for (const s of [within([[i, j]]), within([[i, j], [i + 2, j]])]) {
       expect(comparison({ ...wide, suggestions: [s] }, 'skadis', null, none).columns[0]).toMatchObject({ id: first.id, beta: false });
     }
-    expect(comparison({ ...wide, suggestions: [within([[i, j], [i + 2, j]])] }, 'skadis', null, none).columns[0]?.beta).toBe(true);
+    expect(comparison({ ...wide, suggestions: [within([[i, j], [i + 3, j]])] }, 'skadis', null, none).columns[0]?.beta).toBe(true);
   });
 
-  it('Beta on real parts: a 70 × 90 back has one tagged column among untagged ones; a 40 × 40 back, with its one-hook column, none', async () => {
-    const tagged = async (w: number, h: number): Promise<[string, boolean | 'greyed'][]> => {
+  it('Beta on real parts: 70 × 90 and 40 × 40 backs have no tagged column, a 200 × 160 back only tagged ones, a 90 × 170 back three and one not', async () => {
+    const spans = (s: Suggestion): [number, number] => {
+      const sites = s.placement.items.map((it) => siteAt(SKADIS.lattice as Points, s.placement.t, it.site));
+      const [xs, zs] = [sites.map((p) => p[0]), sites.map((p) => p[1])];
+      return [Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
+    };
+    const found = async (w: number, h: number) => {
       const result = await resultOf('skadis', await inputOf(await box(w, 20, h), BACK10));
       const view = comparison(result, 'skadis', 'unsure', none);
       for (const c of view.columns.filter((x) => x.index !== null)) expect(c.beta).toBe(beyondPrinted((result.suggestions[c.index as number] as Suggestion).placement));
-      return view.columns.map((c) => [c.kind, c.unfit !== null ? 'greyed' : c.beta]);
+      return { result, view, tagged: view.columns.map((c): [string, boolean | 'greyed'] => [c.kind, c.unfit !== null ? 'greyed' : c.beta]) };
     };
-    // Only the feet of "Hook and anti-swing foot" lie more than 40 mm from its top hooks.
-    expect(await tagged(70, 90)).toEqual([['balanced', false], ['hook-tab', true], ['top', false], ['all-rows', 'greyed']]);
-    const small = await resultOf('skadis', await inputOf(await box(40, 20, 40), BACK10));
-    expect(small.suggestions.find((s) => s.style === 'top')?.placement.items).toHaveLength(1);
-    expect(await tagged(40, 40)).toEqual([['balanced', false], ['hook-tab', false], ['top', false], ['all-rows', 'greyed']]);
-  });
+    // The feet of "Hook and anti-swing foot" lie 80 mm below its top hooks: within 100.
+    expect((await found(70, 90)).tagged).toEqual([['balanced', false], ['hook-tab', false], ['top', false], ['all-rows', 'greyed']]);
+    const small = await found(40, 40);
+    expect(small.result.suggestions.find((s) => s.style === 'top')?.placement.items).toHaveLength(1);
+    expect(small.tagged).toEqual([['balanced', false], ['hook-tab', false], ['top', false], ['all-rows', 'greyed']]);
+    // The 200 × 160 back: its top hooks are 160 mm apart in every layout.
+    expect((await found(200, 160)).tagged).toEqual([['balanced', true], ['hook-tab', true], ['all-rows', true], ['top', true]]);
+    // The mixed back, which the e2e tests of a tagged and an untagged column in one comparison stand on: all four
+    // built, three beyond 100 mm down, and "Top hooks only" with its two hooks 80 mm apart, the line itself.
+    const mixed = await found(90, 170);
+    expect(mixed.tagged).toEqual([['balanced', true], ['hook-tab', true], ['all-rows', true], ['top', false]]);
+    expect(mixed.view.others).toEqual([]);
+    // Style, hooks, tabs, mm across, mm down.
+    expect(mixed.result.suggestions.map((s) => [s.style, s.placement.items.filter((it) => it.role === 'primary').length, s.placement.items.filter((it) => it.role === 'secondary').length, ...spans(s)])).toEqual([
+      ['balanced', 4, 0, 80, 120],
+      ['hook-tab', 2, 2, 80, 160],
+      ['all-rows', 8, 0, 80, 120],
+      ['top', 2, 0, 80, 0],
+    ]);
+    // The same for every Use answer; after "It holds something light", "Top hooks only" comes first.
+    for (const use of [null, 'often', 'rarely'] as const) expect(comparison(mixed.result, 'skadis', use, none).columns.map((c) => [c.kind, c.beta])).toEqual(mixed.tagged);
+    expect(comparison(mixed.result, 'skadis', 'light', none).columns.map((c) => [c.kind, c.beta])).toEqual([['top', false], ['balanced', true], ['hook-tab', true], ['all-rows', true]]);
+  }, 60_000);
 
   it.each(['multiboard', 'opengrid'])('Beta: %s’s one column is never tagged', async (systemId) => {
     const result = await resultOf(systemId, await inputOf(await binOnPlate(), { n: [0, -1, 0], d: 4 }));

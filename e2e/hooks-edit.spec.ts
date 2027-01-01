@@ -6,7 +6,7 @@
 // part of the view); its primary answers Hooks, and skadify answers Fit and Print, so it leads to the download card.
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { LAYOUT_NAME } from '../src/app/copy/hooks.ts';
-import { binaryStl, binOnPlate, meshOf } from '../test/fixtures/gen.ts';
+import { binaryStl, binOnPlate, box, meshOf } from '../test/fixtures/gen.ts';
 import { answerUse, built, cardReady, dropTo, inDrawer, looksGood, openFit, openGuided, openHandPlacement, pickBoardCard, relaid, shot, viewerReady } from './helpers.ts';
 
 const LANDING = 'B3b';
@@ -190,8 +190,8 @@ test('pointing at a row of the list lights its hook in the view: the mouse over 
   const rows = page.locator('[data-testid^="hook-row-"]');
   expect(await rows.count()).toBeGreaterThan(1);
   const lit = page.locator('[data-testid="hole-mark"][data-pointed="1"]');
-  // The mouse rests where the link that opened the drawer was, which may be over a row of the list (it is, since the
-  // picked summary gained its Beta line): away from the list first.
+  // The mouse rests where the link that opened the drawer was, which may be over a row of the list (it depends on
+  // the height of the picked summary above the list): away from the list first.
   await page.getByTestId('question-hooks').hover();
   await expect(lit).toHaveCount(0);
   const siteOf = async (k: number): Promise<string> => (await rows.nth(k).getAttribute('data-site')) ?? '';
@@ -636,19 +636,23 @@ test('Multiboard: the same screen with slots and a backing plate, never a hook; 
   await built(page);
 });
 
-// Beta's `apart` (DESIGN §7.1): a hand-edited layout is judged as it stands, and the two places that say it of the layout
-// in use agree: the drawer's summary and the hooks card. The other arrangements' card carries no tag.
+// Beta's `apart` (DESIGN §7.1): a hand-edited layout is judged as it stands, and the two places that carry the pill of
+// the layout in use agree: the drawer's summary and the hooks card. The other arrangements' card carries no tag. Held on
+// a 200 × 160 box, whose "Top hooks only" has its outer hooks 160 mm apart: beyond the 80 mm that was printed.
 
-test('Beta after a hand edit to within what was printed: the planter’s two hooks 80 mm apart cut to one lose the tag in the summary and on the hooks card', async ({ page }) => {
+/** The box dropped, "It holds something light" answered (Top hooks only), and the hooks placed by hand opened from the other arrangements' card. */
+async function wideTopByHand(page: Page): Promise<{ alts: Locator; pressed: Locator }> {
   await openGuided(page);
   await viewerReady(page);
   await pickBoardCard(page);
-  await dropTo(page, 'planter');
+  await dropTo(page, { name: 'wide.stl', bytes: binaryStl(await box(200, 20, 160)) });
   await looksGood(page);
-  // "It holds something light": Top hooks only, two hooks 80 mm apart.
   await answerUse(page, 'light');
   await cardReady(page, 'g-hooks-good');
-  await expect(page.getByTestId('g-hooks').getByTestId('beta-line-apart')).toHaveCount(1);
+  // The hooks card of the layout as picked: the pill at the end of its help line.
+  const help = page.getByTestId('g-hooks').locator('.g-help');
+  await expect(help.getByTestId('beta-apart')).toHaveCount(1);
+  expect(await help.evaluate((el) => el.textContent)).toBe('Top hooks only: quickest to hang and take off, but it can swing. Beta');
   await page.getByTestId('g-hooks-no').click();
   const alts = page.getByTestId('g-alts');
   const pressed = alts.locator('.g-alt[aria-pressed="true"]');
@@ -656,55 +660,80 @@ test('Beta after a hand edit to within what was printed: the planter’s two hoo
   await expect(alts.locator('[data-testid^="beta-"]')).toHaveCount(0);
   await page.getByTestId('g-manual').click();
   await inDrawer(page, 'hooks');
-  await expect(page.getByTestId('hooks-picked').getByTestId('beta-line-apart')).toHaveCount(1);
-  await expect(rows(page)).toHaveCount(2);
-  await rows(page).first().locator('[data-testid^="hook-remove-"]').click();
-  await expect(rows(page)).toHaveCount(1);
-  await settled(page);
+  const summary = page.getByTestId('hooks-picked');
+  await expect(summary.getByTestId('beta-apart')).toHaveCount(1);
+  expect(await summary.locator('h3.hooks-picked-name').evaluate((el) => el.textContent)).toBe('Top hooks only Beta · You chose');
+  return { alts, pressed };
+}
+
+/** Its hooks removed from the list, one at a time, until one is left: how many were removed. */
+async function cutToOne(page: Page): Promise<number> {
+  const had = await rows(page).count();
+  expect(had, 'more than one hook to start with').toBeGreaterThan(1);
+  for (let left = had; left > 1; left--) {
+    await rows(page).first().locator('[data-testid^="hook-remove-"]').click();
+    await expect(rows(page)).toHaveCount(left - 1);
+    await settled(page);
+  }
+  return had - 1;
+}
+
+test('Beta after a hand edit to within what was printed: the wide box’s "Top hooks only" cut to one hook loses the pill in the summary and on the hooks card', async ({ page }) => {
+  const { alts, pressed } = await wideTopByHand(page);
+  await cutToOne(page);
+  const summary = page.getByTestId('hooks-picked');
   await expect(page.getByTestId('hooks-picked-name')).toHaveText('Top hooks only, edited');
-  await expect(page.getByTestId('hooks-picked').locator('[data-testid^="beta-"]')).toHaveCount(0);
-  // The drawer closed: the other arrangements' card, as it was, and the hooks card behind it without the line.
+  await expect(summary.locator('[data-testid^="beta-"]')).toHaveCount(0);
+  await expect(summary.locator('.g-beta')).toHaveCount(0);
+  expect(await summary.locator('h3.hooks-picked-name').evaluate((el) => el.textContent)).toBe('Top hooks only, edited · You chose');
+  // The drawer closed: the other arrangements' card, as it was, and the hooks card behind it without the pill.
   await page.getByTestId('g-drawer-close').click();
   await expect(alts).toBeVisible();
   await expect(pressed.locator('.g-alt-name')).toHaveText('Top hooks only');
   await expect(pressed).toHaveAccessibleName(/^Top hooks only\s*skadify’s pick$/);
   await expect(alts.locator('[data-testid^="beta-"]')).toHaveCount(0);
   await page.getByTestId('g-back').click();
-  await expect(page.getByTestId('g-hooks')).toBeVisible();
-  await expect(page.getByTestId('g-hooks').locator('[data-testid^="beta-"]')).toHaveCount(0);
+  const card = page.getByTestId('g-hooks');
+  await expect(card).toBeVisible();
+  await expect(card.locator('[data-testid^="beta-"]')).toHaveCount(0);
+  await expect(card.locator('.g-beta')).toHaveCount(0);
+  await expect(card.locator('.g-help')).toHaveText('Top hooks only: quickest to hang and take off, but it can swing.');
 });
 
-test('Beta after a hand edit beyond what was printed: a hook added 60 mm below the headphone hanger’s two brings the tag to the summary and the hooks card', async ({ page }, info) => {
-  await openGuided(page);
-  await viewerReady(page);
-  await pickBoardCard(page);
-  await dropTo(page, 'headphone-hanger');
-  await looksGood(page);
-  // "It holds something light": Top hooks only, two hooks 40 mm apart, as far apart as was printed.
-  await answerUse(page, 'light');
-  await cardReady(page, 'g-hooks-good');
-  await expect(page.getByTestId('g-hooks').locator('[data-testid^="beta-"]')).toHaveCount(0);
-  await page.getByTestId('g-hooks-no').click();
-  const alts = page.getByTestId('g-alts');
-  const pressed = alts.locator('.g-alt[aria-pressed="true"]');
-  await expect(pressed.locator('.g-alt-name')).toHaveText('Top hooks only');
-  await expect(alts.locator('[data-testid^="beta-"]')).toHaveCount(0);
-  await page.getByTestId('g-manual').click();
-  await inDrawer(page, 'hooks');
-  await expect(page.getByTestId('hooks-picked').locator('[data-testid^="beta-"]')).toHaveCount(0);
-  // A hole three rows (60 mm) below the two hooks.
-  const [top = ''] = await sitesOf(page);
-  const row = Number(top.split(',')[1]);
-  const below = (await freeByCentre(page)).filter((site) => Number(site.split(',')[1]) === row - 3);
-  expect(below.length, 'a free hole 60 mm below the hooks').toBeGreaterThan(0);
-  await tapMark(page, info, markAt(page, below[0] as string));
-  await expect(rows(page)).toHaveCount(3);
+test('Beta after a hand edit beyond what was printed: a hook added by hand 160 mm from the one left brings the pill to the summary and the hooks card', async ({ page }, info) => {
+  const { alts, pressed } = await wideTopByHand(page);
+  // Its hooks stand in one row, the outer two 4 holes of the row (160 mm) apart. All but the first are removed by hand.
+  const col = (site: string): number => Number(site.split(',')[0]);
+  const picked = (await sitesOf(page)).sort((a, b) => col(a) - col(b));
+  const [left = '', far = ''] = [picked[0], picked.at(-1)];
+  expect(picked.length, 'more than one hook to start with').toBeGreaterThan(1);
+  expect([col(far) - col(left), far.split(',')[1]], 'the outer hooks are 160 mm apart in one row').toEqual([4, left.split(',')[1]]);
+  for (const [k, site] of picked.slice(1).entries()) {
+    await rowAt(page, site).locator('[data-testid^="hook-remove-"]').click();
+    await expect(rows(page)).toHaveCount(picked.length - 1 - k);
+    await settled(page);
+  }
+  expect(await sitesOf(page)).toEqual([left]);
+  const summary = page.getByTestId('hooks-picked');
+  await expect(summary.locator('[data-testid^="beta-"]')).toHaveCount(0);
+  // A hook added by hand at the far hole: two hooks 160 mm apart, beyond the 80 mm across.
+  await expect(markAt(page, far)).toHaveAttribute('data-kind', 'free');
+  await tapMark(page, info, markAt(page, far));
+  await expect(rows(page)).toHaveCount(2);
   await settled(page);
-  await expect(page.getByTestId('hooks-picked').getByTestId('beta-line-apart')).toHaveCount(1);
+  // An edit, not the layout as picked: the name says so, and the pill stands after it.
+  await expect(page.getByTestId('hooks-picked-name')).toHaveText('Top hooks only, edited');
+  await expect(summary.getByTestId('beta-apart')).toHaveCount(1);
+  expect(await summary.locator('h3.hooks-picked-name').evaluate((el) => el.textContent)).toBe('Top hooks only, edited Beta · You chose');
+  await expect(page.locator('[data-testid^="beta-line-"]')).toHaveCount(0);
   await page.getByTestId('g-drawer-close').click();
   await expect(alts).toBeVisible();
   await expect(pressed.locator('.g-alt-name')).toHaveText('Top hooks only');
   await expect(alts.locator('[data-testid^="beta-"]')).toHaveCount(0);
   await page.getByTestId('g-back').click();
-  await expect(page.getByTestId('g-hooks').getByTestId('beta-line-apart')).toHaveCount(1);
+  const card = page.getByTestId('g-hooks');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.g-help').getByTestId('beta-apart')).toHaveCount(1);
+  await expect(card.locator('[data-testid^="beta-"]')).toHaveCount(1);
+  expect(await card.locator('.g-help').evaluate((el) => el.textContent)).toBe('Top hooks only: quickest to hang and take off, but it can swing. Beta');
 });

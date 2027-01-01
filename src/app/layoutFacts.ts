@@ -55,21 +55,22 @@ export function steadinessOf(placement: Placement): Steadiness {
 }
 
 /**
- * The most two connectors of one printed and tried piece were apart, mm (DESIGN §13, "Beta tags"): test piece G, two
- * hooks 40 mm apart in one column, and the fit test's pieces, a hook and a tab 40 mm below it. Nothing was printed
- * with two connectors apart across a row: across takes the column's 40 mm. One number an axis, so a print that goes on
- * raises its own (TODO.md, "Beta until the owner prints").
+ * The most the hooks of one printed and tried part were apart, mm (DESIGN §13, "Beta tags"; owner, 2027-01-01): the
+ * wall planter sample and the tray, each printed upright with "Top and bottom hooks" and hung on a board. The planter's
+ * four hooks are 80 mm apart across and 100 mm down, the tray's 80 across and 20 down. One number an axis, so a print
+ * that goes on raises its own (TODO.md, "Beta until the owner prints").
  */
-export const PRINTED_ACROSS = 40;
-export const PRINTED_DOWN = 40;
+export const PRINTED_ACROSS = 80;
+export const PRINTED_DOWN = 100;
 
 /**
  * A Skadis layout whose hooks or tabs are further apart than anything printed and tried (copy/beta.ts's `apart`):
  * over every item at its site on the board, hooks and tabs alike, the span across or the span down is more than was
- * printed. Each axis alone: a block of four, 40 mm across and 40 mm down, is not tagged though its corners are 56.6 mm
- * apart (TODO.md, "Beta until the owner prints"). The sites are the board's, not the built ones: Fit's Spacing does not
- * change the answer, and `placement.params` is not read. False for a backing plate (`isSlots`: every placement a slot
- * board gets) and for a system without a point lattice. It does not throw, whatever the system and however many items.
+ * printed. Each axis alone: a block of four, 80 mm across and 100 mm down, is not tagged though two of its hooks are
+ * 116.6 mm apart (TODO.md, "Beta until the owner prints"). The sites are the board's, not the built ones: Fit's
+ * Spacing does not change the answer, and `placement.params` is not read. False for a backing plate (`isSlots`: every
+ * placement a slot board gets) and for a system without a point lattice. It does not throw, whatever the system and
+ * however many items.
  * `across` and `down` are what was printed on each axis; they are arguments so that a test can hold which axis each
  * number governs while the two are equal. The app passes neither.
  */

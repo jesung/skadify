@@ -13,9 +13,8 @@ import { layoutName, pickedSuggestion } from '../app/layoutPick';
 import type { AppState, Use } from '../app/store';
 import { BUILD_FAILURE, EXPORT_FAILED_SHORT, EXPORT_FORMAT_LABEL, NO_LAYOUT, WEIGHT_UNTESTED } from '../app/strings';
 import { USE_ANSWER, USE_QUESTION } from '../app/copy/use';
-import { betaLine } from '../app/copy/beta';
 import * as G from '../app/copy/guidedLater';
-import { BetaLine } from './Beta';
+import { BetaTag } from './Beta';
 import { BoardThicknessAgain } from './BoardThicknessAgain';
 import { DeviceNote } from './DeviceNote';
 import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
@@ -167,21 +166,30 @@ export function GuidedLater({
       // The drawer's summary reads the same (ui/steps/steps.tsx), so the two cannot differ.
       const lockLine = use === 'often' ? lockLineNow(state, state.phase === 'ready' ? editView(state) : null) : null;
       const thickHere = thickNote();
-      // Beta (copy/beta.ts): on a slot board the board's own line; on Skadis the line of a layout, as it stands, whose
-      // hooks or tabs are further apart than was printed. The drawer's summary reads the same `apartNow`.
-      const betaId = slots ? state.choice.system : apartNow(state) ? 'apart' : null;
-      const betaHere = betaId !== null && betaLine(betaId) !== undefined ? betaId : null;
+      const line = G.hooksLine(layoutName(place.result, state.choice.system, picked), autoReason(picked, use));
+      // Beta (copy/beta.ts): the pill of a Skadis layout, as it stands, whose hooks or tabs are further apart than was
+      // printed, after the help line's last word with a written space between. Nothing on a slot board: its board card
+      // carries the tag. The drawer's summary reads the same `apartNow`.
+      const tagged = !slots && apartNow(state);
       body = (
         <Card
           title={G.hooksTitle(slots)}
-          help={attention ?? G.hooksLine(layoutName(place.result, state.choice.system, picked), autoReason(picked, use))}
+          help={
+            attention ??
+            (tagged ? (
+              <>
+                {line} <BetaTag id="apart" />
+              </>
+            ) : (
+              line
+            ))
+          }
           attention={attention !== null}
           notes={
-            (lockLine !== null || thickHere !== null || betaHere !== null) && (
+            (lockLine !== null || thickHere !== null) && (
               <>
                 {lockLine !== null && <LockNotes line={lockLine} testId="g-hooks-lock" />}
                 {thickHere}
-                {betaHere !== null && <BetaLine id={betaHere} />}
               </>
             )
           }

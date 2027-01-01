@@ -145,7 +145,7 @@ function checkOf(placement: Placement, bad: { item: number; reason: ItemReason; 
 const SIDE = { plane: { n: [0, -1, 0], d: 0 } } as never;
 
 /** A model analysed and confirmed, its layouts found, layout `pick` picked and built. */
-async function picked(pick = 1): Promise<{ store: Store; client: FakeClient; controller: Controller }> {
+async function picked(pick = 1, found: SuggestResult = result()): Promise<{ store: Store; client: FakeClient; controller: Controller }> {
   const initial: AppState = {
     ...initialState,
     phase: 'ready',
@@ -163,7 +163,7 @@ async function picked(pick = 1): Promise<{ store: Store; client: FakeClient; con
   const controller = new Controller(store, () => client, () => {});
   const done = controller.retry();
   await flush();
-  client.last('place.suggest').resolve(result());
+  client.last('place.suggest').resolve(found);
   await flush();
   client.last('build.preview').resolve(preview(1));
   await done;
@@ -680,30 +680,39 @@ describe('app/controller: hook edits (B3b)', () => {
   });
 
   it('apartNow (the Beta tag `apart`): the picked layout as it stands, a hand edit included; false while the comparison is open', async () => {
-    // Top hooks only: two hooks 40 mm apart in one row, as far apart as was printed.
+    // Top hooks only: two hooks 40 mm apart in one row, within what was printed (80 mm across, 100 mm down).
     const top = await picked(0);
     expect(apartNow(top.store.get())).toBe(false);
-    // A hook added 80 mm from the first brings the tag at once, before its check answers; undone, it goes.
-    void hookEditorOf(top.controller).addHook([1, 2]);
+    // A hook added 120 mm from the first brings the tag at once, before its check answers; undone, it goes.
+    void hookEditorOf(top.controller).addHook([2, 2]);
     expect(editGround(top.store.get())?.edited).toBe(true);
     expect(apartNow(top.store.get())).toBe(true);
     await derived(top.client);
     expect(apartNow(top.store.get())).toBe(true);
     void hookEditorOf(top.controller).undoHooks();
     expect(apartNow(top.store.get())).toBe(false);
-    // Top and bottom hooks: rows 80 mm apart. With its lower hooks removed by hand, it is within what was printed.
+    // Top and bottom hooks: 80 mm across, rows 80 mm apart, within the 100 mm down. A hook added two rows lower and
+    // inside the width (site [1, -4] stands straight under the lower row's left hook) makes it 120 mm down and still 80 mm across: beyond on
+    // the down axis alone. Undone, it is within again.
     const both = await picked(1);
-    expect(apartNow(both.store.get())).toBe(true);
-    void hookEditorOf(both.controller).removeHook([0, -2]);
-    await derived(both.client);
-    void hookEditorOf(both.controller).removeHook([1, -2]);
     expect(apartNow(both.store.get())).toBe(false);
+    void hookEditorOf(both.controller).addHook([1, -4]);
+    expect(apartNow(both.store.get())).toBe(true);
     void hookEditorOf(both.controller).undoHooks();
-    expect(apartNow(both.store.get())).toBe(true);
-    // The comparison open: no layout stands picked.
-    both.controller.compareAgain();
-    expect(editGround(both.store.get())).toBeNull();
     expect(apartNow(both.store.get())).toBe(false);
+    // A layout that starts beyond, as the 200 × 160 box's does: its two top hooks are 160 mm apart.
+    const far: SuggestResult = { ...result(), suggestions: [suggestion(0, [[-3, 2], [1, 2]], 'top'), ...result().suggestions.slice(1)] };
+    const wide = await picked(0, far);
+    expect(apartNow(wide.store.get())).toBe(true);
+    // Cut to one hook by hand it is within what was printed; the hook put back, it is beyond again.
+    void hookEditorOf(wide.controller).removeHook([1, 2]);
+    expect(apartNow(wide.store.get())).toBe(false);
+    void hookEditorOf(wide.controller).undoHooks();
+    expect(apartNow(wide.store.get())).toBe(true);
+    // The comparison open: no layout stands picked.
+    wide.controller.compareAgain();
+    expect(editGround(wide.store.get())).toBeNull();
+    expect(apartNow(wide.store.get())).toBe(false);
   });
 
   it('lockLineNow (GF14): the line of the layout as it stands; while its check has not answered, the picked one; none without room', async () => {
