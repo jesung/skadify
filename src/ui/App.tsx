@@ -4,7 +4,7 @@ import './styles/base.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Controller } from '../app/controller';
 import { describeError } from '../app/errors';
-import { createStore, type AppState } from '../app/store';
+import { createStore, hasList, type AppState } from '../app/store';
 import { flowView, reconcile, slotBoard } from '../app/flow';
 import { sizeAsked } from '../app/sizeRule';
 import { boardMemo } from '../app/board';
@@ -309,7 +309,7 @@ export function App() {
   return (
     <>
       {header}
-      <GuidedSteps view={view} hasModel={model !== null} onOpen={(id) => controller.openStep(id)} />
+      <GuidedSteps view={view} hasModel={model !== null} onOpen={(id) => (id === 'hangs' && model && hasList(model) ? controller.openStep('model', id) : controller.openStep(id))} />
       <main class="workspace guided" data-shown={shown} data-model={model ? '1' : '0'} data-drawer={drawer ?? undefined}>
         <section class="stage" data-testid="stage" aria-label="3D view">
           <ViewerHost

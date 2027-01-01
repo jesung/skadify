@@ -103,6 +103,52 @@ describe('app/guided', () => {
     expect(auto(seated)).toBeNull();
   });
 
+  it('a sentence in notes holds Model, whatever wrote it; triangles only turned do not (as before owner decision 83, whose sentences session.test.ts holds)', () => {
+    const read = with_(answered(initialState, 'board'), { phase: 'ready', model });
+    // The worker's sentence for a hole filled or a triangle left out is in `notes` (io/notes sayRepairs).
+    const repaired = with_(read, { model: { ...model, notes: ['A hole in the model’s surface was filled.'], report: { flipped: 0, holesFilled: 1 } } as unknown as ModelData });
+    expect(guidedDrawer(repaired, flowView(repaired), flags)).toBe('model');
+    expect(auto(repaired)).toBeNull();
+    const turned = with_(read, { model: { ...model, report: { flipped: 12, holesFilled: 0 } } as unknown as ModelData });
+    expect(guidedDrawer(turned, flowView(turned), flags)).toBeNull();
+    expect(auto(turned)).toEqual({ do: 'model' });
+  });
+
+  it('Model opened again: the drop card without a step to go on to, its panel with one (owner decision 84)', () => {
+    const done = answered(with_(initialState, { phase: 'ready', model: { ...model, notes: ['x'] }, back: back({ confirmed: true }), up, mount }), 'board', 'model', 'side');
+    const reopened = (returnTo: AppState['flow']['returnTo'], s: AppState = done): AppState => with_(s, { flow: { ...s.flow, open: 'model', returnTo } });
+    // Back, "Choose another file", "Hang another part".
+    expect(guidedDrawer(reopened(null), flowView(reopened(null)), flags)).toBeNull();
+    expect(screen(reopened(null))).toBe('drop');
+    // "Your part" in the step names.
+    expect(guidedDrawer(reopened('hangs'), flowView(reopened('hangs')), flags)).toBe('model');
+    expect(screen(reopened('hangs'))).toBe('drawer');
+    expect(auto(reopened('hangs'))).toBeNull();
+    // The same for a file no banner holds (triangles only turned, a unit the user chose).
+    const plain = with_(done, { model });
+    expect(guidedDrawer(reopened('hangs', plain), flowView(reopened('hangs', plain)), flags)).toBe('model');
+    expect(guidedDrawer(reopened(null, plain), flowView(reopened(null, plain)), flags)).toBeNull();
+    // Not while a file is read.
+    const reading = with_(reopened('hangs'), { phase: 'loading' });
+    expect(guidedDrawer(reading, flowView(reading), flags)).toBeNull();
+    expect(screen(reading)).toBe('reading');
+  });
+
+  it('a unit change in the panel opened again makes Model the step to answer: nothing answers it while the panel is open', () => {
+    // No banner, Model unanswered (its answer went with the mesh), the step still open.
+    const changed = with_(answered(with_(initialState, { phase: 'ready', model }), 'board'), {});
+    const open = with_(changed, { flow: { ...changed.flow, open: 'model', returnTo: 'hangs' } });
+    expect(flowView(open)).toMatchObject({ active: 'model', shown: 'model' });
+    expect(guidedDrawer(open, flowView(open), flags)).toBe('model');
+    expect(auto(open)).toBeNull();
+    // The drop card's Model (no step to go on to) is the user's too: nothing answers it from under "Keep the part I have".
+    const drop = with_(changed, { flow: { ...changed.flow, open: 'model', returnTo: null } });
+    expect(screen(drop)).toBe('drop');
+    expect(auto(drop)).toBeNull();
+    // With no step open, skadify answers Model as for any file.
+    expect(auto(changed)).toEqual({ do: 'model' });
+  });
+
   it('an analysis that stopped, with nothing under way, offers to try again; one under way waits', () => {
     const base = answered(with_(initialState, { phase: 'ready', model }), 'board', 'model');
     expect(screen(base)).toBe('stopped');

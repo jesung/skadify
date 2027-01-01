@@ -207,6 +207,15 @@ function say(note: ImportNote): string | null {
   return `This file uses glTF features skadify does not read: ${quotedNames(note)}. The part may differ from what other programs show.`;
 }
 
+/** The repairs that change the part's shape (holes filled, triangles left out), as sentences: first in the list. */
+export function sayRepairs(r: { holesFilled: number; degenerate: number; duplicate: number }): string[] {
+  const out: string[] = [];
+  if (r.holesFilled > 0) out.push(counted(r.holesFilled, 'A hole in the model’s surface was filled.', '# holes in the model’s surface were filled.'));
+  const left = r.degenerate + r.duplicate;
+  if (left > 0) out.push(counted(left, 'A triangle with no area, or repeated, was left out.', '# triangles with no area, or repeated, were left out.'));
+  return out;
+}
+
 /**
  * The sentences for a load, in the order shown: the triangles dropped for a corner with no valid
  * position (`nanDropped`), then one for each kind in `notes`, in this file's order whatever order

@@ -300,6 +300,25 @@ export async function soup(rotateDeg: Vec3 = [0, 0, 0]): Promise<TriMesh> {
   return { positions: flat, indices: Uint32Array.from({ length: flat.length / 3 }, (_, i) => i) };
 }
 
+/**
+ * `binOnPlate()` as a soup without triangle 20 (one of the two 81 mm² rim triangles at z = 20): the repair fills that
+ * one hole, and does nothing else that changes the shape. 43 triangles.
+ */
+export async function holed(): Promise<TriMesh> {
+  const { positions, indices } = await binOnPlate();
+  return asSoup({ positions, indices: indices.filter((_, i) => Math.floor(i / 3) !== 20) });
+}
+
+/**
+ * `slab` as a soup with one more triangle that has no area (corners A, A, B of its first triangle): the repair leaves
+ * that one out, and does nothing else that changes the shape. 13 triangles.
+ */
+export async function sliver(): Promise<TriMesh> {
+  const { positions } = asSoup(await slab());
+  const more = Float32Array.of(...positions, ...positions.subarray(0, 3), ...positions.subarray(0, 3), ...positions.subarray(3, 6));
+  return { positions: more, indices: Uint32Array.from({ length: more.length / 3 }, (_, i) => i) };
+}
+
 /** `slab` without its two triangles whose three vertices have z = 30: 10 triangles, one face open. */
 export async function open(): Promise<TriMesh> {
   const { positions, indices } = await slab();

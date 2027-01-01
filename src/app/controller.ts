@@ -1094,12 +1094,15 @@ export class Controller {
   // ── region: flow (L1) ──
   /**
    * Reopens a done step from the step strip; the active step closes any reopened one. No effect on a step not reached.
+   * `returnTo`: the step the reopened step's primary leads to (`confirmModel`), kept with the step opened; none is kept
+   * when `id` is the active step.
    */
-  openStep(id: StepId): void {
+  openStep(id: StepId, returnTo: StepId | null = null): void {
     const s = this.store.get();
     if (!reachable(id, s)) return;
     const open = id === activeStepOf(s) ? null : id;
-    if (open !== s.flow.open || s.flow.returnTo !== null) this.store.set({ flow: { ...s.flow, open, returnTo: null } });
+    const to = open && returnTo;
+    if (open !== s.flow.open || s.flow.returnTo !== to) this.store.set({ flow: { ...s.flow, open, returnTo: to } });
   }
 
   /**
@@ -1245,12 +1248,15 @@ export class Controller {
    * Model's Continue. No effect while a file is read or the size question is open. A size skadify does not question
    * needs no unit answer: the frame's own unit question, where it has one, is answered with it. So Continue is also the
    * user's word on this model's size: a board picked later does not open the size question on an answered Model.
+   * In the panel opened from "Your part" (`returnTo`; owner decision 84) it leads to that step where it can be opened:
+   * after a unit or body change there it cannot yet, and the flow goes on from the active step.
    */
   confirmModel(): void {
     const s = this.store.get();
     if (s.model === null || s.phase === 'loading' || sizeAsked(s)) return;
     this.dismissBanner('unit');
     this.answerStep('model');
+    if (s.flow.returnTo) this.openStep(s.flow.returnTo);
   }
 
   /**

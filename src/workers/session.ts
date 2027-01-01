@@ -27,6 +27,7 @@ import { cross, dot } from '../geom/vec';
 import type { Body, ModelData, MountContext, Plane, Proxy, Vec3 } from '../geom/types';
 import { LIMITS, type MemoryRule } from '../io/limits';
 import { loadModel } from '../io/load';
+import { sayRepairs } from '../io/notes';
 import { suggestUnit, UNIT_SCALE } from '../io/units';
 import { suggest, type SearchInput } from '../placement/search';
 import { spreadCheck } from '../build/spreadCheck';
@@ -480,6 +481,7 @@ async function repaired(
     ...combine(bodies, props, diag),
     report: { ...report, nanDropped: parsed.report.nanDropped },
     proxy,
+    notes: [...sayRepairs(report), ...parsed.notes],
   };
   return { model, props };
 }

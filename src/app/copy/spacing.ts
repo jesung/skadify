@@ -1,7 +1,6 @@
 // Spacing and the wide-spread warning (owner decision 19), and the changes the app made to the part or its connectors
 // (owner decision 20: "Never adjust the model without telling the user"): Model's repairs, the comparison's Spacing.
 import type { SpreadWarning } from '../spacing';
-import type { RepairReport } from '../../geom/types';
 import { spacingLabel } from '../../systems/spacing';
 
 export const SPACING_LABEL = 'Spacing';
@@ -43,13 +42,6 @@ export function spreadWarningText(w: SpreadWarning): string {
 export const CHANGES_TITLE = 'What skadify changed';
 export const changeSpacing = (pct: number): string =>
   `${spacingValue(pct)}: the connectors are built ${pct > 0 ? 'further' : 'closer'} apart sideways by ${Math.abs(pct).toFixed(1)}% (set in Fit).`;
-/** The mesh repairs that change the shape: welding the STL's loose corners does not. */
-export function changeRepairs(r: RepairReport): string[] {
-  const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
-  return [
-    r.holesFilled > 0 && n(r.holesFilled, 'A hole in the model’s surface was filled.', '# holes in the model’s surface were filled.'),
-    r.flipped > 0 && n(r.flipped, 'A triangle facing inward was turned to face out.', '# triangles facing inward were turned to face out.'),
-    r.degenerate + r.duplicate > 0 &&
-      n(r.degenerate + r.duplicate, 'A triangle with no area, or repeated, was left out.', '# triangles with no area, or repeated, were left out.'),
-  ].filter((t): t is string => t !== false);
-}
+/** The repair that does not change the shape, last in Model's list: the others are the worker's sentences (io/notes). */
+export const changeTurned = (k: number): string[] =>
+  k > 0 ? [k === 1 ? 'A triangle facing inward was turned to face out.' : `${k} triangles facing inward were turned to face out.`] : [];

@@ -1,6 +1,9 @@
+import { h } from 'preact';
+import { renderToString } from 'preact-render-to-string';
 import type { BuildSummary } from '../../src/build/apply';
 import { describe, expect, it } from 'vitest';
-import { chosenBack, resolvedOrientation, createStore, initialState, modelBanners, selectedSuggestion, upOf, type AppState, type PlaceState } from '../../src/app/store';
+import { ModelStep } from '../../src/ui/steps/ModelStep';
+import { chosenBack, resolvedOrientation, createStore, hasList, initialState, modelBanners, selectedSuggestion, upOf, type AppState, type PlaceState } from '../../src/app/store';
 import type { BackCandidate } from '../../src/geom/types';
 import type { ModelData } from '../../src/geom/types';
 
@@ -107,6 +110,70 @@ describe('app/store', () => {
     expect(modelBanners(model({ proxy, bodies: open, unit: suggested, notes: ['x', 'y'] }), [])).toEqual(['unit', 'not-solid', 'proxy', 'notes']);
     expect(modelBanners(model({ proxy, bodies: open, unit: suggested, notes: ['x'] }), ['unit', 'not-solid', 'proxy'])).toEqual(['notes']);
     expect(modelBanners(model({ proxy, notes: ['x'] }), ['not-solid'])).toEqual(['proxy', 'notes']);
+  });
+
+  it('hasList: a note, a triangle turned, or a unit that is not the file’s own; nothing else about the model', () => {
+    const unit: ModelData['unit'] = { declared: null, applied: 'mm', scaleToMm: 1, suggestion: null };
+    const report = { welded: 0, degenerate: 0, duplicate: 0, flipped: 0, openEdges: 0, nonManifoldEdges: 0, holesFilled: 0, nanDropped: 0 };
+    // Only the fields the list reads.
+    const model = (patch: Partial<ModelData>): ModelData => ({ unit, report, notes: [], ...patch }) as ModelData;
+    expect(hasList(model({}))).toBe(false);
+    expect(hasList(model({ notes: ['x'] }))).toBe(true);
+    expect(hasList(model({ report: { ...report, flipped: 1 } }))).toBe(true);
+    // The unit: mm stands for a file that names none.
+    expect(hasList(model({ unit: { ...unit, applied: 'inch', scaleToMm: 25.4 } }))).toBe(true);
+    expect(hasList(model({ unit: { ...unit, declared: 'inch', applied: 'inch', scaleToMm: 25.4 } }))).toBe(false);
+    expect(hasList(model({ unit: { ...unit, declared: 'inch' } }))).toBe(true);
+    expect(hasList(model({ unit: { ...unit, declared: 'mm' } }))).toBe(false);
+    // What the repair does and no line says: welded corners, and a count the worker has already made a sentence of.
+    expect(hasList(model({ report: { ...report, welded: 127, holesFilled: 2, degenerate: 10, duplicate: 1, openEdges: 4 } }))).toBe(false);
+  });
+
+  it('Model’s panel shows its list exactly when hasList says so, with a line for each thing it counts ("Your part" opens the panel by it)', () => {
+    const unit: ModelData['unit'] = { declared: null, applied: 'mm', scaleToMm: 1, suggestion: null };
+    const report = { welded: 0, degenerate: 0, duplicate: 0, flipped: 0, openEdges: 0, nonManifoldEdges: 0, holesFilled: 0, nanDropped: 0 };
+    const model = (patch: Partial<ModelData>): ModelData =>
+      ({
+        mesh: { positions: new Float32Array(9), indices: Uint32Array.of(0, 1, 2) },
+        bodies: [{ name: 'Body 1', triStart: 0, triCount: 1, solid: true, included: true }],
+        format: 'stl',
+        unit,
+        bbox: { min: [0, 0, 0], max: [100, 20, 60] },
+        volume: 1,
+        comM: [0, 0, 0],
+        report,
+        proxy: null,
+        notes: [],
+        ...patch,
+      }) as ModelData;
+    const panel = (m: ModelData): string =>
+      renderToString(
+        h(ModelStep, { shown: true, model: m, fileName: 'a.stl', dismissed: [], system: 'skadis', locked: false, updating: false, loading: false, stage: null, onPrimary: () => {}, onReplace: () => {}, onUnit: () => {}, onBody: () => {}, onDismiss: () => {} }),
+      );
+    const lines = (html: string): number => (/data-testid="model-changes".*?<\/ul>/s.exec(html)?.[0].match(/<li/g) ?? []).length;
+    const inch: ModelData['unit'] = { ...unit, applied: 'inch', scaleToMm: 25.4 };
+    const cases: [Partial<ModelData>, number][] = [
+      [{}, 0],
+      [{ report: { ...report, welded: 127, holesFilled: 2, degenerate: 10 } }, 0],
+      [{ notes: ['A hole in the model’s surface was filled.'] }, 1],
+      [{ report: { ...report, flipped: 12 } }, 1],
+      [{ unit: inch }, 1],
+      [{ unit: { ...unit, declared: 'inch' } }, 1],
+      [{ unit: { ...unit, declared: 'inch', applied: 'inch', scaleToMm: 25.4 } }, 0],
+      [{ unit: inch, notes: ['x', 'y'], report: { ...report, flipped: 1 } }, 4],
+    ];
+    for (const [patch, n] of cases) {
+      const m = model(patch);
+      const html = panel(m);
+      expect(html.includes('data-testid="model-changes"'), JSON.stringify(patch)).toBe(hasList(m));
+      expect(lines(html), JSON.stringify(patch)).toBe(n);
+      expect(hasList(m), JSON.stringify(patch)).toBe(n > 0);
+    }
+    // The order: the unit line, the worker's sentences, the triangles turned.
+    const html = panel(model({ unit: inch, notes: ['First note.', 'Second note.'], report: { ...report, flipped: 2 } }));
+    const at = ['The file does not say its unit', 'First note.', 'Second note.', '2 triangles facing inward were turned to face out.'].map((t) => html.indexOf(t));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
   it('names the candidate in use: the chosen one of the list, or the pick', () => {

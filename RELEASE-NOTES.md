@@ -27,6 +27,11 @@
   Continue.
 - **Your part**: when a file stops at the Model step, the part now stays in view while the panel is open: above the
   list on a phone held upright, and beside it on a desktop. You can turn it and look at it before you press Continue.
+- **Your part**: when skadify fills a hole in a file's surface, or leaves out a triangle that has no area or is
+  repeated, the Model step now opens and says so before you go on. A file whose triangles were only turned to face out
+  goes on by itself, as before.
+- **Your part**: once you have confirmed how the part hangs, pressing "Your part" in the step names shows the Model
+  panel again, with the list of what skadify changed, for any file that has one.
 - **Your part**: when skadify cannot open a PLY or GLB, it now says why where it knows: a point cloud, a file of only
   lines, a GLB that keeps its geometry in another file or is compressed with Draco or meshopt, a .gltf file, more
   triangles or parts than it reads, or glTF features it does not read, by name.

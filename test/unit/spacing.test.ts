@@ -1,7 +1,7 @@
 // Spacing and the wide-spread warning (owner decisions 19, 20): the built sites spread about the layout's centre, 0
 // building exactly what it built before, the warning's thresholds and words, and the build and export naming it.
 import { describe, expect, it } from 'vitest';
-import { spacingValue, spreadWarningText } from '../../src/app/copy/spacing';
+import { changeTurned, spacingValue, spreadWarningText } from '../../src/app/copy/spacing';
 import { SPACING_RANGE } from '../../src/app/settings';
 import { playOf, spreadWarning, withSpacing } from '../../src/app/spacing';
 import type { Vec2, Vec3 } from '../../src/geom/types';
@@ -36,6 +36,14 @@ const slots = (n: number, slotTolerance: number): Placement => ({
   standoff: 6.5,
   t: [0, 0],
   items: Array.from({ length: n }, (_, i) => ({ site: [i, 0] as Vec2, role: 'primary' as const })),
+});
+
+describe('app/copy/spacing: the repair line the page still writes', () => {
+  it('the triangles turned to face out: nothing for none, then one and many (the other repair lines are the worker’s, io/notes)', () => {
+    expect(changeTurned(0)).toEqual([]);
+    expect(changeTurned(1)).toEqual(['A triangle facing inward was turned to face out.']);
+    expect(changeTurned(12)).toEqual(['12 triangles facing inward were turned to face out.']);
+  });
 });
 
 describe('systems/spacing: the setting and the spread', () => {

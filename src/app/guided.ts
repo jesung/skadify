@@ -50,14 +50,17 @@ export function autoPick(result: SuggestResult, use: Use | null): Suggestion | u
 export type GuidedScreen = 'board' | 'drop' | 'reading' | 'seat' | 'pick-side' | 'use' | 'hooks' | 'download' | 'after' | 'wait' | 'stopped' | 'drawer';
 
 /**
- * The panel to show in the drawer, for what the guided cards do not ask themselves: the size question, a part with no
- * flat side, Fit opened from the download card, and the hooks placed by hand. Null for none.
+ * The panel to show in the drawer, for what the guided cards do not ask themselves: the size question, a file Model
+ * has something to say about, Model opened again from "Your part" in the step names, a part with no flat side, Fit
+ * opened from the download card, and the hooks placed by hand. Null for none.
  */
 export function guidedDrawer(s: AppState, view: FlowView, f: GuidedFlags = flags): StepId | null {
   const { shown } = view;
   // The size question, and what Model says about the file before going on (gaps, a unit guess, a simplified view,
-  // what the reader left out): its panel says them, and its Continue goes on. A reopened Model is the drop card.
-  if (shown === 'model' && s.model !== null && s.phase !== 'loading' && (sizeAsked(s) || (s.flow.open !== 'model' && modelBanners(s.model, s.dismissed).length > 0))) return 'model';
+  // what the reader left out, a repair that changed the shape): its panel says them, and its Continue goes on. A
+  // reopened Model is its panel when the flow holds a step to go on to (`returnTo`: "Your part" in the step names,
+  // for a file with a list; owner decision 84), and the drop card otherwise (Back, "Choose another file").
+  if (shown === 'model' && s.model !== null && s.phase !== 'loading' && (sizeAsked(s) || (s.flow.open === 'model' ? s.flow.returnTo !== null : modelBanners(s.model, s.dismissed).length > 0))) return 'model';
   if (shown === 'side' && s.phase === 'ready' && s.back !== null && (s.back.candidates.length === 0 || f.list === true)) return 'side';
   if (shown === 'fit' && s.flow.open === 'fit') return 'fit';
   if (shown === 'hooks' && f.manual && s.phase === 'ready' && s.place !== null) return 'hooks';
@@ -89,13 +92,15 @@ export type AutoStep = { do: 'model' | 'side' | 'fit' | 'print' } | { do: 'pick'
  * What the guided flow answers by itself, one step per state: Model once the file is read and its size is not in
  * question; Side, with the suggested side (it is confirmed together with the way up, at the seat card); the layout for
  * the Use answer; Fit and Print with their defaults. Only for the active step: a step opened again is the user's.
+ * Model opened again stays the user's when a unit change there makes it the active step (`flow.open` is kept): its
+ * panel would close under the control pressed.
  */
 export function autoStep(s: AppState, view: FlowView, f: GuidedFlags = flags): AutoStep {
   if (s.phase !== 'ready' || view.shown !== view.active) return null;
   switch (view.active) {
     case 'model':
       // Not over a notice about the file: its panel shows, and its Continue is the user's.
-      return s.model !== null && !sizeAsked(s) && modelBanners(s.model, s.dismissed).length === 0 ? { do: 'model' } : null;
+      return s.model !== null && s.flow.open === null && !sizeAsked(s) && modelBanners(s.model, s.dismissed).length === 0 ? { do: 'model' } : null;
     case 'side':
       return s.busy === null && s.back !== null && selectedSide(s.back) !== null ? { do: 'side' } : null;
     case 'hooks':

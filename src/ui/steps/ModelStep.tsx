@@ -1,5 +1,5 @@
 import { useRef, useState } from 'preact/hooks';
-import { modelBanners, type ModelBanner } from '../../app/store';
+import { hasList, modelBanners, type ModelBanner } from '../../app/store';
 import {
   BODIES_LEGEND,
   BODY_NOT_SOLID,
@@ -21,7 +21,7 @@ import {
 import type { ModelData, Unit } from '../../geom/types';
 import type { StageName } from '../../rpc/protocol';
 import { checkSize } from '../../app/sizeRule';
-import { CHANGES_TITLE, changeRepairs } from '../../app/copy/spacing';
+import { CHANGES_TITLE, changeTurned } from '../../app/copy/spacing';
 import { Banner } from '../Banner';
 import { Segmented } from '../controls/Segmented';
 import { Mark } from '../Mark';
@@ -89,8 +89,9 @@ interface Requested {
 const NONE: Requested = { unit: null, flags: null };
 
 /**
- * Model (step 2; B1, combined spec §3), the guided flow's drawer for a file whose size is asked or that has a notice
- * (before a file the drop card asks for one, and the drawer never opens): one size line, and Continue, which the step
+ * Model (step 2; B1, combined spec §3), the guided flow's drawer for a file whose size is asked or that has a notice,
+ * and for a file with a list when "Your part" in the step names opens it again (owner decision 84; before a file the
+ * drop card asks for one, and the drawer never opens): one size line, and Continue, which the step
  * waits for (owner decision 17); while a file is read, its stages. A size that cannot be right (app/sizeRule.ts,
  * measured against the chosen board) is asked about in place of the step's question and holds Continue until it is
  * answered. Under the line: the model's table, the Units control, the body list and Replace model (DESIGN §9.2 C), then
@@ -150,8 +151,10 @@ export function ModelStep({
   const ask = size?.ask ?? null;
   const notSolid = notSolidText(bodies);
   const proxy = banners.includes('proxy') ? model.proxy : null;
-  // What skadify changed in the part, away from the file (owner decision 20): said here, where it applies.
-  const changes = [...(unit.applied === (unit.declared ?? 'mm') ? [] : [unitChanged(unit.applied, unit.declared)]), ...changeRepairs(model.report), ...model.notes];
+  // What skadify changed in the part, away from the file (owner decision 20): said here, where it applies. The unit
+  // line, the worker's sentences (the repairs that change the shape, then the reader's notes), the triangles turned.
+  // Shown by `hasList`, which holds the same three conditions.
+  const changes = [...(unit.applied === (unit.declared ?? 'mm') ? [] : [unitChanged(unit.applied, unit.declared)]), ...model.notes, ...changeTurned(model.report.flipped)];
 
   /**
    * A banner button hands focus on before its banner can go (§9.8): to the unit's radio, or outside
@@ -218,7 +221,7 @@ export function ModelStep({
           </button>
         </div>
       )}
-      {changes.length > 0 && (
+      {hasList(model) && (
         <div class="model-changes" data-testid="model-changes">
           <p class="field-label">{CHANGES_TITLE}</p>
           <ul class="step-note">

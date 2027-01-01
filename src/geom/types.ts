@@ -58,7 +58,10 @@ export interface ModelData {
   report: RepairReport;
   /** Null at or below PROXY_ABOVE triangles. */
   proxy: Proxy | null;
-  /** What the reader left out or did not apply: finished sentences from the worker (io/notes), in the order shown. */
+  /**
+   * What the repair changed in the shape (a hole filled, a triangle left out), then what the reader left out or did
+   * not apply: finished sentences from the worker (io/notes), in the order shown. Any of them stops the file at Model.
+   */
   notes: string[];
 }
 

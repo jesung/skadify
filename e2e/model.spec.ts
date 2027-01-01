@@ -8,9 +8,9 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { strFromU8, strToU8 } from 'fflate';
-import { binaryStl, garbage, glbOf, inches, join, objFile, open, plyElements, plyFile, reversed, scaled, slab, soup, translated, TWO_BODIES, twoBodies, type PlyElement } from '../test/fixtures/gen.ts';
+import { binaryStl, garbage, glbOf, holed, inches, join, objFile, open, plyElements, plyFile, reversed, scaled, slab, sliver, soup, translated, TWO_BODIES, twoBodies, type PlyElement } from '../test/fixtures/gen.ts';
 import { SETTINGS_KEY, today } from '../src/app/settings.ts';
-import { answerUse, cardReady, dragView, dropFile, dropTo, holdableWorker, inDrawer, instancedGlb, looksGood, openGuided, openModelDrawer, pickBoardCard, reach, seated, shot, topmost, viewerReady, viewSettled, workerReports, workspace } from './helpers.ts';
+import { answerUse, cardReady, dragView, dropFile, dropTo, holdableWorker, inDrawer, instancedGlb, looksGood, openGuided, openModelDrawer, pickBoardCard, reach, seated, shot, toDownload, topmost, viewerReady, viewSettled, workerReports, workspace } from './helpers.ts';
 
 const TINY_3MF = readFileSync(new URL('../test/fixtures/static/tiny.3mf', import.meta.url));
 
@@ -22,6 +22,9 @@ async function heldInches(): Promise<{ name: string; bytes: Uint8Array }> {
   const sheet = { positions: Float32Array.of(-1, 0, -0.5, 1, 0, -0.5, 0, 0, 0.5), indices: Uint32Array.of(0, 1, 2) };
   return { name: 'inches.obj', bytes: objFile(join(await inches(), sheet), [{ name: 'Slab', triStart: 0 }, { name: 'Sheet', triStart: 12 }]) };
 }
+
+/** The soup's list: the two repairs that change the shape, the worker's sentences, then the triangles turned. */
+const SOUP_LINES = ['2 holes in the model’s surface were filled.', '10 triangles with no area, or repeated, were left out.', '2 triangles facing inward were turned to face out.'];
 
 /** The guided flow answers Model and goes on: no drawer, and the focus on the next card's title (§9.8). */
 async function modelAnswered(page: Page): Promise<void> {
@@ -93,15 +96,18 @@ test('an undeclared unit is asked about, applied, and changed back from the keyb
 test('a triangle soup is repaired into a watertight mesh', async ({ page }) => {
   await viewerReady(page);
   await pickBoardCard(page);
-  // Nothing to ask of a repaired solid: skadify answers Model, and the seat card asks. Model's table is read from its
-  // panel, which `/` opens only as a drawer.
-  await dropTo(page, { name: 'soup.stl', bytes: binaryStl(await soup()) });
+  // The repair filled holes and left triangles out: that changes the shape, so Model's panel opens and says so before
+  // anything goes on (owner decision 83).
+  await openModelDrawer(page, { name: 'soup.stl', bytes: binaryStl(await soup()) });
   await expect(page.getByTestId('model-triangles')).toHaveText('48');
   await expect(page.getByTestId('model-size')).toHaveText('120 × 64 × 120 mm');
   await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
   await expect(page.getByTestId('viewer-canvas')).toHaveAttribute('data-model-triangles', '48');
   await expect(page.getByTestId('not-solid-banner')).toHaveCount(0);
   await expect(page.getByTestId('unit-banner')).toHaveCount(0);
+  await expect(page.getByTestId('model-changes').locator('li')).toHaveText(SOUP_LINES);
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
 });
 
 test('an open model loads with its open edges, not as an error', async ({ page }) => {
@@ -404,6 +410,9 @@ test('what skadify repaired in the part is named in the Model panel (owner decis
   await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
   await expect(page.getByTestId('model-changes')).toContainText('What skadify changed');
   await expect(page.getByTestId('model-changes')).toContainText('12 triangles facing inward were turned to face out.');
+  // Triangles only turned change no shape: the file went on by itself to the seat card (owner decision 83).
+  await expect(page.getByTestId('g-seat')).toBeVisible({ timeout: 30_000 });
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer', 'model');
   // A file read as it is lists nothing.
   await dropFile(page, 'slab.stl', binaryStl(await slab()));
   await expect(page.getByTestId('model-size')).toHaveText('100 × 20 × 60 mm');
@@ -581,13 +590,14 @@ test('the longest list a file can make here, eight lines from a PLY, is in order
   ]);
   await pickBoardCard(page);
   await dropFile(page, 'all.ply', bytes);
-  const repairs = ['A hole in the model’s surface was filled.', '11 triangles facing inward were turned to face out.', '2 triangles with no area, or repeated, were left out.'];
-  await notesShown(page, [...repairs, N1, N2, N3, N4]);
+  // What changes the shape first; the triangles turned are the last line.
+  const notes = ['A hole in the model’s surface was filled.', '2 triangles with no area, or repeated, were left out.', N1, N2, N3, N4, '11 triangles facing inward were turned to face out.'];
+  await notesShown(page, notes);
   await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
   // The unit line is the eighth, and stands first: every line the list has for any file of this landing.
   await page.getByTestId('model-units-inch').click();
   const lines = page.getByTestId('model-changes').locator('li');
-  await expect(lines).toHaveText(['The file does not say its unit: its numbers are read as inch, not mm.', ...repairs, N1, N2, N3, N4]);
+  await expect(lines).toHaveText(['The file does not say its unit: its numbers are read as inch, not mm.', ...notes]);
   await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
   await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
   const list = page.getByTestId('model-changes').locator('ul');
@@ -605,7 +615,7 @@ test('the longest list a file can make here, eight lines from a PLY, is in order
     expect(await line.evaluate((el, at) => document.elementFromPoint(at.x, at.y) === el, { x: box.x + box.width / 2, y: box.y + box.height / 2 })).toBe(true);
   }
   await page.getByTestId('model-units-mm').click();
-  await expect(lines).toHaveText([...repairs, N1, N2, N3, N4]);
+  await expect(lines).toHaveText(notes);
   await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
   await page.getByTestId('model-primary').click();
   await modelAnswered(page);
@@ -684,11 +694,12 @@ async function everyNoteRead(page: Page): Promise<void> {
   const check = ownOriginOnly(page);
   await pickBoardCard(page);
   await dropFile(page, 'all.glb', await everyNoteGlb());
-  const repairs = ['A hole in the model’s surface was filled.', '11 triangles facing inward were turned to face out.', 'A triangle with no area, or repeated, was left out.'];
+  const repairs = ['A hole in the model’s surface was filled.', 'A triangle with no area, or repeated, was left out.'];
   // The name of 40 has a place to break after every 12th character, which the text read here carries.
   const wide = `${'W'.repeat(12)}\u200b${'W'.repeat(12)}\u200b${'W'.repeat(12)}\u200b${'W'.repeat(4)}`;
   const N9 = `This file uses glTF features skadify does not read: “${'W'.repeat(24)}”, “${'M'.repeat(24)}”, “${wide}” and others. The part may differ from what other programs show.`;
-  const notes = [...repairs, N1, N2, 'This file also has lines and points, which have no surface. They were left out.', N5, N6, N7, N8, N9];
+  // What changes the shape first; the triangles turned are the last line.
+  const notes = [...repairs, N1, N2, 'This file also has lines and points, which have no surface. They were left out.', N5, N6, N7, N8, N9, '11 triangles facing inward were turned to face out.'];
   await notesShown(page, notes);
   await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
   // The unit line is the twelfth, and stands first.
@@ -1292,4 +1303,362 @@ test('the view turned on the hooks card stays as turned when the board is change
   await viewSettled(page);
   await expect(canvas).toHaveAttribute('data-camera-from', mine.from ?? '');
   expect(await fitsOf(page)).toBe(mine.fits);
+});
+
+// ── Owner decisions 83 and 84. A file stops at Model when its repair changed the shape (a hole filled, a triangle left
+// out), as for a reader's note; triangles only turned stop nothing. Once the pose is confirmed, "Your part" in the step
+// names opens Model's panel again for a file whose panel has a list, and its Continue leads to the seat card. ──
+
+const TURNED_12 = '12 triangles facing inward were turned to face out.';
+const UNIT_INCH = 'The file does not say its unit: its numbers are read as inch, not mm.';
+const changes = (page: Page): Locator => page.getByTestId('model-changes').locator('li');
+const soupFile = async (): Promise<{ name: string; bytes: Uint8Array }> => ({ name: 'soup.stl', bytes: binaryStl(await soup()) });
+const insideOut = async (): Promise<{ name: string; bytes: Uint8Array }> => ({ name: 'reversed.stl', bytes: binaryStl(reversed(await slab())) });
+
+/** The soup stopped at Model and read, then Continue: its seat card, ready. */
+async function soupSeated(page: Page, info: TestInfo): Promise<void> {
+  await pickBoardCard(page);
+  await openModelDrawer(page, await soupFile());
+  await expect(changes(page)).toHaveText(SOUP_LINES);
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await press(page.getByTestId('model-primary'), info);
+  await modelAnswered(page);
+  await seated(page);
+}
+
+/** "Your part" in the step names, pressed once the pose is confirmed: Model's panel again, its question focused. */
+async function yourPartAgain(page: Page, info: TestInfo): Promise<void> {
+  await expect(page.getByTestId('g-step-part')).toBeEnabled({ timeout: 30_000 });
+  await press(page.getByTestId('g-step-part'), info);
+  await inDrawer(page, 'model');
+  await expect(page.getByTestId('question-model')).toHaveText('Which model do you want to hang?');
+  await expect(page.getByTestId('question-model')).toBeFocused();
+  await viewSettled(page);
+}
+
+/** Continue in the panel opened again: the seat card, its title focused, the part whole in its view. */
+async function continueToSeat(page: Page, info: TestInfo): Promise<void> {
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await press(page.getByTestId('model-primary'), info);
+  await modelAnswered(page);
+  await seated(page);
+  await viewSettled(page);
+  await expect(page.getByTestId('viewer-canvas')).toHaveAttribute('data-part-whole', '1');
+}
+
+for (const sample of ['planter', 'headphone-hanger', 'tray'] as const) {
+  test(`the ${sample} sample goes on by itself: the seat card, no Model panel and no list`, async ({ page }) => {
+    const check = ownOriginOnly(page);
+    await pickBoardCard(page);
+    await dropTo(page, sample);
+    await expect(page.getByTestId('g-seat')).toBeVisible();
+    await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+    await expect(page.getByTestId('model-changes')).toHaveCount(0);
+    check();
+  });
+}
+
+test('a file with one hole filled, and a file with one triangle left out: each stops at Model with its one sentence @phone', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'holed.stl', binaryStl(await holed()));
+  await notesShown(page, ['A hole in the model’s surface was filled.']);
+  await expect(page.getByTestId('model-mesh')).toHaveText('Watertight ✓');
+  // Nothing answers Model for the user while the list is there to read.
+  await page.waitForTimeout(2_000);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await dropFile(page, 'sliver.stl', binaryStl(await sliver()));
+  await expect(page.getByTestId('model-size')).toHaveText('100 × 20 × 60 mm');
+  await notesShown(page, ['A triangle with no area, or repeated, was left out.']);
+  await page.waitForTimeout(2_000);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await press(page.getByTestId('model-primary'), info);
+  await modelAnswered(page);
+  check();
+});
+
+/** The soup's walk: stopped, Continue, Looks good!, then "Your part" shows the list again and Continue leads to the seat card. */
+async function listAgain(page: Page, info: TestInfo): Promise<void> {
+  const check = ownOriginOnly(page);
+  const canvas = page.getByTestId('viewer-canvas');
+  await soupSeated(page, info);
+  // On the seat card "Your part" is the current step, and no button.
+  await expect(page.getByTestId('g-step-part')).toBeDisabled();
+  await expect(page.getByTestId('g-step-part')).toHaveAttribute('aria-current', 'step');
+  await looksGood(page);
+  await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
+  await viewSettled(page);
+  const fits = await fitsOf(page);
+  await yourPartAgain(page, info);
+  await expect(changes(page)).toHaveText(SOUP_LINES);
+  await expect(page.getByTestId('model-changes')).toBeVisible();
+  // The part as the flow has it, fitted in the view beside or above the panel, under the viewer's two buttons.
+  expect(await fitsOf(page)).toBeGreaterThan(fits);
+  await expect(canvas).toHaveAttribute('data-part-whole', '1');
+  await expect(canvas).toHaveAttribute('data-must-see-bottom', '');
+  await expect(page.getByTestId('view-back')).toBeVisible();
+  await expect(page.getByTestId('view-front')).toBeVisible();
+  await continueInReach(page);
+  // Nothing answers or closes the panel by itself.
+  await page.waitForTimeout(1_500);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await continueToSeat(page, info);
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+  // Looks good! leads on, as before.
+  await looksGood(page);
+  await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
+  check();
+  // Nothing of the part is stored: the board and its day only.
+  const stored = await page.evaluate((key) => ({ keys: Object.keys(localStorage), value: localStorage.getItem(key) }), SETTINGS_KEY);
+  expect(stored).toEqual({ keys: [SETTINGS_KEY], value: JSON.stringify({ board: 'skadis', changed: today() }) });
+}
+
+test('"Your part" in the step names, the pose confirmed: Model’s panel again with the soup’s three lines, and Continue leads to the seat card @phone', async ({ page }, info) => {
+  await listAgain(page, info);
+});
+
+for (const [width, height] of [[390, 667], [320, 568]] as const) {
+  test.describe(`"Your part" again on an upright phone, ${width} × ${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('the list is shown again, the part whole in the view above the panel, and Continue leads to a whole seat card @phone', async ({ page }, info) => {
+      test.skip(!isPhone(info), 'the sheet is the upright phone\'s');
+      await listAgain(page, info);
+    });
+  });
+}
+
+test('"Your part" from the download card with the view turned first: the panel keeps the camera, and the seat card after Continue is whole @phone', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  const canvas = page.getByTestId('viewer-canvas');
+  await soupSeated(page, info);
+  await toDownload(page);
+  await viewSettled(page);
+  const from = await canvas.getAttribute('data-camera-from');
+  await dragView(page, isPhone(info));
+  await expect(canvas).not.toHaveAttribute('data-camera-from', from ?? '');
+  await viewSettled(page);
+  const mine = { from: await canvas.getAttribute('data-camera-from'), fits: await fitsOf(page) };
+  await yourPartAgain(page, info);
+  await expect(changes(page)).toHaveText(SOUP_LINES);
+  // A view somebody turned is left alone (DESIGN §9.4, rule 2).
+  await expect(canvas).toHaveAttribute('data-camera-from', mine.from ?? '');
+  expect(await fitsOf(page)).toBe(mine.fits);
+  await continueToSeat(page, info);
+  expect(await fitsOf(page)).toBeGreaterThan(mine.fits);
+  check();
+});
+
+test('a slab wound inside out never stops; once the pose is confirmed "Your part" shows its one line. A plain slab’s "Your part" is the seat card', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropTo(page, await insideOut());
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+  // On its seat card the name is the current step, not a button: the line can be read once the pose is confirmed.
+  await expect(page.getByTestId('g-step-part')).toBeDisabled();
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  await expect(changes(page)).toHaveText([TURNED_12]);
+  await continueToSeat(page, info);
+  // A plain slab has no list: "Your part" opens the seat card, as before.
+  await dropTo(page, { name: 'slab.stl', bytes: binaryStl(await slab()) });
+  await expect(page.getByTestId('model-changes')).toHaveCount(0);
+  await looksGood(page);
+  await expect(page.getByTestId('g-step-part')).toBeEnabled({ timeout: 30_000 });
+  await page.getByTestId('g-step-part').click();
+  await expect(page.getByTestId('g-seat')).toBeVisible();
+  await expect(page.getByTestId('g-seat').locator('#g-title')).toBeFocused();
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+  check();
+});
+
+test('a unit chosen at a stop, then "Your part": the list is headed by the unit line', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropFile(page, 'short.ply', await shortFacePly());
+  await notesShown(page, [N2]);
+  await page.getByTestId('model-units-inch').click();
+  await expect(changes(page)).toHaveText([UNIT_INCH, N2]);
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  await expect(changes(page)).toHaveText([UNIT_INCH, N2]);
+  await continueToSeat(page, info);
+  check();
+});
+
+test('Units in the panel opened again (a slab wound inside out): the panel stays open under the control, and Continue ends on the seat card @phone', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  await dropTo(page, await insideOut());
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  // No notice holds this file at Model: the new mesh makes Model the step to answer, and nothing answers it while its
+  // panel is open.
+  await press(page.getByTestId('model-units-inch'), info);
+  await expect(page.getByTestId('model-size')).toHaveText('2540 × 508 × 1524 mm');
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await page.waitForTimeout(1_500);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(page.getByTestId('g-seat')).toHaveCount(0);
+  await expect(page.getByTestId('model-units-inch')).toBeFocused();
+  await expect(changes(page)).toHaveText([UNIT_INCH, TURNED_12]);
+  // By the keyboard too: an arrow key changes the unit, and the focus stays in the group.
+  // (From inch, the last of the four, the right arrow wraps to mm.)
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('model-units-mm')).toBeChecked();
+  await expect(page.getByTestId('model-size')).toHaveText('100 × 20 × 60 mm');
+  await expect(changes(page)).toHaveText([TURNED_12]);
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await page.waitForTimeout(1_500);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(page.getByTestId('model-units-mm')).toBeFocused();
+  await continueToSeat(page, info);
+  check();
+});
+
+test('Units in the soup’s panel opened again, then mm again: every later step asks again, and Continue ends on the seat card with Looks good! to press', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  await soupSeated(page, info);
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  await page.getByTestId('model-units-inch').click();
+  await expect(changes(page)).toHaveText([UNIT_INCH, ...SOUP_LINES]);
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(page.getByTestId('model-units-inch')).toBeFocused();
+  // The first value chosen again does not bring the later answers back (owner question 11).
+  await page.getByTestId('model-units-mm').click();
+  await expect(page.getByTestId('model-size')).toHaveText('120 × 64 × 120 mm');
+  await expect(changes(page)).toHaveText(SOUP_LINES);
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await continueToSeat(page, info);
+  await expect(page.getByTestId('g-seat-good')).toBeEnabled();
+  await expect(page.getByTestId('g-step-part')).toBeDisabled();
+  check();
+});
+
+test('the size question cannot open in the panel opened again: a file answered "inches", read in mm again there, is not asked twice, and the flow ends on the seat card @phone', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  await pickBoardCard(page);
+  // inches.stl wound inside out: its size is asked at the first stop, and its panel has a list afterwards.
+  await openModelDrawer(page, { name: 'inches.stl', bytes: binaryStl(reversed(await inches())) });
+  await expect(page.getByTestId('question-model')).toHaveText('Is this the real size?');
+  await press(page.getByTestId('unit-banner-use'), info);
+  // Answered, and no notice: Model is skadify's to answer now, and the seat card follows.
+  await modelAnswered(page);
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  await expect(changes(page)).toHaveText([UNIT_INCH, TURNED_12]);
+  // mm again is the one way back to the size that was asked about: the question was answered for this model, and is
+  // not asked again; Continue is there to press.
+  await press(page.getByTestId('model-units-mm'), info);
+  await expect(page.getByTestId('model-size')).toHaveText('3.9 × 0.8 × 2.4 mm');
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await expect(page.getByTestId('unit-banner')).toHaveCount(0);
+  await expect(page.getByTestId('question-model')).toHaveText('Which model do you want to hang?');
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(page.getByTestId('model-primary')).toBeEnabled();
+  await press(page.getByTestId('model-units-inch'), info);
+  await expect(page.getByTestId('model-size')).toHaveText('100 × 20 × 60 mm');
+  await continueToSeat(page, info);
+  // The step the panel was to lead to is forgotten with that Continue: on the seat card the name is no button, and
+  // after Looks good! it opens the panel afresh, whose Continue leads to the seat card once more.
+  await expect(page.getByTestId('g-step-part')).toBeDisabled();
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  await expect(changes(page)).toHaveText([UNIT_INCH, TURNED_12]);
+  await continueToSeat(page, info);
+  check();
+});
+
+test('a body unticked in the panel opened again (a two-body OBJ wound inside out): the panel stays, and Continue leads to a whole seat card @phone', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  const canvas = page.getByTestId('viewer-canvas');
+  await pickBoardCard(page);
+  await dropTo(page, { name: 'twoBodies.obj', bytes: objFile(reversed(await twoBodies()), TWO_BODIES) });
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  await expect(changes(page)).toHaveText(['24 triangles facing inward were turned to face out.']);
+  await page.getByTestId('body-1').scrollIntoViewIfNeeded();
+  await press(page.getByTestId('body-1'), info);
+  await expect(page.getByTestId('body-1')).not.toBeChecked();
+  await expect(canvas).toHaveAttribute('data-model-excluded', '12');
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await page.waitForTimeout(1_500);
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(page.getByTestId('body-1')).toBeFocused();
+  await viewSettled(page);
+  await expect(canvas).toHaveAttribute('data-part-whole', '1');
+  await continueToSeat(page, info);
+  check();
+});
+
+test('a file dropped on the panel opened again: a plain slab is treated as any new file; an unreadable one leaves the panel, its list and the part @phone', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  await soupSeated(page, info);
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  // A file that cannot be read: the panel stays with the old part and its three lines, under the error banner.
+  await dropFile(page, 'garbage.bin', garbage());
+  await expect(page.getByTestId('load-error')).toBeVisible({ timeout: 30_000 });
+  await expect(workspace(page)).toHaveAttribute('data-drawer', 'model');
+  await expect(changes(page)).toHaveText(SOUP_LINES);
+  await expect(page.getByTestId('model-size')).toHaveText('120 × 64 × 120 mm');
+  await press(page.getByTestId('model-primary'), info);
+  await modelAnswered(page);
+  // The banner stays until it is dismissed, and nothing is confirmed under it, as on every card.
+  await expect(page.getByTestId('load-error')).toBeVisible();
+  await expect(page.getByTestId('g-seat-good')).toBeDisabled();
+  await press(page.getByTestId('load-error-dismiss'), info);
+  await expect(page.getByTestId('load-error')).toHaveCount(0);
+  await seated(page);
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  // A plain slab: its own seat card, no panel and no list.
+  await dropFile(page, 'slab.stl', binaryStl(await slab()));
+  await expect(page.getByTestId('model-size')).toHaveText('100 × 20 × 60 mm');
+  await modelAnswered(page);
+  await seated(page);
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+  await expect(page.getByTestId('model-changes')).toHaveCount(0);
+  await viewSettled(page);
+  await expect(page.getByTestId('viewer-canvas')).toHaveAttribute('data-part-whole', '1');
+  check();
+});
+
+test('"Hooks" in the step names from the panel opened again: the hooks card, the part whole in the whole view @phone', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  const canvas = page.getByTestId('viewer-canvas');
+  await soupSeated(page, info);
+  await toDownload(page);
+  await yourPartAgain(page, info);
+  const panelView = await boxOf(canvas);
+  await press(page.getByTestId('g-step-hooks'), info);
+  await expect(page.getByTestId('g-hooks')).toBeVisible({ timeout: 30_000 });
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+  await viewSettled(page);
+  await expect(canvas).toHaveAttribute('data-part-whole', '1');
+  const whole = await boxOf(canvas);
+  expect(whole.width * whole.height).toBeGreaterThan(panelView.width * panelView.height);
+  check();
+});
+
+test('Back on the seat card reached from the panel opened again: the drop card with "Keep the part I have", which returns to the step the flow is at', async ({ page }, info) => {
+  const check = ownOriginOnly(page);
+  await soupSeated(page, info);
+  await looksGood(page);
+  await yourPartAgain(page, info);
+  await continueToSeat(page, info);
+  await page.getByTestId('g-back').click();
+  await expect(page.getByTestId('g-drop')).toBeVisible();
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+  // "Keep the part I have" returns to the step the flow is at, as before.
+  await page.getByTestId('g-keep').click();
+  await expect(page.getByTestId('g-use')).toBeVisible();
+  await expect(page.getByTestId('g-drop')).toHaveCount(0);
+  check();
 });

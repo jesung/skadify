@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { passedExtension, sayNotes, shownName, UnreadNames, type ImportNote } from '../../src/io/notes';
+import { passedExtension, sayNotes, sayRepairs, shownName, UnreadNames, type ImportNote } from '../../src/io/notes';
 
 const N1 = ['A triangle with a corner that has no valid position was left out.', '6 triangles with a corner that has no valid position were left out.'];
 const N2 = [
@@ -18,6 +18,45 @@ const N8 = 'This file has animation for the part. The part is read as it stands 
 const N9 = (names: string): string => `This file uses glTF features skadify does not read: ${names}. The part may differ from what other programs show.`;
 const BREAK = '\u200b';
 const letters = (n: number): string => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-'.repeat(2).slice(0, n);
+
+const R1 = ['A hole in the model’s surface was filled.', '3 holes in the model’s surface were filled.'];
+const R2 = ['A triangle with no area, or repeated, was left out.', '10 triangles with no area, or repeated, were left out.'];
+
+describe('io/notes: the repairs that change the shape (owner decision 83)', () => {
+  const report = (over: Partial<{ holesFilled: number; degenerate: number; duplicate: number; flipped: number; welded: number }> = {}) => ({
+    welded: 0,
+    degenerate: 0,
+    duplicate: 0,
+    flipped: 0,
+    holesFilled: 0,
+    ...over,
+  });
+
+  it('says nothing for a repair that changed no shape: none, triangles only turned, corners only welded', () => {
+    expect(sayRepairs(report())).toEqual([]);
+    expect(sayRepairs(report({ flipped: 12 }))).toEqual([]);
+    expect(sayRepairs(report({ welded: 49_998 }))).toEqual([]);
+    expect(sayRepairs(report({ flipped: 2, welded: 127 }))).toEqual([]);
+  });
+
+  it('says the holes filled, one and many, letter for letter', () => {
+    expect(sayRepairs(report({ holesFilled: 1 }))).toEqual([R1[0]]);
+    expect(sayRepairs(report({ holesFilled: 3 }))).toEqual([R1[1]]);
+  });
+
+  it('says the triangles left out, with no area and repeated counted together', () => {
+    expect(sayRepairs(report({ degenerate: 1 }))).toEqual([R2[0]]);
+    expect(sayRepairs(report({ duplicate: 1 }))).toEqual([R2[0]]);
+    expect(sayRepairs(report({ degenerate: 10 }))).toEqual([R2[1]]);
+    expect(sayRepairs(report({ duplicate: 10 }))).toEqual([R2[1]]);
+    expect(sayRepairs(report({ degenerate: 7, duplicate: 3 }))).toEqual([R2[1]]);
+  });
+
+  it('says both, the holes first; triangles turned beside them add no sentence', () => {
+    expect(sayRepairs(report({ holesFilled: 1, degenerate: 1 }))).toEqual([R1[0], R2[0]]);
+    expect(sayRepairs(report({ holesFilled: 3, degenerate: 4, duplicate: 6, flipped: 2, welded: 127 }))).toEqual([R1[1], R2[1]]);
+  });
+});
 
 describe('io/notes', () => {
   it('says nothing for a load with nothing to say', () => {

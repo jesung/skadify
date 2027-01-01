@@ -371,16 +371,17 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     let frame = 0;
     const draw = (): void => {
       frame = 0;
-      if (leftModel) {
+      if (leftModel || (closedPanel && fitStands)) {
         // Model's answer or the size question's closed the drawer: the page is laid out by now. Where that gave the
         // view another box, the next card is fitted in it; the observer's own call comes after this frame and fits
-        // nothing.
-        leftModel = false;
+        // nothing. The panel opened again from "Your part" answers nothing new when it closes (owner decision 84):
+        // the same fit, and only for a view that stands as a fit left it (§9.4 rule 2).
         if (aspect() !== camera.aspect) {
           size();
           fitAgain();
         }
       }
+      leftModel = closedPanel = false;
       if (clearPending) {
         clearPending = false;
         keepClear();
@@ -471,6 +472,10 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     let answered: AppState['flow']['answered'] = {};
     /** Set when Model is answered or the size question goes; `draw` fits the view again if its box changed. */
     let leftModel = false;
+    /** Model's panel, opened again from "Your part" in the step names (`flow.returnTo`), was shown at the last update. */
+    let reopened = false;
+    /** That panel has closed since the last frame; `draw` fits a view nobody turned again if its box changed. */
+    let closedPanel = false;
     const onOrbitChange = (): void => {
       if (gesture) holesFitted = fitStands = false;
     };
@@ -606,7 +611,11 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     let clearPending = false;
     /** Set where the holes are fitted in `update`; `draw` fits them again, against the page as laid out by then. */
     let holesPending = false;
-    const underSheet = (): boolean => framed === 'other' && (services.sheetBottom?.(canvas) ?? 0) > 0;
+    /**
+     * A phone's sheet lies over the view (the download card's, the comparison's). Never Model's: its sheet stands under
+     * the view's box, and the reopened panel is the one Model panel at the view step `other`.
+     */
+    const underSheet = (): boolean => framed === 'other' && !canvas.closest("[data-drawer='model']") && (services.sheetBottom?.(canvas) ?? 0) > 0;
     const keepClear = (): void => {
       const points = mustSee();
       if (points.length === 0) return;
@@ -862,6 +871,9 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       // The drawer closes with this update, and the page is laid out before the next frame: see `draw`. The size
       // question's too, where Model was answered before it was asked (a board changed later; GF17).
       if (leaving || (was === 'size' && step !== 'size')) leftModel = true;
+      const panel = state.flow.open === 'model' && state.flow.returnTo !== null;
+      if (reopened && !panel) closedPanel = true;
+      reopened = panel;
       request();
     };
     const setFront = (next: boolean): void => {

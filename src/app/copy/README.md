@@ -47,8 +47,9 @@ your copy file (update its importers); nothing is added to it.
   `reconcile(prev, next)` (drops answers whose ground changed; runs on every store `set`), `answer`, `unanswer`.
   A step that gets a new way to be done or a new value changes its own `case` in `stepDone` and `describe`.
 - `flow.answered[step]` is set by the step's primary through the controller's `answerStep(id)` (region `flow`);
-  `flow.open` is a done step reopened from the step strip; `flow.returnTo` is reserved for B5's `Back to the review`
-  (L1 never sets it; `closeStep()` is where it is read).
+  `flow.open` is a done step reopened from the step strip; `flow.returnTo` is the step a reopened step's primary leads to:
+  `'review'` for B5's `Back to the review`, `'hangs'` for Model opened from "Your part" in the step names (owner
+  decision 84; `openStep(id, returnTo)` sets it, `confirmModel()` reads it, `closeStep()` clears it).
 - `<Panel step shown question help primary busy stale testId>`: the question is `h2#q-<step>` with
   `data-testid="question-<step>"`; the primary is sticky and keeps the given `testId`. App moves focus to the question
   and scrolls to the top on every change of the shown step; a step never scrolls or focuses on its own.
@@ -59,7 +60,7 @@ your copy file (update its importers); nothing is added to it.
 
 | Field | Owner | Meaning |
 | --- | --- | --- |
-| `flow` | L1 | answers, the reopened step, `returnTo` (B5) |
+| `flow` | L1 | answers, the reopened step, `returnTo` (B5; Model from "Your part", owner decision 84) |
 | `use` | L1 stub, B3a | the Use answer |
 | `fit` | B4 | word, value, test date, no board nearby |
 | `remembered` | A1, B1, B4 | which values came from storage |

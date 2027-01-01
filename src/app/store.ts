@@ -14,7 +14,8 @@ export type ModelBanner = 'unit' | 'not-solid' | 'proxy' | 'notes';
 /**
  * The Model step's banners shown for `model`, in order: the unit question when the file declares no unit, mm is
  * applied and a unit is suggested; not-solid when an included body is not solid; proxy when the view draws a
- * proxy; notes when the reader has something to say, which opens the panel on Model's list and has no banner of
+ * proxy; notes when the worker has a sentence for the list (a reader's note, or a repair that changes the shape: a
+ * hole filled, a triangle left out; owner decision 83), which opens the panel on Model's list and has no banner of
  * its own. A banner in `dismissed` is not shown.
  */
 export function modelBanners(model: ModelData, dismissed: readonly ModelBanner[]): ModelBanner[] {
@@ -26,6 +27,13 @@ export function modelBanners(model: ModelData, dismissed: readonly ModelBanner[]
   if (notes.length > 0) shown.push('notes');
   return shown.filter((banner) => !dismissed.includes(banner));
 }
+
+/**
+ * Whether Model's panel has a list under "What skadify changed" for `model`: a note, a triangle turned to face out, or
+ * a unit that is not the file's own. The panel shows its list by this, and "Your part" in the step names opens the
+ * panel again by it (owner decision 84), so the two cannot differ.
+ */
+export const hasList = (m: ModelData): boolean => m.notes.length + m.report.flipped > 0 || m.unit.applied !== (m.unit.declared ?? 'mm');
 
 /**
  * The back face of the store's model (§6.6): analyze.back's answer and which candidate is used: the first, or the
@@ -108,7 +116,8 @@ export type StepId = 'board' | 'model' | 'side' | 'hangs' | 'use' | 'hooks' | 'f
  * Where the flow stands beyond what the geometry state says (`app/flow.ts`). `answered`: the steps the user answered
  * with their primary button, kept until what the answer rests on changes (`flow.reconcile`). `open`: a done step
  * reopened from the step strip, shown in place of the active step; null shows the active step. `returnTo`: the step a
- * reopened step's primary goes back to (B5's "Back to the review"); L1 never sets it.
+ * reopened step's primary goes back to: 'review' for a step opened by the download card's Fit link (B5's "Back to the
+ * review"), 'hangs' for Model opened from "Your part" in the step names (owner decision 84); null otherwise.
  */
 export interface FlowState {
   answered: Readonly<Partial<Record<StepId, true>>>;

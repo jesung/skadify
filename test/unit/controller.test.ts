@@ -3096,3 +3096,115 @@ describe('app/controller: the comparison (B3a)', () => {
     expect(store.get()).toMatchObject({ spacing: 0, place: { selected: 0 } });
   });
 });
+
+// Owner decision 84: "Your part" in the step names opens Model's panel again with the step its Continue leads to.
+describe('app/controller: Model opened again with a step to go on to (`returnTo`)', () => {
+  /** A part with its pose confirmed, under the frame's reconcile as App wires the store: Use is the active step. */
+  const confirmed = (over: Partial<ModelData> = {}) => {
+    const store = createStore(
+      {
+        // Wider than a board's hole: the size question is not open.
+        ...withModel({ ...fakeModel(), bbox: { min: [0, 0, 0], max: [100, 100, 0] }, ...over }),
+        back: { candidates: [candidateOf(6000)], confidence: 1, chosen: 0, picked: null, confirmed: true },
+        up: { candidates: [upCandidateOf([0, -1, 0])], confidence: 1, chosen: 0, rollDeg: 0 },
+        mount: mountOf([0, -1, 0], [0, 0, 1]),
+        flow: { ...initialState.flow, answered: { board: true, model: true, side: true } },
+      },
+      reconcile,
+    );
+    return { store, controller: new Controller(store, () => new FakeClient(), () => {}) };
+  };
+
+  it('openStep keeps the step with the step it opens; the active step keeps none', () => {
+    const { store, controller } = confirmed();
+    expect(activeStepOf(store.get())).toBe('use');
+    controller.openStep('model', 'hangs');
+    expect(store.get().flow).toMatchObject({ open: 'model', returnTo: 'hangs' });
+    // The same call again changes nothing, and sets nothing.
+    const flow = store.get().flow;
+    controller.openStep('model', 'hangs');
+    expect(store.get().flow).toBe(flow);
+    // Opened without one (Back, "Choose another file"): none is kept from before.
+    controller.openStep('model');
+    expect(store.get().flow).toMatchObject({ open: 'model', returnTo: null });
+    controller.openStep('model', 'hangs');
+    controller.openStep('hangs');
+    expect(store.get().flow).toMatchObject({ open: 'hangs', returnTo: null });
+    // The active step is no reopened step: nothing to go back from.
+    controller.openStep('use', 'hangs');
+    expect(store.get().flow).toMatchObject({ open: null, returnTo: null });
+    // A step not reached opens nothing.
+    controller.openStep('model', 'hangs');
+    controller.openStep('hooks', 'hangs');
+    expect(store.get().flow).toMatchObject({ open: 'model', returnTo: 'hangs' });
+  });
+
+  it('Continue in that panel shows the step kept and forgets it; without one it shows the active step', () => {
+    const { store, controller } = confirmed();
+    controller.openStep('model', 'hangs');
+    controller.confirmModel();
+    expect(store.get().flow).toMatchObject({ open: 'hangs', returnTo: null, answered: { board: true, model: true, side: true } });
+    expect(flowView(store.get()).shown).toBe('hangs');
+    expect(store.get().dismissed).toEqual(['unit']);
+    // Without a step to go on to: the active step.
+    controller.openStep('model');
+    controller.confirmModel();
+    expect(store.get().flow).toMatchObject({ open: null, returnTo: null });
+    expect(flowView(store.get()).shown).toBe('use');
+  });
+
+  it('closeStep and hangAnother leave no step to go on to at Model', () => {
+    const { store, controller } = confirmed();
+    controller.openStep('model', 'hangs');
+    controller.closeStep();
+    expect(store.get().flow).toMatchObject({ open: null, returnTo: null });
+    controller.openStep('model', 'hangs');
+    controller.hangAnother();
+    expect(store.get().flow).toMatchObject({ open: 'model', returnTo: null });
+  });
+
+  it('after a unit change in that panel the step kept cannot be opened yet: Continue answers Model and the flow goes on from Side', () => {
+    const { store, controller } = confirmed();
+    controller.openStep('model', 'hangs');
+    // A new mesh, and the analysis to run again, as a settled unit change leaves the store.
+    const model = store.get().model as ModelData;
+    store.set({ model: { ...model, mesh: { ...model.mesh } }, back: null, up: null, mount: null });
+    expect(store.get().flow).toMatchObject({ open: 'model', returnTo: 'hangs', answered: { board: true } });
+    expect(store.get().flow.answered.model).toBeUndefined();
+    controller.confirmModel();
+    expect(store.get().flow).toMatchObject({ open: null, returnTo: null, answered: { board: true, model: true } });
+    expect(activeStepOf(store.get())).toBe('side');
+  });
+
+  it('a file read closes the panel and forgets the step kept (the frame’s reconcile)', () => {
+    const { store, controller } = confirmed();
+    controller.openStep('model', 'hangs');
+    store.set({ phase: 'loading' });
+    expect(store.get().flow).toMatchObject({ open: 'model', returnTo: 'hangs' });
+    store.set({ phase: 'ready', model: { ...fakeModel(), bbox: { min: [0, 0, 0], max: [100, 100, 0] } }, back: null, up: null, mount: null });
+    expect(store.get().flow).toMatchObject({ open: null, returnTo: null });
+    expect(activeStepOf(store.get())).toBe('model');
+  });
+
+  it('while the size question is open Continue does nothing and the step stays kept; answered, Continue goes on to it', () => {
+    // No press at `/` opens the size question in this panel (a unit chosen answers it, a body left out keeps the
+    // file's size, a board is picked on its own card): the state is set here, so the rule is held all the same.
+    const { store, controller } = confirmed();
+    controller.openStep('model', 'hangs');
+    store.set({ model: { ...(store.get().model as ModelData), bbox: { min: [0, 0, 0], max: [3, 2, 1] } } });
+    const asked = store.get().flow;
+    expect(asked).toMatchObject({ open: 'model', returnTo: 'hangs' });
+    controller.confirmModel();
+    expect(store.get().flow).toBe(asked);
+    expect(store.get().dismissed).toEqual([]);
+    // With the question open from the start, Model is the active step: it is opened as no reopened step, and keeps none.
+    controller.openStep('model', 'hangs');
+    expect(store.get().flow).toMatchObject({ open: null, returnTo: null });
+    store.set({ flow: asked });
+    // "No, it really is this small".
+    controller.dismissBanner('unit');
+    expect(store.get().flow).toMatchObject({ open: 'model', returnTo: 'hangs' });
+    controller.confirmModel();
+    expect(store.get().flow).toMatchObject({ open: 'hangs', returnTo: null });
+  });
+});

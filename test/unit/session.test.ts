@@ -10,6 +10,7 @@ import { UNIT_SCALE } from '../../src/io/units';
 import { AppError, type StageName } from '../../src/rpc/protocol';
 import type { OpContext } from '../../src/rpc/server';
 import { createSession } from '../../src/workers/session';
+import { sampleMesh } from '../../src/app/sampleShapes';
 import { natural, posed, POSES } from '../fixtures/zoo';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
@@ -24,6 +25,7 @@ import {
   garbage,
   gridCube,
   gussetShelf,
+  holed,
   inches,
   join,
   meshOf,
@@ -31,7 +33,9 @@ import {
   plyElements,
   plyFile,
   open,
+  reversed,
   slab,
+  sliver,
   soup,
   translated,
   tray,
@@ -159,6 +163,54 @@ describe('workers/session', () => {
     expectClose(model.comM, [0, 15.3561, -11.3263], 4);
     expect(model.report).toEqual({ welded: 127, degenerate: 10, duplicate: 0, flipped: 2, openEdges: 0, nonManifoldEdges: 0, holesFilled: 2, nanDropped: 0 });
     expect(bufferProblems(model.mesh)).toEqual([]);
+  });
+
+  // Owner decision 83: a repair that changes the shape is a sentence in `notes`, which stops the file at Model
+  // (app/store modelBanners); triangles only turned are counted in the report and stop nothing.
+  const HOLES = '2 holes in the model’s surface were filled.';
+  const LEFT_OUT = '10 triangles with no area, or repeated, were left out.';
+
+  it('a repair that changed the shape is said in notes, holes first; a unit change, a body change and a replay keep it', async () => {
+    const session = createSession();
+    const loaded = await session.load({ file: fileOf(binaryStl(await soup())), name: 'soup.stl' }, context());
+    expect(loaded.notes).toEqual([HOLES, LEFT_OUT]);
+    expect((await session.setUnit({ unit: 'inch' }, context())).notes).toEqual([HOLES, LEFT_OUT]);
+    await session.setBodies({ included: [true] }, context());
+    expect(session.current()?.notes).toEqual([HOLES, LEFT_OUT]);
+    expect(session.current()?.report).toMatchObject({ holesFilled: 2, degenerate: 10, flipped: 2 });
+    const replayed = await createSession().load({ model: structuredClone(session.current() as ModelData) }, context());
+    expect(replayed.notes).toEqual([HOLES, LEFT_OUT]);
+  });
+
+  it('one hole filled and nothing else, one triangle left out and nothing else: each its one sentence', async () => {
+    const hole = await load(binaryStl(await holed()), 'holed.stl');
+    expect(hole.report).toMatchObject({ holesFilled: 1, degenerate: 0, duplicate: 0, flipped: 0, openEdges: 0, nonManifoldEdges: 0 });
+    expect(hole.notes).toEqual(['A hole in the model’s surface was filled.']);
+    expect(hole.bodies.map((b) => b.solid)).toEqual([true]);
+    const left = await load(binaryStl(await sliver()), 'sliver.stl');
+    expect(left.report).toMatchObject({ holesFilled: 0, degenerate: 1, duplicate: 0, flipped: 0, openEdges: 0, nonManifoldEdges: 0 });
+    expect(left.notes).toEqual(['A triangle with no area, or repeated, was left out.']);
+    expect(left.bodies.map((b) => b.solid)).toEqual([true]);
+  });
+
+  it('a file with a repair and a reader’s note: the repair’s sentence is first', async () => {
+    // The slab without its last triangle (a hole the repair fills), and a face of two indices (the reader's note).
+    const [vertices, faces] = plyElements(await slab());
+    if (!vertices || !faces) throw new Error('plyElements gives two elements');
+    const model = await load(plyFile('ascii', [vertices, { ...faces, rows: [...faces.rows.slice(0, -1), [[0, 1]]] }]), 'holed.ply');
+    expect(model.report).toMatchObject({ holesFilled: 1, degenerate: 0, duplicate: 0 });
+    expect(model.notes).toEqual(['A hole in the model’s surface was filled.', 'A face or strip in the file has fewer than 3 corners. It has no surface and was left out.']);
+  });
+
+  it('triangles only turned, and the three samples: nothing in notes', async () => {
+    const turned = await load(binaryStl(reversed(await slab())), 'reversed.stl');
+    expect(turned.report).toMatchObject({ flipped: 12, holesFilled: 0, degenerate: 0, duplicate: 0 });
+    expect(turned.notes).toEqual([]);
+    for (const id of ['planter', 'headphone-hanger', 'tray'] as const) {
+      const sample = await load(binaryStl(sampleMesh(id)), `${id}.stl`);
+      expect(sample.notes, id).toEqual([]);
+      expect(sample.report, id).toMatchObject({ flipped: 0, holesFilled: 0, degenerate: 0, duplicate: 0 });
+    }
   });
 
   it('loads an open model as not solid, not as an error', async () => {
