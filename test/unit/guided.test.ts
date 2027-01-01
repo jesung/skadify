@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { answer, flowView } from '../../src/app/flow';
 import { autoLayout, autoPick, autoStep, guidedDrawer, guidedScreen } from '../../src/app/guided';
-import { autoReason } from '../../src/app/guidedLater';
+import { autoReason, narrowedWidth } from '../../src/app/guidedLater';
+import { mm } from '../../src/app/copy/fitWords';
+import { SIDEWAYS, sidewaysBuilt } from '../../src/app/copy/sideways';
 import { initialState, type AppState, type BackState, type PlaceState, type UpState } from '../../src/app/store';
 import type { BackCandidate, ModelData, MountContext } from '../../src/geom/types';
 import type { Suggestion } from '../../src/systems/types';
@@ -215,5 +217,29 @@ describe('the quiet example (owner, 2026-12-18)', () => {
     const body = group.children[0] as InstanceType<typeof Mesh>;
     expect(body).toBeInstanceOf(Mesh);
     expect((body.material as { opacity: number }).opacity).toBe(EXAMPLE_QUIET.fill);
+  });
+});
+
+// "Printed sideways with supports" (owner decision 85): the button's words are the owner's, and the line under it is
+// the shown build's own numbers.
+describe('the download card’s “printed sideways with supports” button', () => {
+  it('the words, letter for letter', () => {
+    expect(SIDEWAYS).toBe('My model will be printed sideways with supports');
+    expect(sidewaysBuilt('4.2 mm', '0.4 mm')).toBe('Hooks built 4.2 mm wide, 0.4 mm narrower.');
+    // One row at 320 px with the widest number (Snug, 4.25 mm).
+    expect(sidewaysBuilt('4.25 mm', '0.4 mm').length).toBeLessThanOrEqual(42);
+  });
+
+  it('narrowedWidth: the build’s own width and narrowing; null where the hooks are built as set or have no width', () => {
+    expect(narrowedWidth({ widthMargin: 0, orientation: { width: 4.6 } })).toBeNull();
+    expect(narrowedWidth({ widthMargin: 0.4, orientation: { width: null } })).toBeNull();
+    const n = narrowedWidth({ widthMargin: 0.4, orientation: { width: 4.6 } });
+    expect(n?.built).toBeCloseTo(4.2, 9);
+    expect(n?.set).toBe(4.6);
+    // As the card words them, at each of the three fits.
+    for (const [set, built] of [[4.6, '4.2 mm'], [4.5, '4.1 mm'], [4.65, '4.25 mm']] as const) {
+      const w = narrowedWidth({ widthMargin: 0.4, orientation: { width: set } });
+      expect(w && sidewaysBuilt(mm(w.built), mm(w.set - w.built))).toBe(`Hooks built ${built} wide, 0.4 mm narrower.`);
+    }
   });
 });

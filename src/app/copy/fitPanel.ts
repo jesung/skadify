@@ -15,8 +15,6 @@ export const FIT_WORDS_LEGEND = 'Fit';
 export const FIT_USUAL_REASON = 'the usual fit.';
 /** In the warning colour while the fit is untested. */
 export const FIT_UNTESTED = 'Not tested on your board.';
-/** The hooks narrowed for the print position, in the panel, under the small print (owner decisions 20 and 32). */
-export const fitNarrowerLine = (built: string, by: string): string => `Built ${built} wide: the hooks are ${by} narrower for the print position you chose.`;
 /** Spacing in the panel, beside the fit it is built with (owner decision 20): `Also built with Spacing +0.3%, set below.` */
 export const fitSpacingLine = (spacing: string): string => `Also built with ${spacing}, set below.`;
 

@@ -325,22 +325,23 @@ describe('app/compare: the pick', () => {
     expect(pickedFacts(built, s, { mesh, addedMm3: 2400, spacing: 0 })[2]?.value).toBe(filamentText(5000));
   });
 
-  it('the summary keeps the wide-spacing warning: for Spacing as set before the build answers, then for the build’s own Spacing and narrowing', () => {
+  it('the summary keeps the wide-spacing warning: for Spacing as set before the build answers, then for the build’s own Spacing, at the set hook width whether or not the build is narrowed (the lead’s default under decision 85, question 8)', () => {
     const s = wide.suggestions.find((x) => spreadText(x.placement) !== null) as Suggestion;
     const index = wide.suggestions.indexOf(s);
     const small = (p: PlaceState, spacing?: number): string | undefined => pickedFacts(p, s, undefined, spacing)[4]?.small;
     expect(small(place(index))).toBe(spreadText(s.placement) as string);
     expect(small(place(index), 0.3)).toBe(spreadText(s.placement, 0.3) as string);
-    // Built at another Spacing than is set now (a change under way), and narrower: the build's own values are said.
+    // Built at another Spacing than is set now (a change under way), and narrower: the build's own Spacing is said, and
+    // the narrowing is not counted as play (supports make the printed hook wider than built), though counted it would
+    // leave no warning to say.
     const summary = { volumeBefore: 1, volumeAfter: 2, widthMargin: 0.1, spread: { pct: 0.2, moved: 0, nearEdge: 0, margin: 0 } } as unknown as BuildSummary;
     const built: PlaceState = { ...place(index), build: { ok: true, summary } };
-    // With the 4.6 mm hook (owner decision 30) the narrower build has play enough that no warning is left to say.
-    expect(small(built, 0.3) ?? null).toBe(spreadText(s.placement, 0.2, 0.1));
     expect(spreadText(s.placement, 0.2, 0.1)).toBeNull();
+    expect(small(built, 0.3)).toBe(spreadText(s.placement, 0.2, 0) as string);
     expect(small(built, 0.3)).not.toBe(small(place(index), 0.3));
-    // Built at its own Spacing without the narrowing: the warning is the build's, not the one for Spacing as set now.
+    // Built at its own Spacing without the narrowing: the same warning, letter for letter.
     const plain: PlaceState = { ...place(index), build: { ok: true, summary: { ...summary, widthMargin: 0 } as BuildSummary } };
-    expect(small(plain, 0.3)).toBe(spreadText(s.placement, 0.2, 0) as string);
+    expect(small(plain, 0.3)).toBe(small(built, 0.3));
     expect(small(plain, 0.3)).not.toBe(small(place(index), 0.3));
   });
 });

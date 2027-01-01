@@ -2596,6 +2596,95 @@ describe('app/controller: the build and the export (L5a2)', () => {
     await plain;
   });
 
+  it('printed sideways with supports (owner, 2027-01-01): the card is built again 0.4 mm narrower, named for no position; Download sends that build’s request, written as filed; off builds at the set width again; off the guided page it does nothing; it goes off when a file is loaded', async () => {
+    const { store, client, controller } = await built();
+    controller.setSideways(true);
+    expect(controller.sideways).toBe(false);
+    await flush();
+    expect(client.calls).toHaveLength(3);
+    expect(store.get().place?.build).toMatchObject({ ok: true, summary: SUMMARY });
+    controller.keepAsFiled();
+    controller.setSideways(true);
+    expect(controller.sideways).toBe(true);
+    expect(store.get()).toMatchObject({ orientation: 'original', busy: { stage: 'boolean' }, place: { build: null } });
+    await flush();
+    expect(client.nth(3)).toMatchObject({ op: 'build.apply', args: { build: { margin: 0.4 } } });
+    expect((client.nth(3).args as { build: object }).build).not.toHaveProperty('orientation');
+    client.nth(3).resolve(NARROW);
+    await flush();
+    expect(store.get()).toMatchObject({ busy: null, place: { build: { ok: true, summary: NARROW } } });
+    expect(client.calls).toHaveLength(4);
+    const done = controller.exportFile();
+    await flush();
+    expect(client.nth(4)).toMatchObject({ op: 'export.encode', args: { build: { margin: 0.4 }, orientation: 'original' } });
+    expect((client.nth(4).args as { build: object }).build).not.toHaveProperty('orientation');
+    client.nth(4).resolve({ bytes: Uint8Array.of(1), fileName: 'good-skadis-hook.3mf', mime: 'model/3mf' });
+    await done;
+    controller.setSideways(false);
+    await flush();
+    expect(client.nth(5)).toMatchObject({ op: 'build.apply', args: { build: { margin: 0 } } });
+    client.nth(5).resolve(SUMMARY);
+    await flush();
+    expect(store.get()).toMatchObject({ busy: null, place: { build: { ok: true, summary: SUMMARY } } });
+    expect(client.calls).toHaveLength(6);
+    // On again, then a file is loaded (a sample, a drop): "my model" is the one that was there, and the button is off.
+    controller.setSideways(true);
+    await flush();
+    client.nth(6).resolve(NARROW);
+    await flush();
+    expect(controller.sideways).toBe(true);
+    // "Hang another part" pressed and nothing loaded ("Keep the part I have"): still on, and nothing is built again.
+    controller.hangAnother();
+    controller.closeStep();
+    expect(controller.sideways).toBe(true);
+    expect(store.get().place?.build).toMatchObject({ ok: true, summary: NARROW });
+    expect(client.calls).toHaveLength(7);
+    const loaded = controller.loadFile(fakeFile('other.stl'));
+    await flush();
+    const load = client.calls.findLast((c) => c.op === 'session.load');
+    expect(controller.sideways).toBe(true);
+    load?.resolve(fakeModel());
+    await loaded;
+    expect(store.get()).toMatchObject({ fileName: 'other.stl', place: null });
+    expect(controller.sideways).toBe(false);
+  });
+
+  it('printed sideways with supports: with no build standing (none yet, or one in flight) the press is refused and the field is unchanged', async () => {
+    const { store, client, controller } = await building();
+    controller.keepAsFiled();
+    // The first build has not answered: nothing is built again, and the field does not say a narrowing nothing shows.
+    controller.setSideways(true);
+    expect(controller.sideways).toBe(false);
+    await flush();
+    expect(client.calls).toHaveLength(3);
+    client.nth(2).resolve(SUMMARY);
+    await flush();
+    controller.setSideways(true);
+    expect(controller.sideways).toBe(true);
+    // The narrowed build is in flight: a press to turn it off is refused too, and the field still names that build.
+    expect(store.get().place?.build).toBeNull();
+    controller.setSideways(false);
+    expect(controller.sideways).toBe(true);
+    await flush();
+    expect(client.calls).toHaveLength(4);
+    expect(client.nth(3)).toMatchObject({ op: 'build.apply', args: { build: { margin: 0.4 } } });
+    // A build that failed stands: the press is taken and the part is built again, at the width asked for.
+    client.nth(3).reject(new AppError('boolean-failed', 'The hooks could not be joined.'));
+    await flush();
+    expect(store.get().place?.build).toMatchObject({ ok: false, error: { code: 'boolean-failed' } });
+    controller.setSideways(false);
+    expect(controller.sideways).toBe(false);
+    await flush();
+    expect(client.calls).toHaveLength(5);
+    expect(client.nth(4)).toMatchObject({ op: 'build.apply', args: { build: { margin: 0 } } });
+    // No layouts at all: refused.
+    const bare = setup(confirmed());
+    bare.controller.keepAsFiled();
+    bare.controller.setSideways(true);
+    expect(bare.controller.sideways).toBe(false);
+    expect(bare.client.calls).toHaveLength(0);
+  });
+
   it('Auto that turns the part on its side (owner decision 32): the first build says so, and the card is built again narrowed for it; the next build on that mount is narrowed at once', async () => {
     const { store, client, controller } = await building();
     const turned = { ...SUMMARY, orientation: { ...SUMMARY.orientation, auto: 'on-side' as const } };

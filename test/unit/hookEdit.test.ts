@@ -8,7 +8,7 @@ import { emptyLine, statusLine } from '../../src/app/copy/hooks';
 import { fixFirst, hookName } from '../../src/app/copy/hooksEdit';
 import { hookEditorOf } from '../../src/app/hookEditing';
 import { flowView, reconcile, stepDone } from '../../src/app/flow';
-import { apartNow, choicesOf, EDIT_FROM_BEHIND, editGround, editReady, editSummary, editView, holeMarks, holesOf, lockLineNow, MAX_EDIT_HOLES, placementOf, pointedHook, recordCheck, type EditView } from '../../src/app/hookEdit';
+import { apartNow, choicesOf, EDIT_FROM_BEHIND, editFacts, editGround, editReady, editSummary, editView, holeMarks, holesOf, lockLineNow, MAX_EDIT_HOLES, placementOf, pointedHook, recordCheck, type EditView } from '../../src/app/hookEdit';
 import { lockRoomLine } from '../../src/app/layoutFacts';
 import { spreadOf } from '../../src/app/compare';
 import { createStore, initialState, type AppState, type Store } from '../../src/app/store';
@@ -803,6 +803,13 @@ describe('app/controller: hook edits (B3b)', () => {
     const warning = spreadOf(edited, 0);
     expect(warning).toMatch(/^Hooks 160 mm apart: /);
     expect(rows().fits).toMatchObject({ value: 'Yes', small: warning });
+    // A build narrowed by "printed sideways with supports" (decision 85) carries the warning of one that is not: at the
+    // built width these hooks would have none.
+    const narrowed = { volumeBefore: 1, volumeAfter: 2, widthMargin: 0.4, spread: null } as unknown as BuildSummary;
+    const state = store.get();
+    const shown = { ...state, place: { ...(state.place as NonNullable<AppState['place']>), build: { ok: true as const, summary: narrowed } } };
+    expect(spreadOf(edited, 0, 0.4)).toBeNull();
+    expect(editFacts(shown, editView(shown) as EditView, undefined).find((r) => r.key === 'fits')).toMatchObject({ value: 'Yes', small: warning });
     expect(client.last('build.preview').args.placement?.params.spacing).toBeUndefined();
     // Spacing set: the same hooks drawn and built again with it; nothing of the edit moves, and no undo step is made.
     const draws = client.count('build.preview');

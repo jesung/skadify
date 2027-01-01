@@ -143,6 +143,11 @@ a listener.
   (`BOARD_T_REFUSED`, `copy/boardThickness.ts`). Leaving 5 mm is asked in the pop-up
   (`src/ui/BoardThicknessAsk.tsx`). A thickness that is not 5 mm is named with `boardTBuilt` in
   `class="card-warning" role="note"` wherever a build is named. All of it is in the `steps` chunk.
+- "My model will be printed sideways with supports" (owner decision 85) is `copy/sideways.ts`: the button's words
+  (`SIDEWAYS`, the owner's own) and the sentence of a narrowed build (`sidewaysBuilt`, "Hooks built 4.2 mm wide, 0.4
+  mm narrower."), on the download card and in the Fit drawer only. A file of its own in the `steps` chunk, not in
+  `copy/guidedLater.ts`, which the help page loads. The numbers are the shown build's (`narrowedWidth`,
+  `src/app/guidedLater.ts`), never the button's state.
 - A remembered thickness is asked about again once per load of the page (L4c2b; owner, 2026-12-24: "Use it, ask
   again, with the option to dismiss this popup"), by the one host `<BoardThicknessAgain />`
   (`src/ui/BoardThicknessAgain.tsx`, rendered by `GuidedLater` beside its card), over the first card that names it.

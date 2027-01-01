@@ -207,8 +207,8 @@ export function editFacts(s: ViewState & Pick<AppState, 'spacing'>, view: EditVi
     // many) is said once, by the panel's status line (`issueLines`): the row says No and does not repeat it.
     ...(view.blocked && view.reason ? { fits: { ok: false as const, reason: view.red !== null ? view.reason : null } } : {}),
     // The wide-spacing warning of the hooks as they stand (owner decision 19), as the comparison shows it: at the
-    // build's Spacing and narrowing once it has answered, else at the Spacing set.
-    spread: spreadOf(view.placement, summary ? (summary.spread?.pct ?? 0) : s.spacing, summary?.widthMargin ?? 0),
+    // build's Spacing once it has answered, else at the Spacing set; at the set hook width, narrowed or not (lead's default, decision 85).
+    spread: spreadOf(view.placement, summary ? (summary.spread?.pct ?? 0) : s.spacing),
   });
 }
 

@@ -5,6 +5,7 @@ import { siteAt } from '../systems/lattice';
 import { systemOf } from '../systems/registry';
 import type { Suggestion } from '../systems/types';
 import type { MountContext } from '../geom/types';
+import type { BuildSummary } from '../build/apply';
 
 /**
  * Why the picked layout is the one for the Use answer; null when it is not the suggested one, or when the reason names a
@@ -29,4 +30,14 @@ export function layoutThumb(s: Suggestion, mount: MountContext): LayoutThumb | n
     return { x, z, foot: it.role !== 'primary' };
   });
   return { rect: mount.contactRect, marks };
+}
+
+/**
+ * The hooks' width while the shown build has them narrower than set, mm: as built (`width − widthMargin`) and as set;
+ * null where they are built as set. The build's own numbers, whatever asked for the narrowing ("printed sideways with
+ * supports", owner, 2027-01-01): the download card's line and the Fit drawer's read this.
+ */
+export function narrowedWidth(summary: { widthMargin: number; orientation: Pick<BuildSummary['orientation'], 'width'> }): { built: number; set: number } | null {
+  const { width } = summary.orientation;
+  return summary.widthMargin > 0 && width !== null ? { built: width - summary.widthMargin, set: width } : null;
 }

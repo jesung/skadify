@@ -24,12 +24,16 @@ export interface SpacingInfo {
 }
 export const SpacingContext = createContext<SpacingInfo>({ spacing: 0, onSpacing: () => {} });
 
-/** The wide-spread warning for the chosen card as it is built (Spacing applied, the build's narrowing), or null. */
+/**
+ * The wide-spread warning for the chosen card as it is built (Spacing applied), or null. At the set hook width, whether
+ * or not the build is narrowed ("printed sideways with supports"; the lead's default under decision 85): supports make the printed hook
+ * wider than built, so the narrowing is not counted as play.
+ */
 function warningOf(place: PlaceState | null, spacing: number): string | null {
   const suggestion = selectedSuggestion(place);
   if (!suggestion) return null;
   const built = place?.build?.ok ? place.build.summary : null;
-  const w = spreadWarning(withSpacing(suggestion.placement, built ? (built.spread?.pct ?? 0) : spacing), built?.widthMargin ?? 0);
+  const w = spreadWarning(withSpacing(suggestion.placement, built ? (built.spread?.pct ?? 0) : spacing));
   return w ? spreadWarningText(w) : null;
 }
 

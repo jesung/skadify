@@ -56,6 +56,9 @@
 - **Beta tags**: what skadify builds but nobody has printed and tried yet is marked Beta: a board that is not 5 mm
   thick, Spacing, layouts with hooks more than 80 mm apart across or 100 mm apart down, and the slot boards. Nothing
   is switched off and nothing is built differently.
+- **Download** (SKADIS): a new button, “My model will be printed sideways with supports”. Press it and the part is
+  built again with its hooks 0.4 mm narrower (4.2 mm at Normal); the card says so. Press it again to go back. Nothing
+  is remembered.
 
 ## 1.0.0
 

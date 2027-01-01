@@ -13,7 +13,6 @@ import {
   FIT_USE,
   FIT_USUAL_REASON,
   FIT_WORDS_LEGEND,
-  fitNarrowerLine,
   fitQuestion,
   fitSpacingLine,
   fitUseUntested,
@@ -21,6 +20,7 @@ import {
   SLOT_ADJUST_HELP,
   slotLine,
 } from '../../app/copy/fitPanel';
+import { sidewaysBuilt } from '../../app/copy/sideways';
 import { HOOK_NONE_HELP } from '../../app/copy/fitAdjust';
 import { fitTestWhat } from '../../app/copy/fitTestPieces';
 import { setBoardT } from '../../app/boardThickness';
@@ -48,7 +48,7 @@ import '../styles/fitAdjust.css';
 /**
  * Fit (step 7; B4; combined spec §8): three words for how tight, with the one number behind them under Adjust, the
  * untested state in words, one sentence on what a fit test is, the lettered fit test, and Spacing (owner decision 19; ui/SpacingFit.tsx). The panel says
- * what is built (owner decision 20): the fit's number, the hooks narrowed for the print position (owner decision 32),
+ * what is built (owner decision 20): the fit's number, hooks built narrower than set (`narrowedWidth`; "printed sideways with supports", owner decision 85),
  * a Spacing and, as a warning, a board thickness that is not the usual (L4c1, L4c2; ui/BoardThickness.tsx), each
  * where it applies.
  *
@@ -224,7 +224,7 @@ export function FitStep({
       </p>
       {narrowed && !slots && (
         <p class="step-note" data-testid="fit-narrower">
-          {fitNarrowerLine(mm(narrowed.built), mm(narrowed.set - narrowed.built))}
+          {sidewaysBuilt(mm(narrowed.built), mm(narrowed.set - narrowed.built))}
         </p>
       )}
       {spaced && (

@@ -231,9 +231,18 @@ test('"No, this isn’t right" opens the way to change it, and nothing else does
   await expect(page.getByTestId('g-alt-1')).toHaveAttribute('aria-pressed', 'true', { timeout: 60_000 });
   await page.getByTestId('g-hooks-good').click();
   await ready(page, 'g-download-go');
-  // The slicer decides the print position (owner, 2026-12-18): the card names none and offers none.
+  // The slicer decides the print position (owner, 2026-12-18): the card names none and offers none. The one exception
+  // is the button "My model will be printed sideways with supports" (owner decision 85, which amends decision 37):
+  // the heading holds none of these words, and in the bar they are in that button's own text only.
   await expect(page.getByTestId('g-download')).toContainText('The part lies as it does in your file.');
-  await expect(page.getByTestId('g-download')).not.toContainText(/support|turn the part|position/i);
+  await expect(page.getByTestId('g-download').locator('.g-head')).not.toContainText(/support|turn the part|position/i);
+  await expect(page.getByTestId('g-sideways')).toHaveText('My model will be printed sideways with supports');
+  const besides = await page.getByTestId('g-download').evaluate((card) => {
+    const copy = card.cloneNode(true) as Element;
+    copy.querySelector('[data-testid="g-sideways"]')?.remove();
+    return copy.textContent ?? '';
+  });
+  expect(besides).not.toMatch(/support|turn the part|position/i);
   await expect(page.getByTestId('g-print')).toHaveCount(0);
   // Fit is behind a link: the panel opens as a drawer and its button leads back.
   await page.getByTestId('g-fit').click();
@@ -2104,4 +2113,311 @@ for (const size of [null, { width: 390, height: 667 }, { width: 390, height: 600
     await expect(alts.getByTestId('g-min')).toHaveAttribute('aria-expanded', 'false');
     await expect(alts.locator('.g-help')).toBeHidden();
   });
+}
+
+// ── "My model will be printed sideways with supports" (owner decision 85; DESIGN §6.12, "The button at `/`"). ──
+// A toggle on the SKADIS download card. Pressed, the part is built again with its hooks 0.4 mm narrower and a line
+// under the button says so, in the shown build's own numbers. skadify detects nothing about how the file lies; the
+// button is a field of the page, not a setting: it is stored nowhere and sent nowhere.
+const SIDEWAYS_WORDS = 'My model will be printed sideways with supports';
+const sidewaysLine = (built: string): string => `Hooks built ${built} mm wide, 0.4 mm narrower.`;
+/** The sample tray on SKADIS, to its download card, built. */
+async function trayBuilt(page: Page, board: 'skadis' | 'multiboard' | 'opengrid' = 'skadis'): Promise<void> {
+  await pickBoardCard(page, board);
+  await dropTo(page, 'tray');
+  await toDownload(page);
+}
+/** The button pressed (by a click), and the part built again: narrowed (`on`) or at the set width. */
+async function pressSideways(page: Page, on: boolean): Promise<void> {
+  await page.getByTestId('g-sideways').click();
+  await expect(page.getByTestId('g-sideways')).toHaveAttribute('aria-pressed', String(on));
+  if (on) await expect(page.getByTestId('g-sideways-line')).toBeVisible({ timeout: 60_000 });
+  else await expect(page.getByTestId('g-sideways-line')).toBeHidden({ timeout: 60_000 });
+  await built(page);
+}
+/** Download, its name and bytes, and Back from the after card to the download card. */
+async function saveAndBack(page: Page): Promise<{ name: string; bytes: Buffer }> {
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.getByTestId('g-download-go').click()]);
+  const bytes = readFileSync((await saved.path()) as string);
+  await expect(page.getByTestId('g-after')).toContainText('Saved');
+  await page.getByTestId('g-after-back').click();
+  await built(page);
+  return { name: saved.suggestedFilename(), bytes };
+}
+
+test('printed sideways with supports: pressed, the part is built 0.4 mm narrower and the card says so; pressed again, the download is the first one byte for byte @phone', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openGuided(page);
+  await trayBuilt(page);
+  const card = page.getByTestId('g-download');
+  const button = card.getByTestId('g-sideways');
+  const line = card.getByTestId('g-sideways-line');
+  // In the bar, before "Something to adjust?"; a toggle, off; the line is in the page and hidden.
+  await expect(button).toHaveText(SIDEWAYS_WORDS);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toHaveAttribute('aria-disabled', 'false');
+  await expect(card.locator('.g-bar [data-testid="g-sideways"] ~ .g-links')).toHaveCount(1);
+  await expect(line).toHaveCount(1);
+  await expect(line).toBeHidden();
+  const a = await saveAndBack(page);
+  expect(a.name).toBe('sample-tray-skadis-hook.3mf');
+  await pressSideways(page, true);
+  await expect(card).toContainText('Ready to print');
+  await expect(line).toHaveText(sidewaysLine('4.2'));
+  // The same name, other bytes: only the width of what skadify adds differs. It stays on through the download and Back.
+  const b = await saveAndBack(page);
+  expect(b.name).toBe(a.name);
+  expect(b.bytes.equals(a.bytes)).toBe(false);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(line).toHaveText(sidewaysLine('4.2'));
+  await pressSideways(page, false);
+  await expect(line).toHaveText('');
+  const c = await saveAndBack(page);
+  expect(c.name).toBe(a.name);
+  expect(c.bytes.equals(a.bytes)).toBe(true);
+});
+
+test('printed sideways with supports, by the keyboard: focus stays on the button while the part is joined and after, on and off; the line is a status that was there before the press @phone', async ({ page }) => {
+  await openGuided(page);
+  await trayBuilt(page);
+  const card = page.getByTestId('g-download');
+  const button = card.getByTestId('g-sideways');
+  const line = card.getByTestId('g-sideways-line');
+  await expect(line).toHaveAttribute('role', 'status');
+  await expect(line).toBeHidden();
+  // What has the focus, and whether the button says it is disabled, each time the card changes while it reads Joining.
+  await page.evaluate(() => {
+    const w = window as unknown as { joining: string[] };
+    w.joining = [];
+    new MutationObserver(() => {
+      const card = document.querySelector('[data-testid="g-download"]');
+      if (!card?.querySelector('#g-title')?.textContent?.startsWith('Joining')) return;
+      const b = card.querySelector('[data-testid="g-sideways"]');
+      w.joining.push(`${document.activeElement?.getAttribute('data-testid')} ${b?.getAttribute('aria-disabled')} ${(b as HTMLButtonElement | null)?.disabled}`);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  const joining = (): Promise<string[]> =>
+    page.evaluate(() => {
+      const w = window as unknown as { joining: string[] };
+      return w.joining.splice(0);
+    });
+  for (const on of [true, false]) {
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(button).toHaveAttribute('aria-pressed', String(on));
+    if (on) await expect(line).toHaveText(sidewaysLine('4.2'), { timeout: 60_000 });
+    else await expect(line).toBeHidden({ timeout: 60_000 });
+    await built(page);
+    // While joining: the focus is on the button, which is aria-disabled and never `disabled`.
+    const seen = await joining();
+    expect(seen.length, 'the card read Joining').toBeGreaterThan(0);
+    expect([...new Set(seen)]).toEqual(['g-sideways true false']);
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-disabled', 'false');
+    await expect(line).toHaveAttribute('role', 'status');
+  }
+});
+
+test('printed sideways with supports stays on through Fit and the format: the drawer and the card read the build’s own width at Normal, Loose and Snug @phone', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openGuided(page);
+  await trayBuilt(page);
+  const button = page.getByTestId('g-sideways');
+  const line = page.getByTestId('g-sideways-line');
+  // Not narrowed, the drawer has no such sentence.
+  await openFit(page);
+  await expect(page.getByTestId('fit-narrower')).toHaveCount(0);
+  await page.getByTestId('fit-primary').click();
+  await built(page);
+  await pressSideways(page, true);
+  await openFit(page);
+  // The drawer never shows 4.6 alone over a 4.2 build: the card's own sentence is under the number.
+  await expect(page.getByTestId('fit-narrower')).toHaveText(sidewaysLine('4.2'));
+  await expect(page.getByTestId('fit-number')).toContainText('4.6 mm');
+  const words = page.getByTestId('fit-words');
+  await words.getByText('Loose', { exact: true }).click();
+  await expect(page.getByTestId('fit-number')).toContainText('4.5 mm');
+  await expect(page.getByTestId('fit-narrower')).toHaveText(sidewaysLine('4.1'), { timeout: 60_000 });
+  await words.getByText('Snug', { exact: true }).click();
+  await expect(page.getByTestId('fit-number')).toContainText('4.65 mm');
+  await expect(page.getByTestId('fit-narrower')).toHaveText(sidewaysLine('4.25'), { timeout: 60_000 });
+  await page.getByTestId('fit-primary').click();
+  await built(page);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(line).toHaveText(sidewaysLine('4.25'));
+  // "STL instead": both stay.
+  await page.getByTestId('g-format').click();
+  await expect(page.getByTestId('g-download-go')).toContainText('STL');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(line).toHaveText(sidewaysLine('4.25'));
+});
+
+// Supports make the printed hook wider than built, so the narrowing is not counted as play: the warning is the one
+// for the set width, pressed or not (the lead's default under decision 85, question 8; it awaits the owner).
+test('printed sideways with supports leaves the wide-spacing warning as it is: a 200 × 160 box reads the same, letter for letter, before the press and after', async ({ page }) => {
+  await openGuided(page);
+  await pickBoardCard(page);
+  await dropTo(page, await wideBox());
+  await toDownload(page);
+  const warning = async (): Promise<string> => {
+    await openFit(page);
+    await expect(page.getByTestId('spacing-warning')).toBeVisible();
+    const text = (await page.getByTestId('spacing-warning').textContent()) ?? '';
+    await page.getByTestId('fit-primary').click();
+    await built(page);
+    return text;
+  };
+  const before = await warning();
+  expect(before).toMatch(/^Hooks \d+ mm apart: the outer ones may not go in/);
+  await pressSideways(page, true);
+  expect(await warning()).toBe(before);
+});
+
+test('printed sideways with supports is not kept and not sent: nothing of it is stored, no request is made from the press through the downloads and the press that turns it off, and a reload or a file loaded gives the button unpressed @phone', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openGuided(page);
+  await trayBuilt(page);
+  const button = page.getByTestId('g-sideways');
+  const line = page.getByTestId('g-sideways-line');
+  const stored = (): Promise<string> =>
+    page.evaluate(() => JSON.stringify([localStorage, sessionStorage].map((s) => Object.keys(s).sort().map((k) => [k, s.getItem(k)])).concat([[[location.href, document.cookie]]])));
+  const before = await stored();
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(`${r.method()} ${r.url()}`));
+  await pressSideways(page, true);
+  await expect(line).toHaveText(sidewaysLine('4.2'));
+  // Not a setting: the stores, the address and the cookies are what they were, and nothing was asked of any server.
+  expect(before).not.toMatch(/sideways|narrow|margin/i);
+  expect(await stored()).toBe(before);
+  expect(requests).toEqual([]);
+  // Nor by the narrowed build's download, the press that turns it off, or the download after that.
+  await saveAndBack(page);
+  await pressSideways(page, false);
+  await saveAndBack(page);
+  expect(await stored()).toBe(before);
+  expect(requests).toEqual([]);
+  await pressSideways(page, true);
+  // A reload: off.
+  await page.reload();
+  await engineReady(page);
+  await trayBuilt(page);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(line).toBeHidden();
+  // On again, then a file is loaded ("my model" was the other one): off, and the part is built at the set width.
+  await pressSideways(page, true);
+  await dropFile(page, 'box.stl', binaryStl(await box(60, 20, 40)));
+  await seated(page);
+  await toDownload(page);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(line).toBeHidden();
+  // "Hang another part" pressed and nothing loaded ("Keep the part I have"): still on, with its line.
+  await pressSideways(page, true);
+  await Promise.all([page.waitForEvent('download'), page.getByTestId('g-download-go').click()]);
+  await page.getByTestId('g-another').click();
+  await page.getByTestId('g-keep').click();
+  await built(page);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(line).toHaveText(sidewaysLine('4.2'));
+  // It goes off when the file that link leads to is loaded.
+  await Promise.all([page.waitForEvent('download'), page.getByTestId('g-download-go').click()]);
+  await page.getByTestId('g-another').click();
+  await page.getByTestId('g-sample-tray').click();
+  await seated(page);
+  await toDownload(page);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(line).toBeHidden();
+});
+
+for (const board of ['multiboard', 'opengrid'] as const) {
+  test(`${board}: the download card has no "printed sideways with supports" button and no line @phone`, async ({ page }) => {
+    await openGuided(page);
+    await trayBuilt(page, board);
+    await expect(page.getByTestId('g-download')).toBeVisible();
+    await expect(page.getByTestId('g-sideways')).toHaveCount(0);
+    await expect(page.getByTestId('g-sideways-line')).toHaveCount(0);
+    await expect(page.getByTestId('g-download')).not.toContainText(/support/i);
+  });
+}
+
+// The button is a row of the bar for every SKADIS user, pressed or not, and the line under it one more (DESIGN §13,
+// SIDEWAYS, has the measured table). Every control can be pressed at every size and the page never scrolls sideways.
+// The heading stays clear of the bar everywhere but on the smallest phone with a stored board thickness and the
+// button pressed: there the last row of the thickness's warning is under the bar (TODO.md, "Printed sideways with
+// supports", queued for the owner), and only the controls are held. Like the hooks card's 3 px above, the margins
+// at 320 × 568 are measured with this machine's fonts.
+for (const size of [null, { width: 390, height: 667 }, { width: 390, height: 600 }, { width: 320, height: 568 }]) {
+  for (const thickness of [false, true]) {
+    test(`the download card with "printed sideways with supports", off and on, ${size ? `at ${size.width} × ${size.height}` : 'at the project’s size'}${thickness ? ', a board thickness of 4 mm stored' : ''}: every control can be pressed @phone`, async ({ page }) => {
+      test.setTimeout(120_000);
+      if (size) await page.setViewportSize(size);
+      const smallest = size?.height === 568;
+      await openGuided(page);
+      if (thickness) {
+        await page.evaluate(
+          ([key, record]) => {
+            const now = new Date();
+            const pad = (n: number): string => String(n).padStart(2, '0');
+            localStorage.setItem(key, JSON.stringify({ ...record, changed: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` }));
+          },
+          [SETTINGS_KEY, { thickness: 4 }] as const,
+        );
+        await page.reload();
+        await engineReady(page);
+      }
+      await pickBoardCard(page);
+      await dropTo(page, 'tray');
+      await looksGood(page);
+      await answerUse(page, 'often');
+      await ready(page, 'g-hooks-good');
+      if (thickness) await page.getByTestId('board-t-again-keep').click();
+      await page.getByTestId('g-hooks-good').click();
+      await built(page);
+      const card = page.getByTestId('g-download');
+      const line = card.getByTestId('g-sideways-line');
+      if (thickness) await expect(card.getByTestId('g-board-t')).toHaveText('Not the standard board: built for a board 4 mm thick.');
+      else await expect(card.getByTestId('g-board-t')).toHaveCount(0);
+      const check = async (what: string, covers: boolean): Promise<void> => {
+        // The pointer away: a hovered button is not what is measured.
+        await page.mouse.move(0, 0);
+        const state = await hidden(page, 'g-download');
+        // Back, the button, the two links, Download and the Minimize button.
+        expect(state.controls, what).toBeGreaterThanOrEqual(6);
+        expect(state.untappable, what).toEqual([]);
+        if (!covers) expect(state.covered, what).toEqual([]);
+        await expect(card.getByTestId('g-sideways'), what).toBeInViewport({ ratio: 1 });
+        await expect(card.getByTestId('g-download-go'), what).toBeInViewport({ ratio: 1 });
+        await noSideways(page);
+      };
+      await check('off', false);
+      // Hidden, the line takes no room: the bar is as tall with it as with it taken out of the page.
+      await expect(line).toBeHidden();
+      const room = await line.evaluate((el) => {
+        const bar = el.closest('.g-bar') as HTMLElement;
+        const [parent, next] = [el.parentNode as Node, el.nextSibling];
+        const withIt = bar.getBoundingClientRect().height;
+        parent.removeChild(el);
+        const without = bar.getBoundingClientRect().height;
+        parent.insertBefore(el, next);
+        return { withIt, without };
+      });
+      expect(room.withIt).toBeGreaterThan(0);
+      expect(room.withIt, 'the hidden line takes no room').toBe(room.without);
+      await pressSideways(page, true);
+      await expect(line).toHaveText(sidewaysLine('4.2'));
+      // One row.
+      expect((await line.boundingBox())!.height, 'the line is one row').toBeLessThan(30);
+      await check('on', smallest && thickness);
+      if (smallest && !thickness) {
+        // The widest number (Snug, 4.25 mm) is one row too, at 320 px.
+        await openFit(page);
+        await page.getByTestId('fit-words').getByText('Snug', { exact: true }).click();
+        await expect(page.getByTestId('fit-narrower')).toHaveText(sidewaysLine('4.25'), { timeout: 60_000 });
+        await page.getByTestId('fit-primary').click();
+        await built(page);
+        await expect(line).toHaveText(sidewaysLine('4.25'));
+        expect((await line.boundingBox())!.height, 'the line is one row at Snug').toBeLessThan(30);
+        await check('on, Snug', false);
+      }
+    });
+  }
 }

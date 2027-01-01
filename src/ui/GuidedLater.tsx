@@ -6,7 +6,7 @@ import type { FlowView } from '../app/flow';
 import { setBoardT } from '../app/boardThickness';
 import { boardTBuilt } from '../app/copy/boardThickness';
 import { autoPick, setGuidedFlags, type GuidedScreen } from '../app/guided';
-import { autoReason, layoutThumb, type LayoutThumb } from '../app/guidedLater';
+import { autoReason, layoutThumb, narrowedWidth, type LayoutThumb } from '../app/guidedLater';
 import { apartNow, editView, lockLineNow } from '../app/hookEdit';
 import { hookAttention } from '../app/hookGround';
 import { layoutName, pickedSuggestion } from '../app/layoutPick';
@@ -14,6 +14,8 @@ import type { AppState, Use } from '../app/store';
 import { BUILD_FAILURE, EXPORT_FAILED_SHORT, EXPORT_FORMAT_LABEL, NO_LAYOUT, WEIGHT_UNTESTED } from '../app/strings';
 import { USE_ANSWER, USE_QUESTION } from '../app/copy/use';
 import * as G from '../app/copy/guidedLater';
+import { mm } from '../app/copy/fitWords';
+import { SIDEWAYS, sidewaysBuilt } from '../app/copy/sideways';
 import { BetaTag } from './Beta';
 import { BoardThicknessAgain } from './BoardThicknessAgain';
 import { DeviceNote } from './DeviceNote';
@@ -243,6 +245,9 @@ export function GuidedLater({
       body = <Stopped onRetry={() => void controller.retry()} />;
     } else {
       const summary = build?.ok ? build.summary : null;
+      // Owner, 2027-01-01: "Have a button that says my model will be printed sideways with supports". Skadis only. The
+      // line under it is the shown build's own: what it was built at, never the button's state.
+      const narrow = summary ? narrowedWidth(summary) : null;
       body = (
         <Card
           title={summary ? G.G_READY : G.G_JOINING}
@@ -264,6 +269,23 @@ export function GuidedLater({
             />
           }
         >
+          {!slots && (
+            <button
+              type="button"
+              class={`g-answer${controller.sideways ? ' g-answer-lit' : ''}`}
+              data-testid="g-sideways"
+              aria-pressed={controller.sideways}
+              aria-disabled={!summary || busy !== null}
+              onClick={() => summary && busy === null && controller.setSideways(!controller.sideways)}
+            >
+              {SIDEWAYS}
+            </button>
+          )}
+          {!slots && (
+            <div class="card-warning" role="status" data-testid="g-sideways-line" hidden={!narrow}>
+              {narrow && sidewaysBuilt(mm(narrow.built), mm(narrow.set - narrow.built))}
+            </div>
+          )}
           <p class="g-links">
             <span>{G.G_ADJUST}</span>
             <Link label={G.fitLink(slots)} testId="g-fit" onClick={() => controller.changeFromReview('fit')} />

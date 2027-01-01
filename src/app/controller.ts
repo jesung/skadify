@@ -451,7 +451,8 @@ export class Controller {
         // As filed (owner, 2026-12-18): the slicer decides the position, so no build is made for one.
         const target = this.asFiled ? null : orientation !== 'auto' ? orientation : this.autoSeen?.mount === mount ? this.autoSeen.auto : null;
         try {
-          const margin = target === null ? 0 : marginFor(placement, mount, target);
+          const at = this.sideways ? 'on-side' : target;
+          const margin = at === null ? 0 : marginFor(placement, mount, at);
           const bound = margin > 0 ? target : null;
           const summary = await this.geom().call(
             'build.apply',
@@ -601,11 +602,26 @@ export class Controller {
 
   /**
    * The guided flow (owner, 2026-12-18: "Keep the orientation as-is and let it be decided by the slicer"): the download
-   * is the part as it lies in the user's file, and the hooks are the set width whatever position that is.
+   * is the part as it lies in the user's file, and the hooks are the set width whatever position that is, unless `sideways`
+   * (below) is on.
    */
   keepAsFiled(): void {
     this.asFiled = true;
     this.store.set({ orientation: 'original' });
+  }
+
+  /**
+   * "My model will be printed sideways with supports" (owner, 2027-01-01): while on, every build at `/` has its hooks
+   * SUPPORT_MARGIN narrower, as a print on its side would (none on a slot board), named for no position. Not stored,
+   * and off again when another file is loaded. Refused where `keepAsFiled` was not called (a build bound to a position
+   * is never sent this margin) and while no build stands (none yet, or one in flight): the field changes only with a
+   * build made for it. A build that failed stands: the press is taken and the part is built again.
+   */
+  sideways = false;
+  setSideways(on: boolean): void {
+    if (!this.asFiled || !this.store.get().place?.build) return;
+    this.sideways = on;
+    this.rebuild();
   }
 
   /** The chosen card's build again, when it has one (a build in flight checks its position when it answers). */
@@ -1042,6 +1058,7 @@ export class Controller {
         return;
       }
       this.workerAhead = false;
+      this.sideways = false;
       this.settle({ phase: 'ready', error: null, model, fileName: file.name, dismissed: [], back: null, up: null, mount: null, place: null });
     } catch (e) {
       if (superseded()) return;

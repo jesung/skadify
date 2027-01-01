@@ -21,6 +21,8 @@ const LATER = [
   // The board thickness (L4c1): its control and its words; app/boardThickness.ts (the value) is in the first load.
   'ui/BoardThickness.tsx',
   'app/copy/boardThickness.ts',
+  // The download card's "printed sideways with supports" button: its words.
+  'app/copy/sideways.ts',
   // L4c2: reading a typed thickness, the pop-up and applying; none of it is in the first load.
   'app/boardThicknessAsk.ts',
   'ui/BoardThicknessAsk.tsx',

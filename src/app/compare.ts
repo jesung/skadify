@@ -158,10 +158,11 @@ export function comparison(result: SuggestResult, systemId: string, use: Use | n
 
 /**
  * The picked layout's five rows (the summary after a pick): the build's added volume once it has answered, and the
- * wide-spacing warning for the layout as built (the build's Spacing and narrowing; before it answers, Spacing as set).
+ * wide-spacing warning for the layout as built (the build's Spacing; before it answers, Spacing as set), at the set hook
+ * width whether or not the build is narrowed (the lead's default under decision 85).
  */
 export function pickedFacts(place: PlaceState, s: Suggestion, preview: ComparePreview | undefined, spacing = 0): FactRow[] {
   const built = place.build?.ok === true ? place.build.summary : null;
-  const spread = spreadOf(s.placement, built ? (built.spread?.pct ?? 0) : spacing, built?.widthMargin ?? 0);
+  const spread = spreadOf(s.placement, built ? (built.spread?.pct ?? 0) : spacing);
   return layoutFacts({ placement: s.placement, addedMm3: (built && addedVolume(built)) ?? preview?.addedMm3 ?? null, spread });
 }

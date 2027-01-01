@@ -17,7 +17,7 @@ import { applyBoardThickness } from '../../app/boardThicknessAsk';
 import { fitTestFailed } from '../../app/copy/fitTestPieces';
 import { couponsFor, downloadCoupons } from '../../app/coupons';
 import type { FlowView } from '../../app/flow';
-import { builtNarrower } from '../../app/printSupports';
+import { narrowedWidth } from '../../app/guidedLater';
 import { returnsToReview } from '../../app/review';
 import type { AppState } from '../../app/store';
 import type { CouponState } from '../CouponButton';
@@ -66,7 +66,7 @@ export function LaterSteps({
   view: FlowView;
   controller: Controller;
 }) {
-  const { busy, model, back, mount, choice, place, orientation } = state;
+  const { busy, model, back, mount, choice, place } = state;
   const { shown, slots } = view;
   const stage = busy?.stage ?? null;
   /** The comparison's drawn layouts (B3a), for HooksStep. */
@@ -152,7 +152,7 @@ export function LaterSteps({
         fit={state.fit}
         remembered={state.remembered.fit}
         answered={state.flow.answered.fit === true}
-        narrowed={place?.build?.ok ? builtNarrower(place.build.summary, orientation) : null}
+        narrowed={place?.build?.ok ? narrowedWidth(place.build.summary) : null}
         spacing={state.spacing}
         boardT={state.boardT}
         onBoardT={(mm) => applyBoardThickness(controller, mm)}
