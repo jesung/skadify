@@ -49,7 +49,7 @@ function fitXySteps(): number[] {
 }
 
 /**
- * The values Adjust offers for a board, tight → loose: on Skadis the hook widths the engine's `fitXy` steps give
+ * Every value the engine takes for a board, tight → loose (what Adjust offers is `adjustSteps`, app/fit.ts): on Skadis the hook widths the engine's `fitXy` steps give
  * within `FIT_RANGE` (narrower is looser, so they fall); on slot boards the Slot fit's steps (a higher percent is
  * looser, so they rise).
  */
@@ -65,7 +65,7 @@ export function fitSteps(board: string): number[] {
   return [...new Set(widths)];
 }
 
-/** `v` as the nearest value Adjust offers for the board. */
+/** `v` as the nearest of the board's `fitSteps`. */
 export function clampFit(board: string, v: number): number {
   const steps = fitSteps(board);
   let best = steps[0] ?? v;

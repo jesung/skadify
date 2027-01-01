@@ -21,7 +21,8 @@ import {
   SLOT_ADJUST_HELP,
   slotLine,
 } from '../../app/copy/fitPanel';
-import { FIT_NONE_HELP, fitTestWhat } from '../../app/copy/fitTestPieces';
+import { HOOK_NONE_HELP } from '../../app/copy/fitAdjust';
+import { fitTestWhat } from '../../app/copy/fitTestPieces';
 import { setBoardT } from '../../app/boardThickness';
 import { boardTBuilt, boardTBuiltBelow } from '../../app/copy/boardThickness';
 import { spacingValue } from '../../app/copy/spacing';
@@ -30,7 +31,6 @@ import { holeWidth } from '../../app/fitHole';
 import type { Mark as MarkKind } from '../../app/flow';
 import { selectedSuggestion, type FitState, type PlaceState } from '../../app/store';
 import type { CouponState } from '../CouponButton';
-import { BetaTag } from '../Beta';
 import { BoardThickness } from '../BoardThickness';
 import { SlotFit } from '../controls/SlotFit';
 import { FitAdjust } from '../FitAdjust';
@@ -221,8 +221,6 @@ export function FitStep({
         <button type="button" class="fit-link" data-testid="fit-adjust-open" aria-expanded={adjusting} onClick={() => setAdjusting(!adjusting)}>
           {adjusting ? FIT_ADJUST_CLOSE : FIT_ADJUST}
         </button>
-        {/* Outside the button: its text and name stay as they were. Skadis only: a slot board is Beta as a whole. */}
-        {!slots && <BetaTag id="hookWidth" />}
       </p>
       {narrowed && !slots && (
         <p class="step-note" data-testid="fit-narrower">
@@ -239,7 +237,7 @@ export function FitStep({
           {boardTBuiltBelow(thick)}
         </p>
       )}
-      {shown && adjusting && !slots && <FitAdjust board={board} value={value} note={none ? FIT_NONE_HELP : null} onCommit={onValue} />}
+      {shown && adjusting && !slots && <FitAdjust board={board} value={value} note={none ? HOOK_NONE_HELP : null} onCommit={onValue} />}
       {/* Today's Slot fit control stays mounted, hidden until Adjust opens: it settles its own state after mounting. */}
       {slots && (
         <div class="fit-adjust" data-testid="fit-adjust" hidden={!adjusting}>

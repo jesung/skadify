@@ -5,11 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { Controller, type GeomClient } from '../../src/app/controller';
 import { couponHint } from '../../src/app/copy/fittest';
 import { fitStepValue, testedReason } from '../../src/app/copy/fit';
-import { fitAdjusted } from '../../src/app/copy/fitAdjust';
+import { adjustMarks, fitAdjusted, fitNotOffered, HOOK_NONE_HELP } from '../../src/app/copy/fitAdjust';
 import { hookLine, SLOT_ADJUST_HELP, slotLine } from '../../src/app/copy/fitPanel';
 import { fitTestTip } from '../../src/app/copy/fitTestApp';
 import { FIT_TEST_DETAILS, FIT_TEST_DOWNLOAD, FIT_TEST_GET, FIT_TEST_PIECES, fitResult, fitTestWhat, fitSaved, fitTestFile, fitTestPick, fitTestTry, pct } from '../../src/app/copy/fitTestPieces';
 import {
+  ADJUST_MAX,
+  adjustSteps,
   clampFit,
   dayText,
   FIT_WORDS,
@@ -46,8 +48,8 @@ describe('app/fit: word ↔ value', () => {
     ]);
     // Each test piece's width is the engine's seat at the piece's own `fitXy`: no second table.
     COUPON_LETTERS.skadisFit.forEach((mark, i) => expect(letters[i]?.value).toBe(hookWidthAt(mark.value)));
-    // The brief's table (fable-review change 1): 4.7 / 4.6 / 4.5 mm for a 5 mm hole.
-    expect(letters.map((l) => l.value)).toEqual([4.7, 4.6, 4.5]);
+    // 4.65 / 4.6 / 4.5 mm for a 5 mm hole (owner decision 79: "Only snug at 4.65"; Snug was 4.7 until then).
+    expect(letters.map((l) => l.value)).toEqual([4.65, 4.6, 4.5]);
     expect(holeWidth()).toBe(5);
   });
 
@@ -69,15 +71,20 @@ describe('app/fit: word ↔ value', () => {
     for (const v of between) expect(wordOfValue(board, v)).toBe('custom');
   });
 
-  it('Adjust: Skadis 4.4 to 4.9 mm in 0.1 mm steps, slot boards the slider’s −1.0 % to +7.5 %; tight → loose', () => {
-    expect(fitSteps('skadis')).toEqual([4.9, 4.8, 4.7, 4.6, 4.5, 4.4]);
+  it('the engine takes Skadis 4.4 to 4.9 mm in 0.05 mm steps and Adjust offers 4.4 to 4.7; slot boards the slider’s −1.0 % to +7.5 %; tight → loose', () => {
+    expect(fitSteps('skadis')).toEqual([4.9, 4.85, 4.8, 4.75, 4.7, 4.65, 4.6, 4.55, 4.5, 4.45, 4.4]);
     expect([fitSteps('skadis').at(-1), fitSteps('skadis')[0]]).toEqual([FIT_RANGE.skadis.min, FIT_RANGE.skadis.max]);
+    // Owner decision 79: "change the slider scale to 4.4 - 4.7".
+    expect(adjustSteps('skadis')).toEqual([4.7, 4.65, 4.6, 4.55, 4.5, 4.45, 4.4]);
+    expect([adjustSteps('skadis')[0], adjustSteps('skadis').at(-1)]).toEqual([ADJUST_MAX, FIT_RANGE.skadis.min]);
+    expect(ADJUST_MAX).toBe(4.7);
+    for (const board of SLOT_BOARDS) expect(adjustSteps(board)).toEqual(fitSteps(board));
     for (const board of SLOT_BOARDS) {
       const steps = fitSteps(board);
       expect([steps[0], steps.at(-1), steps.length]).toEqual([SLOT_PCT.min, SLOT_PCT.max, (SLOT_PCT.max - SLOT_PCT.min) / SLOT_PCT.step + 1]);
       expect([steps[0], steps.at(-1)]).toEqual([FIT_RANGE[board].min, FIT_RANGE[board].max]);
     }
-    expect(clampFit('skadis', 4.64)).toBe(4.6);
+    expect(clampFit('skadis', 4.64)).toBe(4.65);
     expect(clampFit('skadis', 9)).toBe(4.9);
     expect(clampFit('multiboard', 0.3)).toBe(0.5);
   });
@@ -87,8 +94,29 @@ describe('app/fit: word ↔ value', () => {
     expect(fitParams('skadis', null)).toEqual({});
     expect(fitParams('skadis', fitOfValue('skadis', 4.6))).toEqual({});
     expect(fitParams('skadis', fitOfValue('skadis', 4.5))).toEqual({ fitXy: 0.05 });
+    expect(fitParams('skadis', fitOfValue('skadis', 4.65))).toEqual({ fitXy: -0.025 });
     expect(fitParams('skadis', fitOfValue('skadis', 4.7))).toEqual({ fitXy: -0.05 });
+    expect(fitSteps('skadis').map(fitXyOfWidth)).toEqual([-0.15, -0.125, -0.1, -0.075, -0.05, -0.025, 0, 0.025, 0.05, 0.075, 0.1]);
     expect(fitParams('multiboard', fitOfValue('multiboard', 1))).toEqual({});
+  });
+
+  it('a width Adjust no longer offers (4.8, 4.9) is kept as stored and built; 4.7, which was Snug, is Custom', () => {
+    for (const [value, fitXy] of [[4.8, -0.1], [4.9, -0.15]] as const) {
+      const fit = fitFromStored('skadis', { value, testedOn: '2026-12-17', spacing: 0.5 });
+      expect(fit).toEqual({ word: 'custom', value, testedOn: '2026-12-17', noBoard: false });
+      expect(fitParams('skadis', fit)).toEqual({ fitXy });
+      expect(adjustSteps('skadis')).not.toContain(value);
+    }
+    expect(wordOfValue('skadis', 4.7)).toBe('custom');
+    expect(wordOfValue('skadis', 4.65)).toBe('snug');
+  });
+
+  it('the lines under the Hook width slider, letter for letter', () => {
+    // The marks in the slider's order, left to right.
+    const marks = [...FIT_WORDS].reverse().map((w) => [w, valueOfWord('skadis', w)] as const);
+    expect(adjustMarks(marks)).toBe('Marks: Loose 4.5, Normal 4.6, Snug 4.65.');
+    expect(fitNotOffered('4.8 mm')).toBe('4.8 mm is no longer offered. It stays until you move the slider.');
+    expect(HOOK_NONE_HELP).toBe('All too tight? Move left, to a narrower hook. All rattle? Move right, to a wider one.');
   });
 
   it('a stored fit becomes the step’s state, and a day reads as "16 Dec"', () => {
@@ -300,7 +328,7 @@ describe('app/controller: the fit', () => {
     // Not saved by the pick; saved, untested, when the step is answered. The board stays as stored.
     expect(kept()).toEqual({ board: 'skadis', fit: { skadis: { value: 4.5, testedOn: '2026-12-16' } }, changed: today() });
     controller.confirmFit();
-    expect(kept()).toEqual({ board: 'skadis', fit: { skadis: { value: 4.7, testedOn: null } }, changed: today() });
+    expect(kept()).toEqual({ board: 'skadis', fit: { skadis: { value: 4.65, testedOn: null } }, changed: today() });
     expect(store.get().flow.answered.fit).toBe(true);
   });
 
@@ -329,7 +357,7 @@ describe('app/controller: the fit', () => {
     const controller = new Controller(store, () => idle);
     controller.useSettings(createSettingsStore(null, null));
     expect(controller.answerFitTest('A')).toBe(false);
-    expect(store.get().fit).toMatchObject({ word: 'snug', value: 4.7 });
+    expect(store.get().fit).toMatchObject({ word: 'snug', value: 4.65 });
   });
 
   it('a letter clicked on the Fit step is the answer (owner, 2026-12-17: a clicked answer moves on): the fit is saved and Fit answered by the same press; an unknown letter answers nothing', () => {
@@ -345,7 +373,7 @@ describe('app/controller: the fit', () => {
     store.set({ flow: { ...store.get().flow, open: 'fit', returnTo: 'review' } });
     expect(controller.answerFitLetter('A')).toBe(true);
     expect(store.get().flow).toMatchObject({ open: null, returnTo: null, answered: { fit: true } });
-    expect(store.get().fit).toMatchObject({ word: 'snug', value: 4.7 });
+    expect(store.get().fit).toMatchObject({ word: 'snug', value: 4.65 });
     // The fit test with no step around it (the dialog, the page) still answers no step.
     const alone = setup();
     expect(alone.controller.answerFitTest('B')).toBe(true);

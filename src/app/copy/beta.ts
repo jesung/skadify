@@ -7,9 +7,9 @@
 /** The pill's word: the board cards' (`BOARD_BETA`, which the first load keeps; test/unit/beta.test.ts holds the two equal). */
 export const BETA_WORD = 'Beta';
 
-export type BetaId = 'boardT' | 'spacing' | 'hookWidth' | 'apart';
+export type BetaId = 'boardT' | 'spacing' | 'apart';
 
-export const BETA: readonly BetaId[] = ['boardT', 'spacing', 'hookWidth', 'apart'];
+export const BETA: readonly BetaId[] = ['boardT', 'spacing', 'apart'];
 
 /** The id still carries its tag. */
 export const isBeta = (id: BetaId, list: readonly BetaId[] = BETA): boolean => list.includes(id);

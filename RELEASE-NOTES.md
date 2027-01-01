@@ -41,11 +41,14 @@
   The fit test on the fit-test page is still for a 5 mm board.
   Checked by geometry only; no hook has been printed for a board that is not 5 mm.
 - **Fit**: on a SKADIS board the three fit choices now read Loose, Normal, Snug, in the order of the hook width
-  beside them (4.5, 4.6, 4.7 mm), as the Hook width slider already ran. Slot boards keep Snug, Normal, Loose, the
+  beside them (4.5, 4.6 and 4.65 mm), as the Hook width slider already ran. Slot boards keep Snug, Normal, Loose, the
   order of their Slot fit percent.
+- **Hook width** (SKÅDIS): Snug and fit test piece A are now 4.65 mm (4.7 before, and in a set already printed). The
+  slider runs from 4.4 to 4.7 mm with Loose, Normal and Snug marked; a wider width already set stays until you move
+  it.
 - **Beta tags**: what skadify builds but nobody has printed and tried yet is marked Beta: a board that is not 5 mm
-  thick, Spacing, hook widths wider than 4.8 mm, layouts with hooks more than 80 mm apart across or 100 mm apart down,
-  and the slot boards. Nothing is switched off and nothing is built differently.
+  thick, Spacing, layouts with hooks more than 80 mm apart across or 100 mm apart down, and the slot boards. Nothing
+  is switched off and nothing is built differently.
 
 ## 1.0.0
 

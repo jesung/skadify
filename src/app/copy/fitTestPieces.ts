@@ -13,7 +13,7 @@ export const connectors = (slots: boolean): string => (slots ? 'slots' : 'hooks'
 // ── Values ──
 /** A Slot fit as the fit lines write it: `0 %`, `−1.0 %`, `+2.5 %` (a true minus sign). */
 export const pct = (v: number): string => (v === 0 ? '0 %' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)} %`);
-/** After `None of them fit`: which way to go. */
+/** After `None of them fit`, a slot board: which way to go (its slider's ends say Snug and Loose; Skadis: `HOOK_NONE_HELP`). */
 export const FIT_NONE_HELP = 'All too tight? Move toward Loose. All rattle? Move toward Snug.';
 
 // ── The fit test ──

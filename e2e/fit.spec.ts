@@ -118,7 +118,7 @@ test('C on Skadis gives 4.5 mm, is saved per board with its day, and comes back 
   await expect(details.locator('.fit-details-heading')).toHaveText('Telling the test pieces apart');
   await expect(details.locator('[data-testid="fit-test-pieces"] li')).toHaveCount(2);
   await expect(details.getByTestId('fit-test-pieces')).toContainText('Each test piece has a raised letter.');
-  await expect(details.getByTestId('fit-test-pieces')).toContainText('A, B and C (1, 2 and 3 notches) go from tighter to looser: hooks 4.7, 4.6 and 4.5 mm wide');
+  await expect(details.getByTestId('fit-test-pieces')).toContainText('A, B and C (1, 2 and 3 notches) go from tighter to looser: hooks 4.65, 4.6 and 4.5 mm wide.');
   await expect(details).not.toContainText(/\b[D-H]\b|on supports|Spacing|narrower|[Ee]ight/);
   await expect(details.getByTestId('fit-test-spacing')).toHaveCount(0);
   await expect(details).not.toContainText(/coupon|\bplates?\b/i);
@@ -230,7 +230,7 @@ test('untested: a word, Custom from Adjust, "Use …, untested" and "No board ne
 
   await word(page, 'Snug');
   await expect(page.getByTestId('fit-value')).toHaveText('Snug · You chose');
-  await expect(page.getByTestId('fit-number')).toHaveText('Hook 4.7 mm wide for a 5 mm hole.');
+  await expect(page.getByTestId('fit-number')).toHaveText('Hook 4.65 mm wide for a 5 mm hole.');
   await expect(page.getByTestId('fit-untested')).toBeVisible();
   // The button that answers: at `/` it reads Done (skadify answered Fit on the way; the drawer leads back).
   await expect(page.getByTestId('fit-primary')).toHaveText('Done');
@@ -239,16 +239,25 @@ test('untested: a word, Custom from Adjust, "Use …, untested" and "No board ne
   // A pick is not saved; the step's answer saves it.
   expect((await stored(page)).settings?.fit).toBeUndefined();
 
-  // Adjust on Skadis: the one number, 4.4 to 4.9 mm; a value between the words is Custom.
+  // Adjust on Skadis: the one number, 4.4 to 4.7 mm in seven stops, the three words marked (owner decision 79); a
+  // value that is none of the words is Custom.
   await page.getByTestId('fit-adjust-open').click();
   const range = page.getByTestId('fit-adjust-range');
-  await expect(range).toHaveAttribute('aria-valuetext', '4.7 mm, Snug');
+  await expect(range).toHaveAttribute('aria-valuetext', '4.65 mm, Snug');
+  await expect(range).toHaveAttribute('max', '6');
+  await expect(page.locator('.fit-adjust-row > span')).toHaveText(['4.4', '4.7']);
+  await expect(page.getByTestId('fit-adjust-marks')).toHaveText('Marks: Loose 4.5, Normal 4.6, Snug 4.65.');
+  await expect(page.getByTestId('fit-not-offered')).toHaveCount(0);
+  expect(await range.evaluate((el) => [...((el as HTMLInputElement).list?.options ?? [])].map((o) => o.value))).toEqual(['2', '4', '5']);
   await expectTargets(page, phone, [range]);
   await range.focus();
   await page.keyboard.press('End');
-  await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.9 mm');
+  await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.7 mm');
   await expect(page.getByTestId('fit-value')).toHaveText('Custom · You chose');
-  await expect(page.getByTestId('fit-number')).toHaveText('Hook 4.9 mm wide for a 5 mm hole.');
+  await expect(page.getByTestId('fit-number')).toHaveText('Hook 4.7 mm wide for a 5 mm hole.');
+  await page.keyboard.press('ArrowLeft');
+  await expect(range).toHaveAttribute('aria-valuetext', '4.65 mm, Snug');
+  await expect(page.getByTestId('fit-word-snug')).toBeChecked();
   await page.keyboard.press('Home');
   await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.4 mm');
   await shot(page, info, 'B4', 'adjust-skadis');
@@ -279,12 +288,10 @@ test('untested: a word, Custom from Adjust, "Use …, untested" and "No board ne
 
 // Beta in the interface (DESIGN §7.1; owner, 2026-12-25 and 2027-01-01): what has not been printed and tried is tagged
 // where it is chosen, with the word alone: the pill or "(Beta)", and no line. Nothing a tag stands beside changes.
-/** The test id of the element just before `l` in its parent. */
-const before = (l: Locator): Promise<string | null> => l.evaluate((el) => el.previousElementSibling?.getAttribute('data-testid') ?? null);
 /** The test id of the last paragraph inside the fold `id`. */
 const lastLine = (page: Page, id: string): Promise<string | null> => page.getByTestId(id).evaluate((el) => [...el.querySelectorAll('p')].at(-1)?.getAttribute('data-testid') ?? null);
 
-test('Beta in the Fit drawer: both folds say (Beta) and a pill stands beside Adjust, with no line anywhere; on Multiboard only the Spacing fold @phone', async ({ page }, info) => {
+test('Beta in the Fit drawer: both folds say (Beta), no pill beside Adjust (owner decision 80) and no line anywhere; on Multiboard only the Spacing fold @phone', async ({ page }, info) => {
   test.setTimeout(120_000);
   const phone = info.project.name === 'phone';
   await openGuided(page);
@@ -304,21 +311,17 @@ test('Beta in the Fit drawer: both folds say (Beta) and a pill stands beside Adj
   await expect(boardT.locator('.g-beta')).toHaveCount(0);
   await expect(spacing.locator('.g-beta')).toHaveCount(0);
 
-  // The pill beside Adjust: in the same line, after the button and outside it, and not a control.
-  const pill = page.getByTestId('fit-small').getByTestId('beta-hookWidth');
-  await expect(pill).toHaveText('Beta');
-  await expect(pill).toBeVisible();
-  expect(await before(pill)).toBe('fit-adjust-open');
-  expect(await pill.evaluate((el) => [el.tagName, (el as HTMLElement).tabIndex, el.getAttribute('title'), el.getAttribute('role')])).toEqual(['SPAN', -1, null, null]);
+  // No pill beside Adjust: the line is the number and the button.
+  await expect(page.getByTestId('fit-small')).toHaveText('Hook 4.6 mm wide for a 5 mm hole. Adjust…');
+  await expect(page.getByTestId('fit-small').locator('.g-beta')).toHaveCount(0);
   await expect(adjust).toHaveText('Adjust…');
   await expect(adjust).toHaveAccessibleName('Adjust…');
   await expectTargets(page, phone, [boardT, spacing, adjust]);
 
-  // Adjust opened: nothing stands under the slider but which way to go, when there is one; the pill stays.
+  // Adjust opened: under the slider its marks, and which way to go when there is one; no Beta word.
   await adjust.click();
   await expect(page.getByTestId('fit-adjust-range')).toBeVisible();
   await expect(page.getByTestId('fit-adjust')).not.toContainText(/Beta/);
-  await expect(pill).toBeVisible();
   await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.6 mm');
   // Each fold opened: its help line is its last line, and nothing else in the fold moved or changed.
   await spacing.click();
@@ -332,20 +335,13 @@ test('Beta in the Fit drawer: both folds say (Beta) and a pill stands beside Adj
   await expect(page.getByTestId('board-t-box')).toHaveValue('5');
   await expect(spacing).toHaveText('Hooks far apart don’t line up? (Beta)');
   await expect(boardT).toHaveText('Board thicker or thinner than usual? (Beta)');
-  // With Adjust and both folds open: no Beta line anywhere in the page, and one pill in the panel, the one beside
-  // Adjust. The tag is text in the page, never a tooltip.
+  // With Adjust and both folds open: no Beta line anywhere in the page, and no pill and no tag's id in the panel.
   await expect(page.locator('[data-testid^="beta-line-"]')).toHaveCount(0);
-  await expect(panel.locator('.g-beta')).toHaveCount(1);
-  await expect(panel.locator('[data-testid^="beta-"]')).toHaveCount(1);
-  await expect(panel.locator('.g-beta')).toHaveAttribute('data-testid', 'beta-hookWidth');
-  await expect(panel.locator('[data-testid^="beta-"][title]')).toHaveCount(0);
+  await expect(panel.locator('.g-beta')).toHaveCount(0);
+  await expect(panel.locator('[data-testid^="beta-"]')).toHaveCount(0);
   await expect(panel).not.toContainText(/Beta:/);
-  // The three targets keep their size, the pill is whole and inside the screen, nothing scrolls sideways.
+  // The three targets keep their size, nothing scrolls sideways.
   await expectTargets(page, phone, [boardT, spacing, adjust]);
-  const width = page.viewportSize()?.width ?? 0;
-  await pill.scrollIntoViewIfNeeded();
-  const box = await pill.boundingBox();
-  expect(box !== null && box.x >= 0 && box.x + box.width <= width, 'the pill is inside the screen').toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
   // A tag is words: nothing was built again for it, the fit is as it was, and nothing of it is stored.
   await expect(page.getByTestId('fit-value')).toHaveText('Normal · Chosen for you: the usual fit.');
@@ -357,7 +353,6 @@ test('Beta in the Fit drawer: both folds say (Beta) and a pill stands beside Adj
   // A slot board: Spacing's fold is tagged in the board's word; the hook width and the board thickness are not there.
   await toFitOn(page, 'multiboard');
   await expect(spacing).toHaveText('Slots far apart don’t line up? (Beta)');
-  await expect(page.getByTestId('beta-hookWidth')).toHaveCount(0);
   await expect(page.getByTestId('board-t')).toHaveCount(0);
   await adjust.click();
   await expect(page.getByTestId('slot-fit-box')).toBeVisible();
@@ -382,12 +377,16 @@ test('/fit-test/: no Beta word on the page, on Skadis after "None of them fit" o
   await page.goto('/fit-test/');
   await expect(page.getByTestId('fit-page-heading')).toHaveText('Fit test for your SKADIS board');
   await untagged();
-  // None of them fit opens the slider: under it, which way to go, and nothing else.
+  // None of them fit opens the slider: under it, its marks, then which way to go, and nothing else.
   await page.getByTestId('fit-test-none').click();
   const adjust = page.getByTestId('fit-adjust');
+  const lines = (): Promise<(string | null)[]> => adjust.locator('p').evaluateAll((ps) => ps.map((p) => p.getAttribute('data-testid')));
+  const ends = adjust.locator('.fit-adjust-row > span');
   await expect(adjust.getByTestId('fit-adjust-range')).toBeVisible();
-  await expect(adjust.getByTestId('fit-adjust-note')).toHaveText('All too tight? Move toward Loose. All rattle? Move toward Snug.');
-  await expect(adjust.locator('p')).toHaveCount(1);
+  await expect(adjust.getByTestId('fit-adjust-marks')).toHaveText('Marks: Loose 4.5, Normal 4.6, Snug 4.65.');
+  await expect(adjust.getByTestId('fit-adjust-note')).toHaveText('All too tight? Move left, to a narrower hook. All rattle? Move right, to a wider one.');
+  expect(await lines()).toEqual(['fit-adjust-marks', 'fit-adjust-note']);
+  await expect(ends).toHaveText(['4.4', '4.7']);
   await untagged();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
   // The slider works as before: a value set with it is saved untested.
@@ -403,9 +402,139 @@ test('/fit-test/: no Beta word on the page, on Skadis after "None of them fit" o
     await expect(page.getByTestId('fit-adjust')).toHaveCount(0);
     await page.getByTestId('fit-test-none').click();
     await expect(page.getByTestId('fit-adjust-range')).toBeVisible();
+    // A slot board's slider is as it was: one line, no marks, the ends in words.
+    await expect(adjust.getByTestId('fit-adjust-note')).toHaveText('All too tight? Move toward Loose. All rattle? Move toward Snug.');
+    expect(await lines()).toEqual(['fit-adjust-note']);
+    await expect(page.locator('datalist')).toHaveCount(0);
+    await expect(ends).toHaveText(['Snug', 'Loose']);
     await untagged();
   }
 });
+
+// Fit widths (owner decisions 79 and 80): the slider ends at 4.7 mm. A wider width already stored is never changed
+// unasked: it is in use, shown, and one more stop until the slider moves.
+const NOT_OFFERED = (v: number): string => `${v} mm is no longer offered. It stays until you move the slider.`;
+const MARKS = 'Marks: Loose 4.5, Normal 4.6, Snug 4.65.';
+const rawSettings = (page: Page): Promise<string | null> => page.evaluate((key) => localStorage.getItem(key), SETTINGS_KEY);
+
+for (const v of [4.8, 4.9]) {
+  test(`a stored ${v} mm, no longer offered: in use and shown, one more stop in Adjust until the slider moves, and unchanged until then @phone`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await returnVisit(page, { board: 'skadis', fit: { skadis: { value: v, testedOn: '2026-12-17', spacing: 0.5 } } });
+    await toFit(page);
+    const before_ = await rawSettings(page);
+    await expect(page.getByTestId('fit-number')).toHaveText(`Hook ${v} mm wide for a 5 mm hole.`);
+    await expect(page.getByTestId('fit-value')).toHaveText('Custom · Remembered: tested 17 Dec on your SKADIS board');
+    await expect(page.locator('[data-testid^="fit-word-"]:checked')).toHaveCount(0);
+    await page.getByTestId('fit-adjust-open').click();
+    const adjust = page.getByTestId('fit-adjust');
+    const range = page.getByTestId('fit-adjust-range');
+    const ends = adjust.locator('.fit-adjust-row > span');
+    await expect(range).toHaveAttribute('max', '7');
+    await expect(range).toHaveValue('7');
+    await expect(range).toHaveAttribute('aria-valuetext', `${v} mm, Custom`);
+    await expect(ends).toHaveText(['4.4', String(v)]);
+    await expect(page.getByTestId('fit-adjust-value')).toHaveText(`${v} mm`);
+    await expect(adjust.getByTestId('fit-not-offered')).toHaveText(NOT_OFFERED(v));
+    expect(await adjust.locator('p').evaluateAll((ps) => ps.map((p) => p.getAttribute('data-testid')))).toEqual(['fit-adjust-marks', 'fit-not-offered']);
+    // Opening all of it changed nothing stored.
+    expect(await rawSettings(page)).toBe(before_);
+
+    // One step left: 4.7, and the width is gone from the slider for good.
+    await range.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.7 mm');
+    await expect(range).toHaveAttribute('max', '6');
+    await expect(ends).toHaveText(['4.4', '4.7']);
+    await expect(adjust.getByTestId('fit-not-offered')).toHaveCount(0);
+    await expect(page.getByTestId('fit-number')).toHaveText('Hook 4.7 mm wide for a 5 mm hole.');
+    await page.keyboard.press('End');
+    await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.7 mm');
+    // A pick is saved on the step's answer, as ever: until Done the record holds the old width.
+    await relaid(page);
+    expect(((await stored(page)).settings?.fit as Record<string, unknown>).skadis).toEqual({ value: v, testedOn: '2026-12-17', spacing: 0.5 });
+    await page.getByTestId('fit-primary').click();
+    await built(page);
+    // The save drops the stored Spacing today (queued in TODO.md).
+    expect(((await stored(page)).settings?.fit as Record<string, unknown>).skadis).toEqual({ value: 4.7, testedOn: null });
+  });
+}
+
+test('/fit-test/: a stored 4.8 mm is the slider’s last stop and is said; moving the slider saves the new width, untested @phone', async ({ page }) => {
+  await page.goto('/fit-test/');
+  const { iso } = await todayIn(page);
+  await page.evaluate(([key, value]) => localStorage.setItem(key, value), [SETTINGS_KEY, JSON.stringify({ board: 'skadis', fit: { skadis: { value: 4.8, testedOn: '2026-12-17' } }, changed: iso })] as const);
+  await page.reload();
+  const before_ = await rawSettings(page);
+  await expect(page.getByTestId('fit-page-remembered')).toHaveText('Custom · Remembered: tested 17 Dec on your SKADIS board');
+  await page.getByTestId('fit-test-none').click();
+  const adjust = page.getByTestId('fit-adjust');
+  const range = page.getByTestId('fit-adjust-range');
+  await expect(range).toHaveAttribute('max', '7');
+  await expect(adjust.locator('.fit-adjust-row > span')).toHaveText(['4.4', '4.8']);
+  await expect(adjust.getByTestId('fit-not-offered')).toHaveText(NOT_OFFERED(4.8));
+  expect(await adjust.locator('p').evaluateAll((ps) => ps.map((p) => p.getAttribute('data-testid')))).toEqual(['fit-adjust-marks', 'fit-not-offered', 'fit-adjust-note']);
+  expect(await rawSettings(page)).toBe(before_);
+  await range.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByTestId('fit-adjusted')).toHaveText('Set to 4.7 mm, untested. Saved for your SKADIS board on this device.');
+  await expect(adjust.getByTestId('fit-not-offered')).toHaveCount(0);
+  await expect(range).toHaveAttribute('max', '6');
+  expect((await stored(page)).settings?.fit).toEqual({ skadis: { value: 4.7, testedOn: null } });
+});
+
+test('/fit-test/: A on Skadis sets Snug, 4.65 mm, tested today @phone', async ({ page }) => {
+  await page.goto('/fit-test/');
+  await page.getByTestId('fit-letter-A').click();
+  await expect(page.getByTestId('fit-result')).toHaveText('A fits: hooks set to Snug. Saved for your SKADIS board on this device.');
+  const day = await todayIn(page);
+  expect((await stored(page)).settings).toEqual({ fit: { skadis: { value: 4.65, testedOn: day.iso } }, changed: day.iso });
+});
+
+// The Adjust box's sizes (Step 0.5 of the landing): the marks' line is one row, the slider keeps its height, the line
+// for a width no longer offered is whole and inside the screen, nothing scrolls sideways. The phone project is
+// 390 × 844 with touch; the desktop project runs 1280 × 720 and the two small screens.
+for (const size of [null, { width: 320, height: 568 }, { width: 390, height: 600 }]) {
+  test.describe(`the Adjust box${size ? ` at ${size.width} × ${size.height}` : ''}`, () => {
+    if (size) test.use({ viewport: size });
+    test(`the marks are one row, the slider 44 px high, the line for a stored 4.8 mm whole, no sideways scroll${size ? '' : ' @phone'}`, async ({ page }) => {
+      test.setTimeout(120_000);
+      const measure = async (notOffered: boolean): Promise<void> => {
+        const adjust = page.getByTestId('fit-adjust');
+        await adjust.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const width = page.viewportSize()?.width ?? 0;
+        const marks = await adjust.getByTestId('fit-adjust-marks').boundingBox();
+        await expect(adjust.getByTestId('fit-adjust-marks')).toHaveText(MARKS);
+        expect(Math.round(marks?.height ?? 0), 'the marks are one row').toBe(18);
+        expect(Math.round((await adjust.getByTestId('fit-adjust-range').boundingBox())?.height ?? 0), 'the slider’s height').toBe(44);
+        await expect(adjust.getByTestId('fit-not-offered')).toHaveCount(notOffered ? 1 : 0);
+        for (const line of await adjust.locator('p').all()) {
+          const box = await line.boundingBox();
+          expect(box !== null && box.x >= 0 && box.x + box.width <= width, 'a line is inside the screen').toBe(true);
+          expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth), 'a line is whole').toBe(true);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
+      };
+      // The Fit drawer, with a stored 4.8 mm, then moved off it.
+      await returnVisit(page, { board: 'skadis', fit: { skadis: { value: 4.8, testedOn: '2026-12-17' } } });
+      await toFit(page);
+      await page.getByTestId('fit-adjust-open').click();
+      await measure(true);
+      await page.getByTestId('fit-adjust-range').focus();
+      await page.keyboard.press('ArrowLeft');
+      await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.7 mm');
+      await measure(false);
+      // The page: the record still holds 4.8 (nothing was answered in the drawer).
+      await page.goto('/fit-test/');
+      await page.getByTestId('fit-test-none').click();
+      await measure(true);
+      await page.getByTestId('fit-adjust-range').focus();
+      await page.keyboard.press('ArrowLeft');
+      await expect(page.getByTestId('fit-adjusted')).toBeVisible();
+      await measure(false);
+    });
+  });
+}
 
 test('/fit-test/: the test for a board with no model, its download and its answer, and nothing sent @phone', async ({ page, baseURL }, info) => {
   test.setTimeout(120_000);

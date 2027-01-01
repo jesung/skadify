@@ -8,7 +8,7 @@ import { layoutRuns } from '../helpers.ts';
 import { built, download, fitTestDownload, inDrawer, modelOf, objectNames, openFitDetails, relaid, type FlowA } from './context.ts';
 
 /** The hook fit test a user downloads (owner decision 33): the fit question's own three pieces, whatever the Spacing. */
-const HOOK_COUPON_NAMES = ['A · 1 notch — hook 4.70 mm (tighter)', 'B · 2 notches — hook 4.60 mm', 'C · 3 notches — hook 4.50 mm (looser)'];
+const HOOK_COUPON_NAMES = ['A · 1 notch — hook 4.65 mm (tighter)', 'B · 2 notches — hook 4.60 mm', 'C · 3 notches — hook 4.50 mm (looser)'];
 const SLOT_COUPON_NAMES = ['A · 1 notch — Slot fit −1.0% (tighter)', 'B · 2 notches — Slot fit 0%', 'C · 3 notches — Slot fit +1.0% (looser)'];
 
 /** The size of everything in a 3MF model along x, y and z, mm. */
@@ -71,7 +71,7 @@ export async function pass(a: FlowA): Promise<void> {
           await expect(details.getByTestId('fit-test-file')).toHaveAttribute('data-pieces', String(HOOK_COUPON_NAMES.length));
           await expect(details.getByTestId('fit-test-file')).toHaveText('The file holds 3 test pieces: A, B and C. Print them as they lie in the file, without supports.');
           await expect(details.getByTestId('fit-test-others')).toHaveCount(0);
-          await expect(details.getByTestId('fit-test-pieces')).toContainText('A, B and C (1, 2 and 3 notches) go from tighter to looser: hooks 4.7, 4.6 and 4.5 mm wide');
+          await expect(details.getByTestId('fit-test-pieces')).toContainText('A, B and C (1, 2 and 3 notches) go from tighter to looser: hooks 4.65, 4.6 and 4.5 mm wide.');
           await expect(details).not.toContainText(/\b[D-H]\b|on supports/);
           // Built for the usual board: no line on its thickness (L4c1).
           await expect(details.getByTestId('fit-test-built')).toHaveCount(0);

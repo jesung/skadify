@@ -15,9 +15,9 @@ export interface CouponMark {
  * by both marks ("A · 1 notch").
  */
 export const COUPON_LETTERS = {
-  /** Skadis, on the bed: `fit.xy` offsets from the set's fit, mm (hooks 4.70 / 4.60 / 4.50 at the defaults). */
+  /** Skadis, on the bed: `fit.xy` offsets from the set's fit, mm (hooks 4.65 / 4.60 / 4.50 at the defaults). */
   skadisFit: [
-    { letter: 'A', notches: 1, value: -0.05 },
+    { letter: 'A', notches: 1, value: -0.025 },
     { letter: 'B', notches: 2, value: 0 },
     { letter: 'C', notches: 3, value: 0.05 },
   ],

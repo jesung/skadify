@@ -11,7 +11,7 @@ export const SYSTEMS: readonly MountSystem[] = [SKADIS, MULTIBOARD, OPENGRID];
 export const GLOBAL_PARAMS: ParamDef[] = [
   { key: 'edgeMargin', label: 'Edge margin', unit: 'mm', default: EDGE_MARGIN, min: 1, max: 10, step: 0.5, evidence: 'original', cite: 'Distance from a connector to the edge of the flat area', group: 'advanced', scope: 'shareable' },
   { key: 'minWall', label: 'Minimum wall', unit: 'mm', default: MIN_WALL, min: 0.8, max: 4, step: 0.1, evidence: 'b', cite: 'SK 2.6, franpoli', group: 'advanced', scope: 'shareable' },
-  { key: 'fitXy', label: 'Printer fit', unit: 'mm', default: 0, min: -0.2, max: 0.4, step: 0.05, evidence: 'original', cite: 'Set by the fit test', group: 'fit', scope: 'shareable' },
+  { key: 'fitXy', label: 'Printer fit', unit: 'mm', default: 0, min: -0.2, max: 0.4, step: 0.025, evidence: 'original', cite: 'Set by the fit test', group: 'fit', scope: 'shareable' },
 ];
 
 export function systemOf(id: string): MountSystem | undefined {

@@ -129,6 +129,15 @@ describe('settings schema', () => {
     expect(mem.get(SETTINGS_KEY)).toBe(REMEMBER_OFF);
   });
 
+  it('a hook width Adjust no longer offers (4.8, 4.9), and the two-decimal 4.65, parse whole (owner decision 80)', () => {
+    for (const value of [4.8, 4.9, 4.65]) {
+      const settings = { board: 'skadis', fit: { skadis: { value, testedOn: '2026-12-17', spacing: 0.5 } } } as const;
+      const raw = serializeSettings(settings, DAY);
+      expectOnlyAllowedKeys(raw);
+      expect(parseSettings(raw)).toEqual({ settings, ok: true, changed: DAY });
+    }
+  });
+
   it('keeps Spacing with a board’s fit (owner decision 19), and drops a bad one without the fit', () => {
     const settings = { fit: { skadis: { value: 4.7, testedOn: null, spacing: 0.3 } } } as const;
     const raw = serializeSettings(settings, DAY);

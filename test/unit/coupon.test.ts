@@ -30,14 +30,14 @@ beforeAll(async () => {
 });
 
 const REQ: CouponRequest = { systemId: 'skadis', connectorId: 'skadis.hook', attach: 'fused', params: {}, fitXy: 0 };
-const FITS = [-0.05, 0, 0.05];
+const FITS = [-0.025, 0, 0.05];
 const paramsAt = (f: number): Params => effectiveParams(SKADIS, HOOK, { fitXy: f }).params;
 /** The supported set (§7.7): the set's fit, printMargin 0, 0.1, 0.2 set after effectiveParams. */
 const MARGINS = [0, 0.1, 0.2];
 /** The first seven test pieces' params, in file order: the fit set, the supported set, the two-row piece (§7.7). */
 const PLATES: Params[] = [...FITS.map(paramsAt), ...MARGINS.map((printMargin) => ({ ...paramsAt(0), printMargin })), paramsAt(0)];
 const NAMES = [
-  ...COUPON_LETTERS.skadisFit.map((k, i) => fitLabel(k, [4.7, 4.6, 4.5][i] ?? NaN, i)),
+  ...COUPON_LETTERS.skadisFit.map((k, i) => fitLabel(k, [4.65, 4.6, 4.5][i] ?? NaN, i)),
   ...COUPON_LETTERS.skadisSupported.map((k, i) => supportedLabel(k, [4.6, 4.5, 4.4][i] ?? NaN)),
   twoRowLabel(COUPON_LETTERS.skadisTwoRows[0], 4.6),
   wideLabel(COUPON_LETTERS.skadisWide[0], 4.6),
@@ -122,7 +122,7 @@ describe('build/coupon: the Skadis hook set (§7.7)', () => {
       for (const h of [solid, cs, thin]) h.delete();
     }
     // Tight → loose: hooks narrower down each Skadis set, slots wider down the Multiconnect set.
-    expect(COUPON_LETTERS.skadisFit.map((k) => k.value)).toEqual([-0.05, 0, 0.05]);
+    expect(COUPON_LETTERS.skadisFit.map((k) => k.value)).toEqual([-0.025, 0, 0.05]);
     expect(COUPON_LETTERS.skadisSupported.map((k) => k.value)).toEqual([0, 0.1, 0.2]);
     expect(COUPON_LETTERS.slotFit.map((k) => k.value)).toEqual([-1, 0, 1]);
     const all = [...COUPON_LETTERS.skadisFit, ...COUPON_LETTERS.skadisSupported, ...COUPON_LETTERS.skadisTwoRows];
@@ -135,7 +135,7 @@ describe('build/coupon: the Skadis hook set (§7.7)', () => {
     expect(hint).toContain(`${COUPON_LETTERS.skadisFit.map((k) => k.letter).join(', ').replace(/, (?=[^,]*$)/, ' and ')} (1, 2 and 3 notches`);
     // The widths it names are the ones built at the defaults (owner decision 30: 4.6), as is Fit's line.
     const mm = (ws: number[]) => ws.map((w) => +w.toFixed(2)).join(', ').replace(/, (?=[^,]*$)/, ' and ');
-    expect(hint).toContain(`hooks ${mm(FITS.map((f) => builtWidth(paramsAt(f))))} mm wide, fit −0.05, 0 and +0.05 mm`);
+    expect(hint).toContain(`hooks ${mm(FITS.map((f) => builtWidth(paramsAt(f))))} mm wide.`);
     expect(hookLine(normalValue('skadis'), holeWidth())).toBe(`Hook ${+builtWidth(paramsAt(0)).toFixed(2)} mm wide for a 5 mm hole.`);
     // No piece the download does not hold is named.
     expect(hint).not.toMatch(/\b[D-H]\b|on supports/);
@@ -149,7 +149,7 @@ describe('build/coupon: the Skadis hook set (§7.7)', () => {
     try {
       const coupons = couponSolids(m, arena, REQ);
       expect(coupons.map((c) => c.name)).toEqual([
-        'A · 1 notch — hook 4.70 mm (tighter)',
+        'A · 1 notch — hook 4.65 mm (tighter)',
         'B · 2 notches — hook 4.60 mm',
         'C · 3 notches — hook 4.50 mm (looser)',
         'D · 1 notch — on supports, hook 4.60 mm (as set)',
@@ -181,11 +181,13 @@ describe('build/coupon: the Skadis hook set (§7.7)', () => {
       // The two-row plate G: 2,520 + 504 + 2 · (386.488 − 17.238) + 0.6 · 19.012.
       expect(coupons[TWO_ROWS]?.solid.volume()).toBeCloseTo(3762.499 + 11.41, 1);
       expect(PLATES.slice(3, TWO_ROWS).map(builtWidth)).toEqual([4.6, 4.5, 4.4].map((w) => expect.closeTo(w, 9)));
-      // Plates 4.7 / 4.6 / 4.5 wide, each built as the app would build at its fit. All keep drop 5.0: at fit −0.05
-      // (4.7) neckH 6.3 + drop 5.0 = 11.3 fits usable 11.706 − 0.4 (until decision 30 that plate was 4.8 and drop
-      // clamped to 4.7).
+      // Plate A (fit −0.025, 4.65; owner decision 79): 3,518.828, a measured number, not a hand derivation.
+      expect(coupons[0]?.solid.volume()).toBeCloseTo(3518.828, 2);
+      // Plates 4.65 / 4.6 / 4.5 wide, each built as the app would build at its fit. All keep drop 5.0: at fit −0.025
+      // (4.65) neckH 6.3 + drop 5.0 = 11.3 fits usable 11.838 − 0.4 (plate A was 4.7 until decision 79, and 4.8
+      // with drop clamped to 4.7 until decision 30).
       expect(FITS.map((f) => paramsAt(f).drop)).toEqual([5, 5, 5]);
-      expect(FITS.map((f) => seat(paramsAt(f)).w)).toEqual([4.7, 4.6, 4.5].map((w) => expect.closeTo(w, 9)));
+      expect(FITS.map((f) => seat(paramsAt(f)).w)).toEqual([4.65, 4.6, 4.5].map((w) => expect.closeTo(w, 9)));
     } finally {
       arena.dispose();
     }

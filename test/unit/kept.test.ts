@@ -223,7 +223,7 @@ describe('kept answers (B6)', () => {
   it('fit: the layouts found again keep the confirmed layout; where it is gone Hooks asks again and says why', () => {
     const s = atReview();
     // A fit picked on a reopened Fit: the layouts are found again, and nothing is asked while that runs.
-    const refit = set(s, { fit: { ...loose, word: 'snug', value: 4.7 }, place: null });
+    const refit = set(s, { fit: { ...loose, word: 'snug', value: 4.65 }, place: null });
     expect(refit.flow.answered).toEqual(s.flow.answered);
     expect(refit.kept).toBeNull();
     // The same layout is among the new ones: every answer stands.
@@ -240,7 +240,7 @@ describe('kept answers (B6)', () => {
 
   it('fit, set by a fit test opened from Model or Board: Print asks again with its position', () => {
     const s = atReview();
-    const next = set(s, { fit: { ...loose, word: 'snug', value: 4.7, testedOn: '2026-12-17' }, place: null, ...unanswer(s, 'fit') });
+    const next = set(s, { fit: { ...loose, word: 'snug', value: 4.65, testedOn: '2026-12-17' }, place: null, ...unanswer(s, 'fit') });
     expect(next.kept).toEqual({ after: 'fit', kept: ['print'], checked: [], removedHooks: 0 });
     expect(step(next, 'fit').asked).toBeNull();
     expect(step(next, 'print').asked).toBe('The fit changed, so check this again. Your answer is kept: On its side.');
@@ -340,7 +340,7 @@ describe('kept answers (B6)', () => {
     const edit = { placement: { items: [{ site: [0, 0], role: 'primary', user: true }] } as unknown as Placement, selected: null, moving: false };
     const s = with_(atReview(), { hookEdit: edit });
     // A fit set on a reopened Fit: the layouts are found again on the same mount, and the edit fits none of them.
-    let next = set(s, { fit: { ...loose, word: 'snug', value: 4.7 }, place: null });
+    let next = set(s, { fit: { ...loose, word: 'snug', value: 4.65 }, place: null });
     next = set(next, { place: place(['k0', 'k1']) });
     expect(next.kept).toBeNull();
     // The editor's update: the edit goes, Hooks is asked again, and the note says what was removed.

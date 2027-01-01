@@ -127,7 +127,7 @@ export interface Remembered {
   fit: boolean;
 }
 
-/** Fit words (change 1): Skadis 4.7 / 4.6 / 4.5 mm, slot −1 / 0 / +1 %; custom is a value between them (B4). */
+/** Fit words (change 1): Skadis 4.65 / 4.6 / 4.5 mm, slot −1 / 0 / +1 %; custom is a value between them (B4). */
 export type FitWord = 'snug' | 'normal' | 'loose' | 'custom';
 
 /** The Fit step's answer (B4). `testedOn`: the date of the fit test that set it (ISO day), null when untested. */

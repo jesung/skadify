@@ -23,7 +23,7 @@ export function couponText(systemId: string | null): { button: string } {
 // Skadis: the three pieces a user's download holds (owner decision 33, `USER_SKADIS_PIECES`).
 const HOOK_COUPON_HINT: readonly string[] = [
   'Each test piece has a raised letter. If a letter printed badly, count the notches in its bottom edge.',
-  'A, B and C (1, 2 and 3 notches) go from tighter to looser: hooks 4.7, 4.6 and 4.5 mm wide, fit −0.05, 0 and +0.05 mm.',
+  'A, B and C (1, 2 and 3 notches) go from tighter to looser: hooks 4.65, 4.6 and 4.5 mm wide.',
 ];
 const SLOT_COUPON_HINT: readonly string[] = [
   'Each test piece has one slot and a raised letter. If a letter printed badly, count the notches in its top edge.',

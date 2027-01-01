@@ -8,7 +8,7 @@ import { h } from 'preact';
 import { describe, expect, it, vi } from 'vitest';
 import { BETA, BETA_WORD, betaSuffix, isBeta, type BetaId } from '../../src/app/copy/beta';
 import { BOARD_BETA } from '../../src/app/copy/board';
-import { fitSteps } from '../../src/app/fit';
+import { ADJUST_MAX, adjustSteps } from '../../src/app/fit';
 import { BetaTag } from '../../src/ui/Beta';
 
 const src = fileURLToPath(new URL('../../src/', import.meta.url));
@@ -16,7 +16,7 @@ const sources = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
 
 /** The tags as they stand. A tag is removed by deleting its id from `BETA` and from here (TODO.md, "Beta until the owner prints"). */
-const IDS: readonly BetaId[] = ['boardT', 'spacing', 'hookWidth', 'apart'];
+const IDS: readonly BetaId[] = ['boardT', 'spacing', 'apart'];
 
 describe('app/copy/beta', () => {
   it('the pill’s word is the board cards’', () => {
@@ -24,7 +24,7 @@ describe('app/copy/beta', () => {
     expect(BETA_WORD).toBe(BOARD_BETA);
   });
 
-  it('exactly the four tags, ids with no line', () => {
+  it('exactly the three tags, ids with no line', () => {
     expect(BETA).toEqual(IDS);
     expect(new Set(BETA).size).toBe(BETA.length);
   });
@@ -61,13 +61,13 @@ describe('app/copy/beta', () => {
     }
   });
 
-  it('while `hookWidth` is tagged, Adjust offers a hook width wider than was printed (4.8 mm)', () => {
+  it('the hook width has no tag: Adjust ends at 4.7 mm, inside what was printed (owner decision 80)', () => {
     // The fit test's pieces were printed 4.6, 4.7 and 4.8 mm wide; narrower goes in where 4.6 does (owner, 2027-01-01).
-    const wider = [...fitSteps('skadis')].filter((w) => w > 4.8 + 1e-9);
-    // The landing that ends the slider at 4.7 deletes `hookWidth` from `BETA` and from `IDS`, and this test with it
-    // (TODO.md, "Beta until the owner prints"): both assertions below fail once no wider width is offered.
-    expect(isBeta('hookWidth')).toBe(wider.length > 0);
-    expect(wider).toEqual([4.9]);
+    expect(ADJUST_MAX).toBe(4.7);
+    expect(Math.max(...adjustSteps('skadis'))).toBe(ADJUST_MAX);
+    // The id is gone for good: no file under src/ names it (`hookWidthAt` is another name).
+    const naming = sources(src).filter((f) => /['"`]hookWidth['"`]/.test(readFileSync(f, 'utf8')));
+    expect(naming).toEqual([]);
   });
 
   it('TODO.md’s removal recipe names every e2e file whose assertions name a tag', () => {

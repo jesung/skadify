@@ -1,8 +1,8 @@
 import { useId, useState } from 'preact/hooks';
-import { ADJUST_LOOSE_END, ADJUST_TIGHT_END, adjustValueText, fitAdjusted, HOOK_ADJUST_LABEL, SLOT_ADJUST_LABEL } from '../app/copy/fitAdjust';
+import { ADJUST_LOOSE_END, ADJUST_TIGHT_END, adjustMarks, adjustValueText, fitAdjusted, fitNotOffered, HOOK_ADJUST_LABEL, HOOK_NONE_HELP, SLOT_ADJUST_LABEL } from '../app/copy/fitAdjust';
 import { FIT_NONE_HELP, pct } from '../app/copy/fitTestPieces';
 import { mm } from '../app/copy/fitWords';
-import { clampFit, fitSteps, slotFitBoard, wordOfValue } from '../app/fit';
+import { adjustSteps, clampFit, FIT_WORDS, slotFitBoard, valueOfWord, wordOfValue } from '../app/fit';
 import { fitNotSaved } from './FitTest';
 // No stylesheet import here, as in ui/FitTest.tsx: the file is shared with the /fit-test/ page. The app's importers
 // (FitStep and ui/LaterSteps.tsx's list) import styles/fitAdjust.css; the page imports its own copy.
@@ -11,18 +11,22 @@ import { fitNotSaved } from './FitTest';
 export const fitValueText = (board: string, value: number): string => (slotFitBoard(board) ? pct(value) : mm(value));
 
 /**
- * Adjust: the one number for this board (combined spec §8a), a slider over the values the engine builds, its number
- * rising left to right (owner, 2026-12-18): the hook width on Skadis, so Loose (narrow) is on the left and Snug on the
- * right; the Slot fit on slot boards, so Snug is on the left. It commits on release and on each
- * key. (The Fit step shows today's Slot fit slider and text box on slot boards instead; this one also serves the
+ * Adjust: the one number for this board (combined spec §8a), a slider over the values it offers (`adjustSteps`), its
+ * number rising left to right (owner, 2026-12-18): the hook width on Skadis, 4.4 to 4.7 with the three words marked
+ * (owner decision 79), so narrow (loose) is on the left; the Slot fit on slot boards, so Snug is on the left. It
+ * commits on release and on each key. (The Fit step shows today's Slot fit slider and text box on slot boards instead; this one also serves the
  * dialog of `I printed a fit test` and the /fit-test/ page.)
  */
 export function FitAdjust({ board, value, note = null, onCommit }: { board: string; value: number; note?: string | null; onCommit: (value: number) => void }) {
   const id = useId();
   const slots = slotFitBoard(board);
-  // `fitSteps` runs tight → loose: a Skadis hook's width falls along it, so the slider shows it the other way round.
-  const steps = slots ? fitSteps(board) : [...fitSteps(board)].reverse();
-  const index = Math.max(0, steps.indexOf(clampFit(board, value)));
+  // `adjustSteps` runs tight → loose: a Skadis hook's width falls along it, so the slider shows it the other way round.
+  const offered = slots ? adjustSteps(board) : [...adjustSteps(board)].reverse();
+  const kept = clampFit(board, value);
+  // A width in use that Adjust no longer offers stays, as one more stop at its end, until the slider is moved off it.
+  const steps = offered.includes(kept) ? offered : [...offered, kept].sort((a, b) => a - b);
+  const index = Math.max(0, steps.indexOf(kept));
+  const marks = slots ? [] : [...FIT_WORDS].reverse().map((w) => valueOfWord(board, w));
   // While the slider moves it shows its own position; once committed it follows the value again.
   const [draft, setDraft] = useState<number | null>(null);
   const at = draft ?? index;
@@ -33,7 +37,7 @@ export function FitAdjust({ board, value, note = null, onCommit }: { board: stri
         {slots ? SLOT_ADJUST_LABEL : HOOK_ADJUST_LABEL}
       </label>
       <div class="fit-adjust-row">
-        <span aria-hidden="true">{slots ? ADJUST_TIGHT_END : ADJUST_LOOSE_END}</span>
+        <span aria-hidden="true">{slots ? ADJUST_TIGHT_END : steps[0]}</span>
         <input
           id={id}
           type="range"
@@ -43,6 +47,7 @@ export function FitAdjust({ board, value, note = null, onCommit }: { board: stri
           step={1}
           value={at}
           autocomplete="off"
+          list={slots ? undefined : `${id}m`}
           aria-valuetext={adjustValueText(fitValueText(board, shown), wordOfValue(board, shown))}
           data-testid="fit-adjust-range"
           onInput={(e) => setDraft(Number((e.currentTarget as HTMLInputElement).value))}
@@ -53,11 +58,28 @@ export function FitAdjust({ board, value, note = null, onCommit }: { board: stri
             if (next !== undefined && next !== value) onCommit(next);
           }}
         />
-        <span aria-hidden="true">{slots ? ADJUST_LOOSE_END : ADJUST_TIGHT_END}</span>
+        <span aria-hidden="true">{slots ? ADJUST_LOOSE_END : steps[steps.length - 1]}</span>
         <output class="fit-adjust-value" for={id} data-testid="fit-adjust-value">
           {fitValueText(board, shown)}
         </output>
       </div>
+      {!slots && (
+        <>
+          <datalist id={`${id}m`}>
+            {marks.map((v) => (
+              <option key={v} value={steps.indexOf(v)} />
+            ))}
+          </datalist>
+          <p class="fit-note" data-testid="fit-adjust-marks">
+            {adjustMarks(marks.map((v) => [wordOfValue(board, v), v]))}
+          </p>
+          {!offered.includes(kept) && (
+            <p class="fit-note" data-testid="fit-not-offered">
+              {fitNotOffered(fitValueText(board, kept))}
+            </p>
+          )}
+        </>
+      )}
       <FitNote note={note} />
     </div>
   );
@@ -81,7 +103,7 @@ export function FitAdjustAlone({ board, value, onValue }: { board: string; value
   const [adjusted, setAdjusted] = useState<{ value: number; saved: boolean } | null>(null);
   return (
     <>
-      <FitAdjust board={board} value={value} note={FIT_NONE_HELP} onCommit={(v) => setAdjusted({ value: v, saved: onValue(v) })} />
+      <FitAdjust board={board} value={value} note={slotFitBoard(board) ? FIT_NONE_HELP : HOOK_NONE_HELP} onCommit={(v) => setAdjusted({ value: v, saved: onValue(v) })} />
       {adjusted && (
         <p class="fit-result" role="status" data-testid="fit-adjusted">
           {adjusted.saved ? fitAdjusted(fitValueText(board, adjusted.value), board) : fitNotSaved()}

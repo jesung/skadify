@@ -238,14 +238,14 @@ test('"No, this isn’t right" opens the way to change it, and nothing else does
   // Fit is behind a link: the panel opens as a drawer and its button leads back.
   await page.getByTestId('g-fit').click();
   await expect(page.getByTestId('panel-fit')).toBeVisible();
-  // Hook width rises left to right: Loose (narrow) at the left end, Snug at the right.
+  // Hook width rises left to right, 4.4 to 4.7 (owner decision 79): the ends read their numbers.
   await page.getByTestId('fit-adjust-open').click();
   await page.getByTestId('fit-adjust-range').focus();
   await page.keyboard.press('Home');
   await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.4 mm');
-  await expect(page.locator('.fit-adjust-row > span').first()).toHaveText('Loose');
+  await expect(page.locator('.fit-adjust-row > span').first()).toHaveText('4.4');
   await page.keyboard.press('End');
-  await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.9 mm');
+  await expect(page.getByTestId('fit-adjust-value')).toHaveText('4.7 mm');
   await page.getByTestId('g-drawer-close').click();
   await expect(page.getByTestId('g-download')).toBeVisible();
 });
@@ -1368,7 +1368,7 @@ test('the Fit drawer’s fit test: None of them fit opens Adjust from the tested
   await inDrawer(page, 'fit');
   await expect(page.getByTestId('fit-test')).toHaveCount(0);
   await expect(page.getByTestId('fit-adjust')).toBeVisible();
-  await expect(page.getByTestId('fit-adjust-note')).toHaveText('All too tight? Move toward Loose. All rattle? Move toward Snug.');
+  await expect(page.getByTestId('fit-adjust-note')).toHaveText('All too tight? Move left, to a narrower hook. All rattle? Move right, to a wider one.');
   await expect(page.getByTestId('fit-adjust-range')).toHaveAttribute('aria-valuetext', '4.5 mm, Loose');
 });
 

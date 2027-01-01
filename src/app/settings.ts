@@ -55,7 +55,7 @@
 // Every function that reads the day takes the clock as an argument (`now`), so tests can move it.
 //
 // The fit value is the board's own user-facing number (review change 1): for Skadis the hook width in mm
-// (4.4 to 4.9, the Adjust range), for
+// (4.4 to 4.9 may be stored; Adjust offers 4.4 to 4.7), for
 // Multiboard and openGrid the Slot fit in percent (−1.0 to +7.5, `SLOT_PCT` in systems/multiconnect.ts;
 // a unit test keeps the two equal). B4 converts between the value and the build's params.
 //
