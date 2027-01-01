@@ -135,8 +135,9 @@ export function Guided({
   onFile: (file: File) => void;
 }) {
   const flags = useFlags();
-  // Just after "Remove them" was pressed (§8.2): the button that stands where it stood, Cancel on the waiting card or
-  // "Looks good!" on the seat card, is disabled for as long as the press could be followed by a double click's second.
+  // Just after "Remove them" or "Keep them" was pressed (§8.2, §8.4): what stands where they stood, Cancel on the
+  // waiting card or the seat card's "Looks good!" and "No, this isn't right" (its button to the card holds itself), is
+  // disabled for as long as the press could be followed by a double click's second.
   const second = useSecondPress();
   const [alts, setAlts] = useState(false);
   const screen = guidedScreen(state, view, flags);
@@ -294,9 +295,9 @@ export function Guided({
     );
   } else if (screen === 'seat') {
     const none = noHookFits(state, controller.example());
-    // In the ready phase this card comes only with the scan for old connectors ended for the part shown (the wait card
-    // holds it until then, `scanHeld`), so its line is on the card before a side is accepted; the test of `found` here
-    // says the same once more. A chunk that failed to load is not waited for: no scan will come.
+    // In the ready phase this card comes only with the scan for old connectors ended for the part shown, and with a
+    // find of it answered or kept (the wait card holds it until then, `scanHeld`), so no side is accepted before the
+    // question was asked; the test of `found` here says the first half once more. A chunk that failed to load is not waited for: no scan will come.
     const can = shown === 'hangs' && phase === 'ready' && busy === null && controller.canConfirmHangs() && (later ? state.found?.model === state.model : laterFailed);
     const fixing = flags.fixing || none;
     const suggested = back !== null && seatIsOwn(back, state.up);
@@ -307,9 +308,10 @@ export function Guided({
         // removed lips' (§6.7), which the card does not say.
         help={none ? G.G_SEAT_NO_HOOKS : fixing ? G.G_FIX_HELP : !suggested ? G.G_SEAT_CHOSEN : back.candidates[0]?.cut !== undefined ? G.G_SEAT_CUT : G.seatHelp(sideReason(back.candidates, slotBoard(state.choice.system)))}
         testId="g-seat"
-        // Two lines, both the chunk's (§8.4): what skadify took off the part, said where the part is shown again (owner
-        // decision 20), and what its scan found on the part, with the link that shows what would come off.
-        notes={later && <later.SeatNote state={state} controller={controller} />}
+        // The chunk's line (§8.4): what skadify took off the part, said where the part is shown again (owner decision
+        // 20), with the way back. Nothing is said here of what the scan found: a find is shown and asked about on a
+        // card of its own before this one, and the bar's button opens that card again.
+        notes={later && state.model?.removed && <later.RemovedNote state={state} controller={controller} />}
         attention={none}
         // Back leaves the detour first; from the card itself it is the file.
         back={() => (flags.fixing ? setGuidedFlags({ fixing: false }) : controller.openStep('model'))}
@@ -325,7 +327,11 @@ export function Guided({
         }
         primary={<Go testId="g-seat-good" disabled={!can || none || second} onClick={() => void controller.confirmHangs()} />}
       >
-        {!fixing && <Decline label={G.G_NOT_RIGHT} testId="g-seat-no" onClick={() => setGuidedFlags({ fixing: true })} />}
+        {/* Held, as "Looks good!" and the button are, while a press could be the second of a double click on "Keep
+            them" or "Remove them" (GuidedParts' `useSecondPress`). And, as they are, disabled outside the ready phase:
+            under an error banner a find of this part has not been asked about yet (the wait and its card come once the
+            banner is dismissed), and the detour would lead past the question. */}
+        {!fixing && <Decline label={G.G_NOT_RIGHT} testId="g-seat-no" disabled={second || phase !== 'ready'} onClick={() => setGuidedFlags({ fixing: true })} />}
         {fixing && mount !== null && (
           <div class="g-rotate" role="group" aria-label={G.G_ROTATE_LABEL} data-testid="g-rotate">
             <button type="button" class="button" title={G.G_ROTATE_CCW} aria-label={G.G_ROTATE_CCW} data-testid="g-rotate-ccw" disabled={busy !== null} onClick={() => void controller.turnHangs(90)}>
@@ -354,7 +360,7 @@ export function Guided({
         {later && <later.OldMountButton state={state} controller={controller} />}
       </Card>
     );
-  } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after' || screen === 'old-mount' || screen === 'found') {
+  } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after' || screen === 'old-mount') {
     // These cards load with the later steps (DESIGN §3.4): in flight since the page was idle.
     // If it could not be loaded, a reload is what helps (Chromium keeps a failed module for the page's life), and the
     // earlier cards still work; the card is named as the old waiting panel was, by its step.

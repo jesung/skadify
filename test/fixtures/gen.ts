@@ -263,6 +263,23 @@ export function withOldHooks(rotateDeg: Vec3 = [0, 0, 0]): Promise<TriMesh> {
 }
 
 /**
+ * `withOldHooks` without its two triangles whose three vertices are at the top `z` (30): the slab's top face is open,
+ * so the part has gaps in its surface (not solid): 74 triangles, the same box. The scan still finds the four
+ * connectors; nothing can be cut from the part.
+ */
+export async function withOldHooksOpen(): Promise<TriMesh> {
+  const { positions, indices } = await withOldHooks();
+  let top = -Infinity;
+  for (let i = 2; i < positions.length; i += 3) top = Math.max(top, positions[i] ?? -Infinity);
+  const kept: number[] = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const tri = [indices[i] ?? 0, indices[i + 1] ?? 0, indices[i + 2] ?? 0];
+    if (!tri.every((v) => positions[3 * v + 2] === top)) kept.push(...tri);
+  }
+  return { positions, indices: Uint32Array.from(kept) };
+}
+
+/**
  * `withOldHooks` and a lip 100 (X) × 6 (Z) along the back's bottom edge (z ∈ [−30, −24]) reaching 8 past the wall: a
  * real feature a plane cut takes with the connectors. The tabs stand on the lip's top face, so past the wall there are
  * three pieces (the two pegs; the lip with both tabs), 6 338.24 mm³.

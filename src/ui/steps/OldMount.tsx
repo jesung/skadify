@@ -1,16 +1,17 @@
-// The card that removes the connectors a part already has (DESIGN §8.2) and its button; and what the scan for them shows
-// (§8.4): the wait for it, the card a sure find brings before the seat card, and the seat card's lines (what skadify
-// removed, what its scan found). In the `steps` chunk. What the card does is app/oldMount.ts, what the scan does
-// app/foundMount.ts; their words are app/copy/oldMount.ts.
+// The card that removes the connectors a part already has (DESIGN §8.2), in its two faces, and its button; the wait for
+// the scan that looks for them, behind which the card of a find is worked out (§8.4); and the seat card's line after a
+// removal. In the `steps` chunk. What the card does is app/oldMount.ts, what the scan does app/foundMount.ts; their
+// words are app/copy/oldMount.ts.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Controller } from '../../app/controller';
 import { BOARD_BETA } from '../../app/copy/board';
 import { G_CANCEL } from '../../app/copy/guided';
 import * as C from '../../app/copy/oldMount';
 import { foundMountOf, foundOf } from '../../app/foundMount';
+import { asksFirst } from '../../app/guided';
 import { oldMountOf } from '../../app/oldMount';
 import type { AppState, FoundLead, RemovalState } from '../../app/store';
-import { Card, cutPressed, Go, Key } from '../GuidedParts';
+import { Card, cutPressed, Go, Key, useSecondPress } from '../GuidedParts';
 import { usePointerVerb } from '../usePointer';
 
 /** Left, Right, Up, Down, Home and End move the focus among the chips; Space and Enter select, as on any button. */
@@ -28,11 +29,19 @@ function onChipKey(e: KeyboardEvent): void {
  * The marking card: the list of surfaces as chips, the status line, "Remove them", and Cancel while it removes. A click
  * on the part reaches `markAt` through the view (App's service). `found`: the find of this part that leads, which names
  * the extra chip while it is that surface.
+ *
+ * Its two faces, by `removal.asked` (§8.2, §8.4; owner, 2027-01-01). Opened by the scan, after the wait, it comes whole,
+ * with the found connectors already red, and asks: the title is the question, the help says first why, "Keep them"
+ * stands beside "Remove them", and Back is the file, as from the seat card it stands before. Opened by the button it
+ * asks nothing: its own title, no "Keep them", and Back closes it. The two answers are one pair in the bar's right-hand
+ * slot, "Keep them" first: the chips have the bar's middle to themselves, so "Keep them" never reads as one of the
+ * surfaces. "Keep them" is drawn disabled while it removes (Cancel, in the bar's middle, is what stops that), and its
+ * press is noted as a cut's is: the seat card follows at once, with its own buttons where these stood.
  */
 export function OldMountCard({ removal, found, controller }: { removal: RemovalState; found?: FoundLead | null; controller: Controller }) {
   const mount = oldMountOf(controller);
   const verb = usePointerVerb();
-  const { surfaces, picked, selected, working, failed, preview } = removal;
+  const { surfaces, picked, selected, working, failed, preview, asked } = removal;
   const removing = working === 'remove';
   const disabled = working !== null || failed !== null || !preview?.removed;
   // Leaving the card by any way ends it: Back, a step opened from the strip, a file, an error. The view draws the card's
@@ -76,15 +85,34 @@ export function OldMountCard({ removal, found, controller }: { removal: RemovalS
   const tab = selected ?? ids[0];
   return (
     <Card
-      title={C.OLD_MOUNT_TITLE}
-      help={C.oldMountHelp(verb)}
+      title={asked ? C.FOUND_TITLE : C.OLD_MOUNT_TITLE}
+      help={asked ? `${C.FOUND_WHY} ${C.oldMountHelp(verb)}` : C.oldMountHelp(verb)}
       notes={<span class="g-beta">{BOARD_BETA}</span>}
       legend={<Key testId="g-key" items={[{ mark: 'remove', name: C.OLD_MOUNT_KEY }]} />}
       testId="g-old-mount"
-      // While it removes there is no Back: the removal ends first, or is cancelled.
-      back={removing ? undefined : () => mount.end()}
-      // No check mark: on the other cards it says "this is right"; this button cuts.
-      primary={<Go testId="g-old-mount-go" label={C.OLD_MOUNT_GO} icon={false} disabled={disabled} onClick={remove} />}
+      // While it removes there is no Back: the removal ends first, or is cancelled. From the card that asks Back is the
+      // file (the unmount ends the card); from the button's card it is the card the button stands on.
+      back={removing ? undefined : asked ? () => controller.openStep('model') : () => mount.end()}
+      primary={
+        <div class="g-pair">
+          {asked && (
+            <button
+              type="button"
+              class="button"
+              data-testid="g-found-keep"
+              disabled={removing}
+              onClick={() => {
+                cutPressed();
+                mount.keep();
+              }}
+            >
+              {C.FOUND_KEEP}
+            </button>
+          )}
+          {/* No check mark: on the other cards it says "this is right"; this button cuts. */}
+          <Go testId="g-old-mount-go" label={C.OLD_MOUNT_GO} icon={false} disabled={disabled} onClick={remove} />
+        </div>
+      }
     >
       <p class="g-status" role="status" data-testid="g-old-mount-status" ref={line}>
         {C.statusText(removal, verb)}
@@ -123,16 +151,20 @@ export function OldMountCard({ removal, found, controller }: { removal: RemovalS
  * found. The Beta mark is inside it (DESIGN §13's Beta rule: on a plain part the button is all a user sees of the
  * feature), after a space, so the button's name reads "… already has Beta" and not the two run together. Disabled
  * wherever its press would do nothing: while something is in flight, and under an error banner (`start` refuses both).
+ * And held for the 500 ms a double click takes after "Keep them" or "Remove them" (GuidedParts' `useSecondPress`): the
+ * seat card comes with this button near where those stood, and the second press would open the card again.
  * The card opens on what skadify found, when the scan of this part has found something.
  */
 export function OldMountButton({ state, controller }: { state: AppState; controller: Controller }) {
+  // The hook first: the early return below must not come before it.
+  const second = useSecondPress();
   if (!state.back?.candidates.length) return null;
   return (
     <button
       type="button"
       class="button"
       data-testid="g-old-mount-link"
-      disabled={state.busy !== null || state.phase !== 'ready'}
+      disabled={state.busy !== null || state.phase !== 'ready' || second}
       onClick={() => oldMountOf(controller).start(foundOf(state)?.surface)}
     >
       {C.OLD_MOUNT_LINK} <span class="g-beta">{BOARD_BETA}</span>
@@ -161,24 +193,46 @@ export function RemovedNote({ state, controller }: { state: AppState; controller
 
 /**
  * The wait for the scan (§8.4), in the bar of the first load's wait card while the seat card is held for it
- * (app/guided.ts's `scanHeld`). This component asks for the scan, once per part, at each of its renders.
+ * (app/guided.ts's `scanHeld`). This component asks for the scan, once per part, at each of its renders; and, for an
+ * answer that asks first (`asksFirst`), for the card that shows the find in red: app/oldMount.ts works it out behind
+ * this wait (`start(surface, true)`) and writes it whole, which ends the wait. With nothing in flight only: `start`
+ * refuses otherwise, and the sentence's clock (`waitOn`) runs only for a card that is being worked out. A card still
+ * being worked out when this wait leaves the screen (a file read, a step opened from the strip, an error) is dropped
+ * there and then (`leave`), as the card itself ends with its component; the wait drawn again starts afresh.
  *
- * A scan that ends within 300 ms shows the spinner, as any wait. One that has been out longer says what it checks and
+ * A wait that ends within 300 ms shows the spinner, as any wait. One that has lasted longer says what it checks and
  * shows how far it is. The sentence's line is a live region that is on the card before its text arrives, so the
  * sentence is announced when it comes: a region mounted together with its text is not announced reliably, and a title
- * that changes under the focus is not announced at all. A wait come back to with the scan already past the 300 ms (Model
+ * that changes under the focus is not announced at all. A wait come back to with the sentence already due (Model
  * opened from the step strip and closed again) would mount the two together, so that mount's first commit leaves the
  * line empty and the sentence comes with the next. The bar is named by the sentence. It has no value until the worker's
- * first fraction arrives, and its value never goes back (app/foundMount.ts keeps the highest).
+ * first fraction arrives, its value never goes back (app/foundMount.ts keeps the highest), and it has none again from
+ * the scan's answer to the card: the list and the cut report no fraction.
  */
-export function ScanWait({ controller }: { state: AppState; controller: Controller }) {
+export function ScanWait({ state, controller }: { state: AppState; controller: Controller }) {
   const scans = foundMountOf(controller);
   // The sentence and the bar go by the scan's own clock and fractions, not by the store. Watched from before the scan
   // is asked for, in the same commit: a page too busy to run a later effect within the scan's first 300 ms still draws
   // them.
   const [, draw] = useState(0);
   useLayoutEffect(() => scans.watch(() => draw((n) => n + 1)), []);
-  useLayoutEffect(() => scans.want());
+  useLayoutEffect(() => {
+    scans.want();
+    const found = foundOf(state);
+    if (found && state.busy === null && asksFirst(state)) {
+      oldMountOf(controller).start(found.surface, true);
+      scans.waitOn();
+    }
+  });
+  // Once, at the unmount: a re-render must not drop the run it has just asked for.
+  // The sentence's clock stops with it (`waitOff`), so the wait drawn again says nothing before its own 300 ms.
+  useLayoutEffect(
+    () => () => {
+      oldMountOf(controller).leave();
+      scans.waitOff();
+    },
+    [],
+  );
   const checking = scans.checking();
   // Mounted with the sentence already due: the line goes first, empty, and its text after this commit.
   const [late, setLate] = useState(checking);
@@ -198,85 +252,6 @@ export function ScanShown({ checking, said, value }: { checking: boolean; said: 
       ) : (
         <span class="g-spinner" aria-hidden="true" />
       )}
-    </>
-  );
-}
-
-/**
- * The card a sure find brings before the seat card (§8.4; owner, 2026-12-24): it asks whether the old connectors come
- * off first, since the side that goes on the board is easier to find without them. A sure find is the find that leads
- * (app/foundMount.ts's `leadOf`): hooks, or a slotted plate the cut can take off. Its primary opens the marking card
- * on the found surface, with the red preview; nothing is removed before "Remove them", so the button has no check mark,
- * as that card's has none. "Keep them" leads to the seat card, with the found line and its link, and lasts for the
- * part as it stands (app/foundMount.ts's `keep`). Back is the file, as the seat card's. Both buttons wait while
- * something is under way. The Beta mark is in the notes, as on the marking card.
- */
-export function FoundCard({ state, controller }: { state: AppState; controller: Controller }) {
-  const found = foundOf(state);
-  const { model } = state;
-  if (!found || !model) return null;
-  const busy = state.busy !== null;
-  return (
-    <Card
-      title={C.FOUND_TITLE}
-      help={`${C.FOUND_SURE} ${C.FOUND_WHY}`}
-      notes={<span class="g-beta">{BOARD_BETA}</span>}
-      testId="g-found-card"
-      found={found.tier}
-      back={() => controller.openStep('model')}
-      primary={<Go testId="g-found-go" label={C.FOUND_SHOW} icon={false} disabled={busy} onClick={() => oldMountOf(controller).start(found.surface)} />}
-    >
-      <button type="button" class="button g-decline" data-testid="g-found-keep" disabled={busy} onClick={() => foundMountOf(controller).keep(model)}>
-        {C.FOUND_KEEP}
-      </button>
-    </Card>
-  );
-}
-
-/**
- * The seat card's notes (§8.4): the line after a removal, and what the scan found on the part shown (app/foundMount.ts),
- * with the link that opens the marking card on it. What is said is the find that leads; a slotted plate the cut can
- * take off is said as a sure find, on the surface it stands on. The seat card is drawn with the scan's answer in hand (the wait
- * card stays until then, `ScanWait`), so the found line is read with the card, as the removed line is: it is no live
- * region and asks for nothing.
- *
- * The found line is one inline element. It looks like the help line and is not one (`.g-help` stays the card's one help
- * line). Its sentence: by the find's tier; after a removal that left connectors one sentence for either tier ("found …
- * already has" under "removed the old connectors" would read as a contradiction). The find carries the Beta mark, as
- * the marking card does: after a space, so the sentence wraps whole and reads apart from it, and inside the sentence's
- * element. A find's sentence always has its link, in every state of the card, though the bar has the button
- * that opens the same card: the line without it sat under a title that asks for another side, and a minimized card,
- * whose notes are folded away, keeps the bar's. On a part with no listed side the card cannot open, so neither the
- * sentence nor the link is drawn there. Where no scan has ended (a seat card shown in the error phase) the line is
- * empty.
- */
-export function SeatNote({ state, controller }: { state: AppState; controller: Controller }) {
-  const found = foundOf(state);
-  const removed = Boolean(state.model?.removed);
-  // What is said of a find: nothing where the link could not open the card (no listed side).
-  const said = found && state.back?.candidates.length ? found : null;
-  return (
-    <>
-      {removed && <RemovedNote state={state} controller={controller} />}
-      <span class="g-note g-found" data-testid="g-found" data-found={found === undefined ? undefined : (found?.tier ?? 'none')}>
-        <span>
-          {said ? (removed ? C.FOUND_STILL : said.tier === 'sure' ? C.FOUND_SURE : C.FOUND_MAYBE) : ''}
-          {said && (
-            <>
-              {' '}
-              <span class="g-beta">{BOARD_BETA}</span>
-            </>
-          )}
-        </span>
-        {said && (
-          <>
-            {' '}
-            <button type="button" class="g-link" data-testid="g-found-show" disabled={state.busy !== null} onClick={() => oldMountOf(controller).start(said.surface)}>
-              {C.FOUND_SHOW}
-            </button>
-          </>
-        )}
-      </span>
     </>
   );
 }

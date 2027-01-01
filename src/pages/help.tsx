@@ -8,7 +8,7 @@
 import { FIT_WORD } from '../app/copy/fit';
 import { G_BOARD_HELP, G_DROP_CHOOSE, G_FLIP, G_LOOKS_GOOD, G_NOT_RIGHT, G_ROTATE_CCW, G_ROTATE_CW, G_SAMPLE_LABEL, G_STEPS } from '../app/copy/guided';
 import { AFTER_HANG, AFTER_SLIDE, AFTER_SNAPS, G_AFTER_HELP, G_AS_FILED, G_USE_HELP, G_USE_SKIP, fitLink } from '../app/copy/guidedLater';
-import { FOUND_SHOW, OLD_MOUNT_GO, OLD_MOUNT_LINK } from '../app/copy/oldMountNames';
+import { FOUND_KEEP, OLD_MOUNT_GO, OLD_MOUNT_LINK } from '../app/copy/oldMountNames';
 import { USE_QUESTION } from '../app/copy/use';
 
 const q = (text: string): string => `“${text}”`;
@@ -45,12 +45,12 @@ export function HelpPage() {
           side. A part that opens to the front, like a cubby, has the same shape as a bin lying down: skadify then
           suggests a side that turns the opening up. To change it, press {q(G_NOT_RIGHT)}, then click the side that goes
           on the board; {q(G_ROTATE_CCW)}, {q(G_ROTATE_CW)} and {q(G_FLIP)} turn the part on it. For a cubby, click its
-          closed back panel. skadify notices the SKÅDIS-style connectors a part already has. When it is sure of them it
-          asks whether to take them off first; when it is not, it says so where it shows how the part hangs.{' '}
-          {q(FOUND_SHOW)} marks them in red, and nothing is removed until you press {q(OLD_MOUNT_GO)}. For any other
-          connectors you don’t want, press {q(G_NOT_RIGHT)}, then {q(OLD_MOUNT_LINK)}, and click the surface they
-          stand on: they are shown in red the same way. The side they stood on then goes on the board, if new
-          connectors fit there. Both are marked Beta.
+          closed back panel. skadify notices the SKÅDIS-style connectors a part already has: it shows them in red and asks
+          whether to take them off first. Nothing is removed until you press {q(OLD_MOUNT_GO)}; {q(FOUND_KEEP)} leaves
+          the part as it is. If the red is on the wrong surface, click the right one. For connectors skadify did not
+          notice, press {q(OLD_MOUNT_LINK)} where it shows how the part hangs, and click the surface they stand on: they
+          are shown in red the same way. The side they stood on then goes on the board, if new connectors fit there.
+          Both are marked Beta.
         </li>
         <li>
           <strong>{G_STEPS.use}</strong> (Skadis only): {q(USE_QUESTION)} {G_USE_HELP} {q(G_USE_SKIP)} leaves it to

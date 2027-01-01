@@ -41,13 +41,3 @@ describe('the guided card’s minimize button', () => {
     expect(html).toContain('<div class="g-bar-mid"><p role="status"></p><span class="g-spinner"></span></div>');
   });
 });
-
-// The card a sure find of old connectors brings (§8.4) says which find it is about on the card itself.
-describe('the guided card’s mark of a find', () => {
-  const card = (props: Record<string, unknown>): string => renderToString(h(Card, { title: 'Remove the old connectors first?', testId: 'g-t', ...props }));
-
-  it('is the card’s data-found where a tier is given, and absent on every other card', () => {
-    expect(card({ found: 'sure' })).toMatch(/^<section class="g-card" data-testid="g-t" data-found="sure" /);
-    expect(card({})).not.toContain('data-found');
-  });
-});

@@ -59,6 +59,12 @@ export interface ViewerServices {
    */
   coveredBottom(view: HTMLElement): number;
   /**
+   * The guided flow: the share of the view's height the card's heading covers from the top; 0 or absent for none. Read
+   * on the marking card's frame only, which keeps the part between the heading's foot and the bar's top (`clearOf`'s
+   * `top`): the card that asks comes with the red already on the part, and the red must be in sight.
+   */
+  coveredTop?(view: HTMLElement): number;
+  /**
    * The guided flow: the share of the view's height a phone's bottom sheet covers (the hooks placed by hand, and their
    * comparison); 0 or absent for none. While it covers the view outside the edit view, the whole part and its
    * connectors are kept above it, as Hangs keeps its top edge (GF18).
@@ -93,6 +99,11 @@ export const boardOn = (step: ViewStep): boolean => step !== 'side' && step !== 
 export const marksOn = (step: ViewStep): boolean => step === 'edit';
 /** Example on: the pose's connectors are drawn dashed while Hangs asks. */
 export const exampleOn = (step: ViewStep): boolean => step === 'hangs';
+/**
+ * Heading on: the card's heading is counted as a covered top on the marking card's frame only (`clearOf`'s `top`).
+ * Hangs and the holes are framed as without one.
+ */
+export const headingOn = (step: ViewStep): boolean => step === 'mark';
 /**
  * Model view on: without a mount the camera goes back to the model frame's view whenever nothing is in flight. Not on
  * the marking card, whose list and previews take no `busy`: it would turn the camera back at every change of its
@@ -203,6 +214,10 @@ export const HANGS_ZOOM = 0.87;
 export const CLEAR_MARGIN = 0.05;
 /** A covered band is counted up to this share of the height: past it the view is no view. */
 export const MAX_BAND = 0.6;
+/** The least room, in NDC y, a covered top must leave above the covered bottom to be counted: under it the view's top is the ceiling, as without one. */
+export const MIN_ROOM = 0.12;
+/** The most one step back multiplies the camera's distance by under a counted top. */
+export const MAX_BACK = 8;
 
 /**
  * Hangs' framing over a covered bottom (the frame's legend, two lines high on a phone): how the camera moves so that
@@ -210,15 +225,27 @@ export const MAX_BAND = 0.6;
  * from the bottom. `back`: the factor on the camera's distance, over 1 when the span is taller than the free room;
  * `up`: how far the content then moves up, in NDC. Null when it is clear already, which is the usual case: the top
  * edge is in the upper half of a fitted view.
+ *
+ * `top` (the marking card's frame only): the share of the height a heading covers from the top. The span then has to
+ * lie under it too, with the same margin: a step back when it is taller than the room between the two, else a move up
+ * (off the bar) or down (`up` negative: from under the heading). A top that leaves less than `MIN_ROOM` above the floor
+ * is not counted. With `top` 0 every answer is as without it.
  */
-export function clearOf(lo: number, hi: number, band: number): { back: number; up: number } | null {
-  if (!(band > 0)) return null;
-  const floor = -1 + 2 * Math.min(band, MAX_BAND) + CLEAR_MARGIN;
-  if (lo >= floor) return null;
-  const room = 1 - CLEAR_MARGIN - floor;
+export function clearOf(lo: number, hi: number, band: number, top = 0): { back: number; up: number } | null {
+  if (!(band > 0) && !(top > 0)) return null;
+  const floor = band > 0 ? -1 + 2 * Math.min(band, MAX_BAND) + CLEAR_MARGIN : -1;
+  // A covered top (the marking card's heading) counts only while it leaves room under it.
+  const under = 1 - 2 * top - CLEAR_MARGIN;
+  const ceil = top > 0 && under - floor >= MIN_ROOM ? under : 1 - CLEAR_MARGIN;
+  const counted = top > 0 && ceil === under;
+  const over = counted && hi > ceil;
+  if (lo >= floor && !over) return null;
+  const room = ceil - floor;
   const span = hi - lo;
-  if (span > room) return { back: Math.min(span / room, 2) * 1.02, up: 0 };
-  return { back: 1, up: floor - lo };
+  // Between a heading and a bar the room can be a small share of the view (`MIN_ROOM`), so one step back may be far:
+  // up to MAX_BACK there, where `keepClear`'s passes would run out at 2. Without a counted top, 2 as ever.
+  if (span > room) return { back: Math.min(span / room, counted ? MAX_BACK : 2) * 1.02, up: 0 };
+  return { back: 1, up: lo < floor ? floor - lo : ceil - hi };
 }
 
 /**
@@ -434,8 +461,11 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       canvas.dataset.exampleAt = example.centre()?.map((x) => Math.round(x * 10) / 10 + 0).join(',') ?? '';
       // How far down the view the lowest of what Hangs must show is drawn (the part's top edge, the example), as a
       // share of the view's height to three decimals; empty in every other step.
+      // And how far down the view the highest of it is drawn, which the marking card keeps under its heading.
       const seen = exampleOn(framed) || framed === 'mark' || underSheet() ? mustSee() : [];
-      canvas.dataset.mustSeeBottom = seen.length > 0 ? String(Math.round(((1 - screenSpan(seen).lo) / 2) * 1000) / 1000) : '';
+      const span = seen.length > 0 ? screenSpan(seen) : null;
+      canvas.dataset.mustSeeBottom = span ? String(Math.round(((1 - span.lo) / 2) * 1000) / 1000) : '';
+      canvas.dataset.mustSeeTop = span ? String(Math.round(((1 - span.hi) / 2) * 1000) / 1000) : '';
       canvas.dataset.board = board.shown ? '1' : '0';
       canvas.dataset.boardSlots = String(board.slots);
       canvas.dataset.boardSmall = String(board.small);
@@ -589,7 +619,7 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     /**
      * Set after a fit or a new example while the example is on, and on the marking card at each framing and each time
      * its work ends (its status line has its sentence and its bar its height by then); `draw` then moves the camera so that `mustSee` is above
-     * what the frame lays over the view's bottom (`clearOf`). In `draw`, not in `fit`: the legend's own row for the
+     * what the frame lays over the view's bottom, and on the marking card under its heading (`clearOf`). In `draw`, not in `fit`: the legend's own row for the
      * example is laid out by then. Never after an orbit alone, so the user's own view is left as it is.
      */
     let clearPending = false;
@@ -603,7 +633,7 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       // A move at the target's depth moves nearer and farther points a little differently: a few passes settle it.
       for (let pass = 0; pass < 4; pass++) {
         const { lo, hi } = screenSpan(points);
-        const move = clearOf(lo, hi, band);
+        const move = clearOf(lo, hi, band, headingOn(framed) ? (services.coveredTop?.(canvas) ?? 0) : 0);
         if (!move) return;
         const offset = camera.position.clone().sub(controls.target);
         if (move.back !== 1) {

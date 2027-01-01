@@ -1,7 +1,8 @@
 // The scan for the connectors a part already has, asked for the part the seat card is about to show (DESIGN §8.1, §8.4;
-// the wait for it, the card a sure find brings and the seat card's line are ui/steps/OldMount.tsx's `ScanWait`,
-// `FoundCard` and `SeatNote`). In the `steps` chunk: nothing in the first load imports this file. The first load reads
-// only its answer's place in the store (`found`), which the seat card waits for (app/guided.ts's `scanHeld`).
+// the wait for it is ui/steps/OldMount.tsx's `ScanWait`, and the card that shows a find in red and asks is the marking
+// card, which app/oldMount.ts works out behind that wait). In the `steps` chunk: nothing in the first load imports this
+// file. The first load reads only its answer's place in the store (`found`), which the seat card waits for
+// (app/guided.ts's `scanHeld`, and `asksFirst` for a find that is asked about first).
 //
 // The rules:
 // - Once per model object. `want()` asks for the store's model when no scan of that object is out or written; a turn,
@@ -18,7 +19,15 @@
 // - Both finds come in one answer; one of them leads (`leadOf`).
 // - How far it is. The worker's fractions are kept as the highest of the scan out, so the wait's bar never moves back,
 //   not even when the call is sent once more. A fraction of a scan the store has left is dropped.
-// - Kept is the part's. "Keep them" and "Put them back" mark a model object; every answer for a marked object is
+// - The wait goes on past the answer of a find that asks (`asksFirst`): the sentence stays, with no fraction, until the
+//   card is in the store or the find no longer asks. The sentence's 300 ms start again at such an answer when it has
+//   not been said yet, and `waitOn()` starts them for a wait with no scan out (a return to the wait).
+// - The sentence's clock is the wait's. A wait that leaves the screen with no scan out (`waitOff()`: a step opened from
+//   the strip while the card is worked out) stops the clock and takes the sentence back, and an answer that asks with no
+//   wait on screen settles as any other; the wait drawn again starts its 300 ms afresh. A scan still out keeps its clock:
+//   it has been out that long.
+// - Kept is the part's. "Keep them" and "Put them back" mark a model object, and so does a part whose card could not
+//   be worked out (nothing can be cut from it, or the list or the cut failed); every answer for a marked object is
 //   written with `kept`. A unit change or a body switched off makes a new object, which is asked again. Nothing is
 //   stored in the browser.
 import { DETECT_PARALLEL_DEG } from '../geom/tolerances';
@@ -26,10 +35,11 @@ import type { ModelData, Vec3 } from '../geom/types';
 import { AppError, type FoundExisting, type FoundMount, type FoundRecess, type RecessSlot } from '../rpc/protocol';
 import type { Controller, GeomClient } from './controller';
 import { flowView } from './flow';
+import { asksFirst } from './guided';
 import { exampleOf, type HangsExample } from './side';
 import type { AppState, FoundLead, FoundState, Store } from './store';
 
-/** How long a scan is out before the wait card says it is checking: a scan of a few milliseconds says nothing. */
+/** How long a wait lasts before the wait card says it is checking: a scan of a few milliseconds says nothing. */
 export const CHECKING_AFTER_MS = 300;
 
 const PARALLEL_COS = Math.cos((DETECT_PARALLEL_DEG * Math.PI) / 180);
@@ -84,11 +94,15 @@ export class FoundMounts {
   private asked: ModelData | null = null;
   /** The number of the scan that may still be written: a model change raises it. */
   private seq = 0;
-  /** The scan out has been out for CHECKING_AFTER_MS. */
+  /** The wait has lasted CHECKING_AFTER_MS: the sentence is said. */
   private slow = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** How far the scan out is: the highest fraction the worker has said of it; null before the first and after its end. */
   private frac: number | null = null;
+  /** A scan is out: sent and not answered. */
+  private out = false;
+  /** The wait card is on screen: from its first `want()` or `waitOn()` to its `waitOff()`. */
+  private shown = false;
   /** The models whose connectors the user said to keep. */
   private readonly kept = new WeakSet<ModelData>();
   private readonly listeners = new Set<() => void>();
@@ -103,6 +117,9 @@ export class FoundMounts {
     store.subscribe((s) => {
       if (this.asked !== null && s.model !== this.asked) this.forget();
       if (s.found && s.found.model !== s.model) store.set({ found: null });
+      // The wait of a find that asks ends with its card in the store, or when the find no longer asks (kept, removed,
+      // confirmed).
+      else if (s.found && s.found.model === this.asked && (s.removal || !asksFirst(s))) this.settle();
     });
   }
 
@@ -136,8 +153,9 @@ export class FoundMounts {
   }
 
   /**
-   * The user keeps the connectors of `model`: a sure find of it no longer asks first. The answer already written for it
-   * is written again with the flag; one still to come is written with it.
+   * The connectors of `model` are kept as it stands: a find of it is not asked about. "Keep them", "Put them back", and a
+   * part whose card could not be worked out (app/oldMount.ts). The answer already written for it is written again with
+   * the flag; one still to come is written with it.
    */
   keep(model: ModelData): void {
     this.kept.add(model);
@@ -148,6 +166,7 @@ export class FoundMounts {
   private forget(): void {
     this.asked = null;
     this.seq++;
+    this.out = false;
     this.settle();
   }
 
@@ -170,16 +189,44 @@ export class FoundMounts {
    * while the example is still to come: the render that follows each of those ends asks again.
    */
   want(): void {
+    this.shown = true;
     const s = this.store.get();
     const { model } = s;
     if (s.phase !== 'ready' || s.busy !== null || !model || model === this.asked || this.exampleAhead(s)) return;
     this.asked = model;
     const seq = ++this.seq;
+    this.arm();
+    void this.scan(seq, model);
+  }
+
+  /** The sentence's clock: said once the wait has lasted CHECKING_AFTER_MS from here. */
+  private arm(): void {
     this.timer = setTimeout(() => {
+      this.timer = undefined;
       this.slow = true;
       this.tell();
     }, CHECKING_AFTER_MS);
-    void this.scan(seq, model);
+  }
+
+  /**
+   * The card of a find is being worked out behind the wait (`ScanWait`, beside app/oldMount.ts's `start`): the
+   * sentence's clock runs when it does not already and the sentence is not said. That is the wait come back to, where
+   * no scan is sent (the answer stands) and nothing else would ever say the sentence.
+   */
+  waitOn(): void {
+    this.shown = true;
+    if (this.slow || this.timer !== undefined) return;
+    this.arm();
+  }
+
+  /**
+   * The wait card left the screen (`ScanWait`'s unmount). With no scan out the clock stops and the sentence is taken
+   * back: nothing would settle them while a find's card is not written, and the wait drawn again would say the
+   * sentence at once, however short its own run.
+   */
+  waitOff(): void {
+    this.shown = false;
+    if (!this.out) this.settle();
   }
 
   private async scan(seq: number, model: ModelData): Promise<void> {
@@ -187,6 +234,7 @@ export class FoundMounts {
     // Only while the scan is out and still the one that may be written, and only forward: the call sent once more
     // starts at nothing again, which must not move the bar back.
     let out = true;
+    this.out = true;
     const onProgress = ({ frac }: { frac: number | null }): void => {
       if (!out || seq !== this.seq || frac === null || frac <= (this.frac ?? -1)) return;
       this.frac = frac;
@@ -202,10 +250,28 @@ export class FoundMounts {
       }
     }
     out = false;
-    // The store has left the model: `forget` has cleared its place already.
+    // The store has left the model: `forget` has cleared its place already, and a scan of the next model may be out.
     if (seq !== this.seq) return;
-    this.settle();
-    this.store.set({ found: foundState(model, said, this.kept.has(model)) });
+    this.out = false;
+    const found = foundState(model, said, this.kept.has(model));
+    // A find that asks: the wait goes on while its card is worked out (app/oldMount.ts). The list and the cut report
+    // no fraction, so the bar has none from here (a bar standing at the scan's last value would look stuck). A scan
+    // answered before its sentence was due starts the 300 ms again: the red is a second wait, and a part quick in both
+    // is told nothing. With no wait on screen (it left while the scan was out) there is nobody to tell: settled, and the
+    // wait drawn again starts its own 300 ms.
+    if (!this.shown || !asksFirst({ ...this.store.get(), found })) this.settle();
+    else {
+      if (this.frac !== null) {
+        this.frac = null;
+        this.tell();
+      }
+      if (!this.slow) {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        this.waitOn();
+      }
+    }
+    this.store.set({ found });
   }
 }
 

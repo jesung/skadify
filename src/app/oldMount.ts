@@ -15,6 +15,11 @@
 //   on the model the card was opened on. The controller's `removal: null` and `end()` break that chain; only `start()`
 //   begins a new one. A card that was closed is never written back, whatever arrives later.
 // - No store `busy` for the list, the pick and the previews: picking stays on and the chips stay live.
+// - The card the scan opens (`start`'s `asked`, §8.4) is worked out behind the wait card and written once, whole: the
+//   list and the first preview change `last` here and nothing in the store (`quiet`), so the wait stays until the red
+//   is ready. At its end the card is written only while it can still be asked (`asksFirst`, nothing in flight, the
+//   seat's steps shown); a part no cut can be made on (the list or the preview failed, or the part is not solid) is
+//   kept instead, so the seat card follows the wait. A run whose wait left the screen is dropped (`leave`).
 // - A call answered `cancelled` (a respawn another call caused) is sent once more. A second one, or any other error, is
 //   the action's failure, said on the card. An error only a reload helps is the error phase.
 // - A call left in flight that crashes the worker takes the controller's calls behind it along, as `cancelled`. It is
@@ -26,6 +31,8 @@ import type { MarkedSurface, ModelData, Plane, Vec3 } from '../geom/types';
 import { AppError, type AppErrorJSON, type GeomOps, type OpArgs, type OpName, type OpResult } from '../rpc/protocol';
 import type { Controller, GeomClient, ModelHost } from './controller';
 import { toErrorJSON } from './errors';
+import { flowView } from './flow';
+import { asksFirst } from './guided';
 import { foundMountOf, foundOf } from './foundMount';
 import type { RemovalState } from './store';
 
@@ -58,19 +65,21 @@ export class OldMount {
   private clicked: (() => Promise<void>) | null = null;
   /** "Put them back" is under way. */
   private restoring = false;
+  /** The scan's card is being worked out behind the wait card (`start`'s `asked`): `last` is not in the store yet. */
+  private quiet = false;
 
   constructor(
     private readonly host: ModelHost,
     private readonly geom: () => Pick<GeomClient, 'call'>,
     private readonly cancelAll: () => void,
     /** The user keeps the connectors of a model (app/foundMount.ts's `keep`): what "Put them back" says of the part. */
-    private readonly keep: (model: ModelData) => void,
+    private readonly keepModel: (model: ModelData) => void,
   ) {}
 
   /** The open card, while the store's is this object's last write on the model it was opened on. */
   private card(): RemovalState | null {
     const s = this.host.store.get();
-    return this.last !== null && s.removal === this.last && s.model === this.model ? this.last : null;
+    return this.last !== null && (this.quiet ? !s.removal : s.removal === this.last) && s.model === this.model ? this.last : null;
   }
 
   /** Writes `patch` for action `n`; false, with nothing written, when the card is no longer that action's. */
@@ -78,7 +87,7 @@ export class OldMount {
     const card = n < this.since ? null : this.card();
     if (!card) return false;
     this.last = { ...card, ...patch };
-    this.host.store.set({ removal: this.last });
+    if (!this.quiet) this.host.store.set({ removal: this.last });
     return true;
   }
 
@@ -156,20 +165,21 @@ export class OldMount {
   }
 
   /**
-   * The button (and the found line's link): opens the card, lists the surfaces with something standing on them,
-   * selects one and previews it. With
+   * The button, and the wait for a find that asks (`asked`; the quiet run, above): opens the card, lists the surfaces
+   * with something standing on them, selects one and previews it. With
    * `found`, the surface the scan found (app/foundMount.ts), the card opens on it: on its chip when the list has it,
    * previewed at the row's own plane, else on the extra chip at the found plane, as a click on the part chooses
    * (`markAt`). Without it, on the first row. No effect unless a ready model with at least one side is on screen,
    * nothing is in flight and no card is open.
    */
-  start(found?: MarkedSurface): void {
+  start(found?: MarkedSurface, asked = false): void {
     const s = this.host.store.get();
-    if (s.phase !== 'ready' || s.busy !== null || !s.model || !s.back?.candidates.length || s.removal) return;
+    if (s.phase !== 'ready' || s.busy !== null || !s.model || !s.back?.candidates.length || s.removal || (this.quiet && this.model === s.model)) return;
     const n = (this.since = ++this.seq);
     this.model = s.model;
-    this.last = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null };
-    this.host.store.set({ removal: this.last });
+    this.last = { surfaces: null, picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: 'list', failed: null, ...(asked && { asked }) };
+    this.quiet = asked;
+    if (!asked) this.host.store.set({ removal: this.last });
     this.run(async () => {
       try {
         const surfaces = await this.ask(n, 'analyze.surfaces', {});
@@ -180,6 +190,19 @@ export class OldMount {
         else if (this.write(n, { surfaces, ...patch, working: 'preview' })) await this.preview(n, patch.plane);
       } catch (e) {
         this.fail(n, e, true);
+      }
+      // The scan's card: shown whole, while the part is still on the seat's screens with nothing in flight. Else it
+      // is dropped, and the wait card asks for it again when it is drawn again.
+      if (!asked || n !== this.since || !this.quiet) return;
+      const now = this.host.store.get();
+      const card = this.card();
+      const { shown } = flowView(now);
+      this.quiet = false;
+      const cannot = card && (card.failed !== null || card.preview?.blocked === 'not-solid');
+      if (card && !cannot && asksFirst(now) && now.busy === null && (shown === 'side' || shown === 'hangs')) this.host.store.set({ removal: card });
+      else {
+        this.end();
+        if (cannot && now.model) this.keepModel(now.model);
       }
     }, 'list');
   }
@@ -314,7 +337,7 @@ export class OldMount {
     const { restore, busy, removal, model } = this.host.store.get();
     if (!restore || busy !== null || removal) return;
     const out: { error: AppErrorJSON | null; own: boolean } = { error: null, own: false };
-    this.keep(restore);
+    this.keepModel(restore);
     this.restoring = true;
     await this.host.replace(() => async (options) => {
       try {
@@ -339,12 +362,25 @@ export class OldMount {
     this.host.store.set({ phase: 'error', error: interrupted ? PUT_BACK_INTERRUPTED : out.error });
   }
 
+  /** The wait card left the screen: a card still being worked out behind it is dropped. */
+  leave(): void {
+    if (this.quiet) this.end();
+  }
+
+  /** "Keep them" (§8.4): the part's connectors are kept as it stands, then the card closes. Kept first: a card closed on a find not yet kept would be asked for again. */
+  keep(): void {
+    const { model } = this.host.store.get();
+    if (model) this.keepModel(model);
+    this.end();
+  }
+
   /**
    * Leaving the card, by Back or by its component's unmount (a step opened from the strip, a file, an error, a removal
    * that stood). It aborts nothing.
    */
   end(): void {
     this.seq++;
+    this.quiet = false;
     this.last = null;
     // The part is not kept for a card that is gone: a call still in flight took what it needs at its press.
     this.model = null;

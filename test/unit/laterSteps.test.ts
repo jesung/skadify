@@ -61,14 +61,14 @@ describe('ui/LaterSteps: the chunk’s status and the scan nobody will make', ()
     expect(screen()).toBe('seat');
 
     // Asked again (App asks when a model starts loading and when the shown step changes): on its way, the wait is back.
-    const arrived = { SeatNote: () => null };
+    const arrived = { ScanWait: () => null };
     vi.doMock(CHUNK, () => arrived);
     requestLaterSteps();
     expect([laterStepsFailed(), guidedFlags().unscanned, told]).toEqual([false, false, 2]);
     expect(screen()).toBe('wait');
     // Arrived: the scan can be asked, and the seat card waits for its answer.
     await settled(() => laterSteps() !== null);
-    expect(laterSteps()?.SeatNote).toBe(arrived.SeatNote);
+    expect(laterSteps()?.ScanWait).toBe(arrived.ScanWait);
     expect([laterStepsFailed(), guidedFlags().unscanned, told]).toEqual([false, false, 2]);
     expect(scanHeld(state)).toBe(true);
     expect(screen()).toBe('wait');

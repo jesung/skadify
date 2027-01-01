@@ -72,6 +72,7 @@ import {
   withFannedHook,
   withFannedPegs,
   withOldHooks,
+  withOldHooksOpen,
   withOldHooksAndOpen,
   withOldHooksLip,
   withOldHooksRough,
@@ -451,6 +452,11 @@ describe('test fixtures (DESIGN §11.1)', () => {
     expect(boundsOf(shells)).toEqual(boundsOf(await withOldHooks()));
     const overlap = 0.6 * 4.6 * (12 + 12 + 8 + 8);
     expect(await solidOf(shells)).toMatchObject({ status: 'NoError', components: 5, volume: expect.closeTo(121_538.24 + overlap, 2) });
+    // withOldHooks with its top face open: 74 triangles, the same box, and four open edges around the gap.
+    const open = await withOldHooksOpen();
+    expect(open.indices.length / 3).toBe(74);
+    expect(boundsOf(open)).toEqual(boundsOf(await withOldHooks()));
+    expect(unpairedEdges(open)).toHaveLength(4);
     // withOldHooks's triangles, then the cube: twoBodies' cube by default, `gap` beside the slab when given.
     const two = await withOldHooksTwoBodies();
     expect(two.bodies).toEqual([{ name: 'Slab', triStart: 0, triCount: 76 }, { name: 'Box', triStart: 76, triCount: 12 }]);

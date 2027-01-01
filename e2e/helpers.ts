@@ -61,37 +61,62 @@ export async function pickBoardCard(page: Page, board: BoardId = 'skadis'): Prom
 }
 
 /**
- * The card a sure find of connectors the part already has brings before the seat card (DESIGN §8.4), ready: its
- * primary, "Show what would come off", can be pressed and nothing is in flight.
+ * The card that shows the connectors a part already has and asks whether they come off first (DESIGN §8.4), as the scan
+ * opens it after the wait: the marking card with "Keep them" beside "Remove them", its status line ended, nothing in
+ * flight, and, when a cut is offered ("Remove them" can be pressed), the red drawn. The view draws the red a frame
+ * after the card comes, so it is waited for.
  */
-export async function foundCard(page: Page, timeout = 60_000): Promise<void> {
-  await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'found', { timeout });
-  await cardReady(page, 'g-found-go', timeout);
+export async function askedCard(page: Page, timeout = 60_000): Promise<void> {
+  await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'old-mount', { timeout });
+  await expect(page.getByTestId('g-found-keep')).toBeVisible({ timeout });
+  await expect(page.getByTestId('g-old-mount-go')).toBeVisible();
+  await expect(page.getByTestId('g-old-mount-status')).toHaveText(/[^…]$/, { timeout });
   await expect(page.getByTestId('status-text')).toHaveText('READY');
+  if (await page.getByTestId('g-old-mount-go').isEnabled()) await expect(page.getByTestId('viewer-canvas')).not.toHaveAttribute('data-removal-triangles', '0');
 }
 
-/** That card's "Keep them": the seat card, with the found line and its link, ready to confirm what it shows. */
+/** That card's "Keep them": the seat card of the part as it is, ready to confirm what it shows. */
 export async function keepThem(page: Page): Promise<void> {
-  await foundCard(page);
+  await askedCard(page);
   await page.getByTestId('g-found-keep').click();
   await seated(page);
+}
+
+/**
+ * Records, from before the page loads and at every change of the page, the screen the guided flow is on and the text
+ * of the marking card's status line (null while that card is not drawn): one record per change of the pair. Returns the
+ * reader of the records so far. Nothing leaves the page.
+ */
+export async function screens(page: Page): Promise<() => Promise<{ screen: string; status: string | null }[]>> {
+  await page.addInitScript(() => {
+    const seen: { screen: string; status: string | null }[] = [];
+    Object.assign(window, { screensSeen: seen });
+    new MutationObserver(() => {
+      const screen = document.querySelector('[data-testid="guided"]')?.getAttribute('data-screen');
+      if (!screen) return;
+      const status = document.querySelector('[data-testid="g-old-mount-status"]')?.textContent ?? null;
+      const last = seen[seen.length - 1];
+      if (!last || last.screen !== screen || last.status !== status) seen.push({ screen, status });
+    }).observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { screensSeen: { screen: string; status: string | null }[] }).screensSeen.slice());
 }
 
 export type SampleId = 'planter' | 'headphone-hanger' | 'tray';
 
 /**
  * To the card that follows the wait: a sample's button on the drop card, or a file dropped on the page (a drop is
- * taken wherever the page is), and that card ready: the seat card, to confirm what it shows, or, for a part skadify is
- * sure has connectors already, the found card (`card`). Board is answered first (pickBoardCard): before it, a drop
+ * taken wherever the page is), and that card ready: the seat card, to confirm what it shows, or, for a part on which
+ * skadify finds connectors, the card that asks (`card`). Board is answered first (pickBoardCard): before it, a drop
  * answers nothing. A file whose size is asked or that has a notice stops at Model's drawer instead (openModelDrawer),
  * one with no flat side at Side's.
  */
-export async function dropTo(page: Page, what: SampleId | { name: string; bytes: Uint8Array }, card: 'seat' | 'found' = 'seat'): Promise<void> {
+export async function dropTo(page: Page, what: SampleId | { name: string; bytes: Uint8Array }, card: 'seat' | 'asked' = 'seat'): Promise<void> {
   if (typeof what === 'string') {
     await expect(page.getByTestId('g-drop')).toBeVisible();
     await page.getByTestId(`g-sample-${what}`).click();
   } else await dropFile(page, what.name, what.bytes);
-  await (card === 'found' ? foundCard(page) : seated(page));
+  await (card === 'asked' ? askedCard(page) : seated(page));
 }
 
 /** The seat card's Looks good!: side and way up confirmed together, and the seat card gone. */
@@ -111,7 +136,7 @@ export async function answerUse(page: Page, answer: UseAnswer = 'unsure'): Promi
 }
 
 /**
- * On to the download card, as a user who takes what is offered: the found card's "Keep them" where it comes, the seat
+ * On to the download card, as a user who takes what is offered: "Keep them" on the card that asks, where it comes, the seat
  * card's Looks good!, Use answered "Not sure" (skadify then picks the engine's first layout), the hooks card's Looks
  * good!, until the part is built. A drawer, a stopped card or the after card is not answered here: it throws.
  */
@@ -120,7 +145,7 @@ export async function toDownload(page: Page): Promise<void> {
   for (let guard = 0; guard < 12; guard++) {
     const screen = await guided.getAttribute('data-screen');
     if (screen === 'download') return built(page);
-    if (screen === 'found') await keepThem(page);
+    if (screen === 'old-mount' && (await page.getByTestId('g-found-keep').count()) > 0) await keepThem(page);
     else if (screen === 'seat') await looksGood(page);
     else if (screen === 'use') await answerUse(page);
     else if (screen === 'hooks') {
@@ -173,38 +198,19 @@ export async function openHandPlacement(page: Page): Promise<void> {
 }
 
 /**
- * The card that removes the connectors a part already has (DESIGN §8.2), opened as a user does: from the found card,
- * its primary; from the seat card, its button "Remove connectors the part already has", which stands in the bar of
- * every state of that card (no detour first). And the card ready: its list answered and nothing of it working (each
- * working line of its status ends "…"). Which of the two cards the page is on is read once it has settled on one: the
- * wait that comes before them is waited out.
+ * The card that removes the connectors a part already has (DESIGN §8.2), as a user gets to it: the scan has opened it
+ * (the card that asks; nothing to press), or, on the seat card, its button "Remove connectors the part already has",
+ * which stands in the bar of every state of that card (no detour first). And the card ready: its list answered and
+ * nothing of it working (each working line of its status ends "…"). Which of the two the page is on is read once it
+ * has settled on one: the wait that comes before them is waited out, and the wait holds the seat card of a part that is
+ * asked.
  */
 export async function openOldMount(page: Page): Promise<void> {
   const guided = page.getByTestId('guided');
-  await expect(guided).toHaveAttribute('data-screen', /^(found|seat)$/, { timeout: 60_000 });
-  if ((await guided.getAttribute('data-screen')) === 'found') {
-    await foundCard(page);
-    await page.getByTestId('g-found-go').click();
-    return oldMountReady(page);
-  }
+  await expect(guided).toHaveAttribute('data-screen', /^(old-mount|seat)$/, { timeout: 60_000 });
+  if ((await guided.getAttribute('data-screen')) === 'old-mount') return askedCard(page);
   await cardReady(page, 'g-old-mount-link');
   await page.getByTestId('g-old-mount-link').click();
-  await oldMountReady(page);
-}
-
-/**
- * What the scan for connectors the part already has found (DESIGN §8.4), once the scan of the part shown has ended:
- * found for sure, maybe, or not at all (also a scan that could not finish). Read where the page says it: on the found
- * card, or on the seat card's line.
- */
-export async function found(page: Page, tier: 'sure' | 'maybe' | 'none', timeout = 60_000): Promise<void> {
-  await expect(page.getByTestId('g-found-card').or(page.getByTestId('g-found'))).toHaveAttribute('data-found', tier, { timeout });
-}
-
-/** The marking card opened by the seat card's line's link, "Show what would come off", and ready. */
-export async function showFound(page: Page): Promise<void> {
-  await cardReady(page, 'g-found-show');
-  await page.getByTestId('g-found-show').click();
   await oldMountReady(page);
 }
 
@@ -466,6 +472,48 @@ export async function stagePixels(page: Page): Promise<{ coverage: number; centr
  * A landing's screenshots (COMMON.md): with SHOTS set, saves the page as `docs/launch/shots/<landing>/<state>-desktop.png`
  * at 1280 × 800, or `-phone.png` on the phone project as it is. Without SHOTS it does nothing.
  */
+/**
+ * Where the red of the marking card (what would come off) is drawn, from a screenshot of the canvas with the cards
+ * hidden: the top and the foot of the red pixels in page px, and how many there are. A pixel is red when its red
+ * channel is more than 40 over both others (the part is grey, the stage near white). `count` 0: no red in sight.
+ */
+export async function redSpan(page: Page): Promise<{ top: number; bottom: number; count: number }> {
+  const canvas = page.getByTestId('viewer-canvas');
+  const overlays = (hide: boolean) =>
+    page.evaluate((hide) => {
+      for (const el of document.querySelectorAll<HTMLElement>('.legend, .status, [data-testid="guided"]')) el.style.visibility = hide ? 'hidden' : '';
+    }, hide);
+  await overlays(true);
+  const [box, png] = await (async () => [(await canvas.boundingBox())!, await canvas.screenshot()] as const)().finally(() => overlays(false));
+  const decoder = await page.context().newPage();
+  try {
+    const red = await decoder.evaluate(async (base64) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]));
+      const { width, height } = bitmap;
+      const context = new OffscreenCanvas(width, height).getContext('2d');
+      if (!context) throw new Error('no 2D context');
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, width, height);
+      let [first, last, count] = [height, -1, 0];
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const i = 4 * (y * width + x);
+          const r = data[i] ?? 0;
+          if (r - (data[i + 1] ?? 0) <= 40 || r - (data[i + 2] ?? 0) <= 40) continue;
+          count++;
+          first = Math.min(first, y);
+          last = Math.max(last, y);
+        }
+      }
+      return { first, last, count, height };
+    }, png.toString('base64'));
+    const scale = box.height / red.height;
+    return { top: box.y + red.first * scale, bottom: box.y + (red.last + 1) * scale, count: red.count };
+  } finally {
+    await decoder.close();
+  }
+}
+
 export async function shot(page: Page, info: TestInfo, landing: string, state: string): Promise<void> {
   if (!process.env.SHOTS) return;
   const phone = info.project.name === 'phone';

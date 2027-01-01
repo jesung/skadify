@@ -16,7 +16,7 @@ import type { CallOptions } from '../../src/rpc/client';
 import type { Suggestion, SuggestResult } from '../../src/systems/types';
 import { CONNECTOR_COLOR, EXAMPLE_FILL, EXAMPLE_FRAME, ExampleLayer } from '../../src/viewer/connectorLayer';
 import { BACK_COLOR, boundaryEdges, OutlineLayer } from '../../src/viewer/mountLayer';
-import { arrowOn, boardOn, CLEAR_MARGIN, clearOf, exampleOn, frontOf, HANGS_ZOOM, outlinesOn, zoomOf } from '../../src/viewer/Viewer';
+import { arrowOn, boardOn, CLEAR_MARGIN, clearOf, exampleOn, frontOf, HANGS_ZOOM, headingOn, MAX_BACK, MIN_ROOM, outlinesOn, type ViewStep, zoomOf } from '../../src/viewer/Viewer';
 import { frameOf } from '../../src/analysis/mountFrame';
 import { sampleBinMesh } from '../fixtures/sampleBin';
 import { binOnPlate, box, cubby, holder, roundDish, slab, tray, traySquare } from '../fixtures/gen';
@@ -919,6 +919,11 @@ describe('viewer: Side’s outlines and Hangs’ dashed example (B2)', () => {
     ]);
   });
 
+  it('headingOn: the heading is counted as a covered top on the marking card’s frame only', () => {
+    const steps: ViewStep[] = ['side', 'hangs', 'other', 'edit', 'mark'];
+    expect(steps.filter(headingOn)).toEqual(['mark']);
+  });
+
   it('clearOf: nothing to do above the covered band; a move up when there is room; a step back when there is not', () => {
     // No band, and a span above a band covering the bottom quarter (its top edge at NDC −0.5, plus the margin).
     expect(clearOf(-0.9, 0.5, 0)).toBeNull();
@@ -935,5 +940,69 @@ describe('viewer: Side’s outlines and Hangs’ dashed example (B2)', () => {
     expect(back?.up).toBe(0);
     expect(back?.back).toBeGreaterThan(1.8 / (1.5 - 2 * CLEAR_MARGIN));
     expect(back?.back).toBeLessThanOrEqual(2.04);
+  });
+
+  it('clearOf with a covered top: nothing to do between the two; a move down from under the heading; a step back when the span is taller than the room; a top that leaves less than `MIN_ROOM` is not counted', () => {
+    // A bar over the bottom quarter and a heading over the top 30 %: the floor at −0.5 + margin, the ceiling at 0.4 − margin.
+    const [band, top] = [0.25, 0.3];
+    const floor = -0.5 + CLEAR_MARGIN;
+    const ceil = 1 - 2 * top - CLEAR_MARGIN;
+    // Between the two: nothing to do, to the very edges.
+    expect(clearOf(floor, ceil, band, top)).toBeNull();
+    expect(clearOf(-0.2, 0.1, band, top)).toBeNull();
+    // With no top every answer is as it was: the same span that reaches under a heading is clear without one.
+    expect(clearOf(-0.2, 0.6, band)).toBeNull();
+    expect(clearOf(-0.2, 0.6, band, 0)).toBeNull();
+    // Under the heading by 0.2 and the margin, with room below: down by that, the distance kept.
+    const down = clearOf(-0.2, 0.6, band, top);
+    expect(down?.back).toBe(1);
+    expect(down?.up).toBeCloseTo(ceil - 0.6, 9);
+    expect(down?.up).toBeLessThan(0);
+    expect(clearOf(-0.2 + (down?.up ?? 0), 0.6 + (down?.up ?? 0), band, top)).toBeNull();
+    // Under the bar, with room above: up, as without a top, and under the heading afterwards.
+    const up = clearOf(-0.7, -0.2, band, top);
+    expect(up).toEqual({ back: 1, up: floor + 0.7 });
+    expect(-0.2 + (up?.up ?? 0)).toBeLessThanOrEqual(ceil);
+    // A heading alone (no bar): the floor is the view's bottom edge.
+    expect(clearOf(-0.9, 0.2, 0, top)).toBeNull();
+    expect(clearOf(-0.98, 0.2, 0, top)).toBeNull();
+    expect(clearOf(-0.5, 0.8, 0, top)).toEqual({ back: 1, up: ceil - 0.8 });
+    // Taller than the room between the two: the camera steps back first, by the span over that room, and moves nothing yet.
+    const back = clearOf(-0.6, 0.6, band, top);
+    expect(back?.up).toBe(0);
+    expect(back?.back).toBeCloseTo((1.2 / (ceil - floor)) * 1.02, 9);
+    // Without the top the same span only moved up: the heading is what makes it step back.
+    expect(clearOf(-0.6, 0.6, band)).toEqual({ back: 1, up: floor + 0.6 });
+    // Between a heading and a bar the room can be small, so one step back may be far: the span over the room, up to
+    // `MAX_BACK` times the distance a pass. Without a top the cap is twice, as ever.
+    expect(MAX_BACK).toBe(8);
+    expect(clearOf(-0.9, 0.9, 0.4, 0.4)?.back).toBeCloseTo((1.8 / 0.3) * 1.02, 9);
+    expect(clearOf(-0.9, 0.9, 0.6, 0.27)?.back).toBeCloseTo(MAX_BACK * 1.02, 9);
+    expect(clearOf(-0.9, 0.9, 0.6)?.back).toBeCloseTo(2.04, 9);
+    // The viewer runs four passes (`keepClear`): a span many times the room ends inside it within them. The room here
+    // is the five chips' at 360 × 648 (the heading's foot at 311.5 px, the bar's top at 401.5), the step back about
+    // the view's centre.
+    const [bar5, head5] = [1 - 401.5 / 648, 311.5 / 648];
+    for (const tall of [0.6, 1.2, 1.6, 1.8, 1.96]) {
+      let [lo, hi] = [-tall / 2, tall / 2];
+      let passes = 0;
+      for (; passes < 4; passes++) {
+        const move = clearOf(lo, hi, bar5, head5);
+        if (!move) break;
+        [lo, hi] = move.back !== 1 ? [lo / move.back, hi / move.back] : [lo + move.up, hi + move.up];
+      }
+      expect(clearOf(lo, hi, bar5, head5), `a span of ${tall}`).toBeNull();
+      expect(passes, `a span of ${tall}`).toBeLessThan(4);
+    }
+    // A top that leaves less than `MIN_ROOM` above the floor is not counted: the view's top is the ceiling, as without one.
+    const high = 0.6;
+    const tight = (1 - CLEAR_MARGIN - (-1 + 2 * high + CLEAR_MARGIN) - MIN_ROOM) / 2;
+    expect(MIN_ROOM).toBe(0.12);
+    // Just enough room: counted (the span under the heading moves or the camera steps back).
+    expect(clearOf(0.3, 0.9, high, tight - 0.001)).not.toBeNull();
+    expect(clearOf(0.3, 0.9, high, tight - 0.001)).not.toEqual(clearOf(0.3, 0.9, high));
+    // A little more heading: not counted, and every answer is the one without a top.
+    for (const [lo, hi] of [[0.3, 0.9], [0.1, 0.5], [-0.9, 0.9]] as const) expect(clearOf(lo, hi, high, tight + 0.001)).toEqual(clearOf(lo, hi, high));
+    expect(clearOf(0.3, 0.9, high, tight + 0.001)).toBeNull();
   });
 });

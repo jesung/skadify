@@ -49,7 +49,7 @@ export function autoPick(result: SuggestResult, use: Use | null): Suggestion | u
   return result.suggestions[autoLayout(result, use)];
 }
 
-export type GuidedScreen = 'board' | 'drop' | 'reading' | 'seat' | 'pick-side' | 'found' | 'old-mount' | 'use' | 'hooks' | 'download' | 'after' | 'wait' | 'stopped' | 'drawer';
+export type GuidedScreen = 'board' | 'drop' | 'reading' | 'seat' | 'pick-side' | 'old-mount' | 'use' | 'hooks' | 'download' | 'after' | 'wait' | 'stopped' | 'drawer';
 
 /**
  * The panel to show in the drawer, for what the guided cards do not ask themselves: the size question, a part with no
@@ -68,11 +68,23 @@ export function guidedDrawer(s: AppState, view: FlowView, f: GuidedFlags = flags
 
 /**
  * The seat card waits for the scan for connectors the part already has (§8.4): in the ready phase, until `found` is the
- * model's. The chunk writes `found` at every end of a scan, a failure too; when the chunk could not be loaded no scan
- * will come, and nothing is waited for.
+ * model's, and past that while the answer asks first and its card is not open yet (`asksFirst`; the card's screen,
+ * `old-mount`, comes ahead of this wait). The chunk writes `found` at every end of a scan, a failure too; when the
+ * chunk could not be loaded no scan will come, and nothing is waited for.
  */
 export function scanHeld(s: AppState, f: GuidedFlags = flags): boolean {
-  return s.phase === 'ready' && !f.unscanned && s.found?.model !== s.model;
+  return s.phase === 'ready' && !f.unscanned && (s.found?.model !== s.model || asksFirst(s, f));
+}
+
+/**
+ * A find of the part shown that is asked about first (§8.4; owner, 2027-01-01): whatever the scan's tier, until the
+ * user keeps the connectors (or the part cannot be asked: `kept`), a removal has been made (a cut part is not asked),
+ * the side is confirmed or the detour is taken; and only where the card can open (a listed side). While it holds and
+ * the card is not open, the wait card stays (`scanHeld`): the chunk works the card out behind it (app/oldMount.ts) and
+ * writes it whole. `found` is written only by the chunk, so nothing is asked before it.
+ */
+export function asksFirst(s: AppState, f: GuidedFlags = flags): boolean {
+  return Boolean(s.phase === 'ready' && !f.fixing && s.found?.model === s.model && s.found.lead && !s.found.kept && !s.model?.removed && s.back?.candidates.length && !s.back.confirmed);
 }
 
 /** The card the guided flow shows for a state. */
@@ -83,8 +95,8 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
   if (s.phase === 'loading') return 'reading';
   // A file that failed to read: the banner says why, and the drop card is there for the next one.
   if (shown === 'model') return s.model === null || s.flow.open === 'model' || s.phase === 'error' ? 'drop' : 'wait';
-  // The card that removes the connectors a part already has (§8.2), opened from the seat card's button or the
-  // pick-side card's: it stays while `removal` is set.
+  // The card that removes the connectors a part already has (§8.2), opened by the scan, or by the button on the seat
+  // card and the pick-side card: it stays while `removal` is set.
   if (s.removal && s.phase === 'ready' && (shown === 'side' || shown === 'hangs')) return 'old-mount';
   // No analysis and none under way (stopped, or failed): only this wait can end that way. Fit and Print, which
   // skadify answers itself a moment later, are a plain wait.
@@ -92,11 +104,9 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
   const selected = shown === 'side' && selectedSide(s.back as NonNullable<typeof s.back>) !== null;
   if (shown === 'side' && !selected) return 'pick-side';
   if (selected || shown === 'hangs') {
-    // The wait card stays until the scan of the part shown has ended, so one card comes with its answer in hand.
+    // The wait card stays until the scan of the part shown has ended, and for a find that asks until its card is
+    // written, so one card comes with its answer in hand.
     if (scanHeld(s, f)) return 'wait';
-    // A sure find asks first, on a card of its own: until the user keeps the connectors, removes them, has confirmed
-    // the side or is on the detour. `found` is written only by the chunk, so this card never comes before it.
-    if (s.phase === 'ready' && !f.fixing && s.found?.model === s.model && s.found.lead?.tier === 'sure' && !s.found.kept && !s.model?.removed && s.back?.candidates.length && !s.back.confirmed) return 'found';
     return 'seat';
   }
   if (shown === 'use') return 'use';
@@ -113,7 +123,7 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
  * ready phase: not under the card that removes old connectors (there a click marks a surface), not in the error phase,
  * and not while the example is pending, failed or another pose's. No drawer opens over Hangs, so the screen test comes
  * to that; it is asked all the same, as the rule's one tie to the card on screen: the wait card that holds the seat card
- * for the scan and the card a sure find brings are not the seat card, so no click picks a side under them.
+ * for the scan is not the seat card, so no click picks a side under it.
  */
 export function takesSideClick(s: AppState, view: FlowView, f: GuidedFlags, example: HangsExample | null): boolean {
   if (view.shown === 'side') return true;

@@ -1,11 +1,12 @@
 // The scan for the connectors a part already has, as the wait before the seat card asks for it (DESIGN §8.1, §8.4):
 // `FoundMounts` over a client that records each call and leaves it pending, on a store alone and, for what the
-// controller's own calls must come before, on a real Controller. The wait, the found card and the line drawn from its
-// answers are tested with the marking card's (oldMount.test).
+// controller's own calls must come before, on a real Controller. The wait and the card worked out behind it from the
+// scan's answer are tested with the marking card's (oldMount.test).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { frameOf } from '../../src/analysis/mountFrame';
 import { Controller, type GeomClient } from '../../src/app/controller';
-import { FOUND_CHECKING, FOUND_KEEP, FOUND_MAYBE, FOUND_SHOW, FOUND_STILL, FOUND_SURE, FOUND_TITLE, FOUND_WHY, OLD_MOUNT_FOUND } from '../../src/app/copy/oldMount';
+import { FOUND_CHECKING, FOUND_KEEP, FOUND_TITLE, FOUND_WHY, OLD_MOUNT_FOUND } from '../../src/app/copy/oldMount';
+import * as COPY from '../../src/app/copy/oldMount';
 import * as NAMES from '../../src/app/copy/oldMountNames';
 import { reconcile } from '../../src/app/flow';
 import { CHECKING_AFTER_MS, foundMountOf, FoundMounts, foundOf, foundState, leadOf, slotsDown } from '../../src/app/foundMount';
@@ -723,7 +724,8 @@ describe('app/foundMount: how far the scan is', () => {
     expect(scans.progress()).toBe(0.7);
     expect(store.get().busy).toBeNull();
 
-    // Nothing after the answer: the place is cleared with it, and the card is told.
+    // Nothing after the answer: the place is cleared with it, and the card is told. (The find asks, so the wait goes
+    // on without a fraction: the tests of the sentence below.)
     client.calls[1]?.resolve(said(SURE));
     await flush();
     expect([scans.progress(), told]).toEqual([null, 5]);
@@ -769,11 +771,211 @@ describe('app/foundMount: "Checking…" only for a scan that takes long', () => 
     expect([scans.checking(), told]).toEqual([false, 0]);
     vi.advanceTimersByTime(1);
     expect([scans.checking(), told]).toEqual([true, 1]);
-    client.calls[0]?.resolve(said(SURE));
+    // Nothing found: the wait ends with the answer.
+    client.calls[0]?.resolve(said(null));
     await flush();
     expect([scans.checking(), told]).toEqual([false, 2]);
-    expect(foundOf(store.get())).toEqual(leadOf(SURE, null));
+    expect(foundOf(store.get())).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
     stop();
+    // So does it for a find that does not ask: on a part already kept, and on a cut part.
+    const kept = alone();
+    kept.scans.keep(kept.store.get().model as ModelData);
+    kept.scans.want();
+    vi.advanceTimersByTime(CHECKING_AFTER_MS);
+    expect(kept.scans.checking()).toBe(true);
+    kept.client.calls[0]?.resolve(said(SURE));
+    await flush();
+    expect([kept.scans.checking(), kept.store.get().found?.kept, vi.getTimerCount()]).toEqual([false, true, 0]);
+    const cut = alone(seated({ model: { ...model(), removed: { bodies: [0], plane: WALL.plane } } as ModelData }));
+    cut.scans.want();
+    vi.advanceTimersByTime(CHECKING_AFTER_MS);
+    cut.client.calls[0]?.resolve(said(SURE));
+    await flush();
+    expect([cut.scans.checking(), foundOf(cut.store.get())?.tier, vi.getTimerCount()]).toEqual([false, 'sure', 0]);
+  });
+
+  it('a find that asks: checking() stays and progress() is null from the scan’s answer until the card is in the store or the part is kept; told once', async () => {
+    const removal = { surfaces: [], picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: null, failed: null, asked: true } as const;
+    for (const tier of [SURE, MAYBE]) {
+      for (const end of ['card', 'kept'] as const) {
+        const { store, client, scans } = alone();
+        let told = 0;
+        scans.watch(() => told++);
+        scans.want();
+        vi.advanceTimersByTime(CHECKING_AFTER_MS);
+        client.calls[0]?.options.onProgress?.({ stage: 'detect', frac: 0.5 });
+        expect([scans.checking(), scans.progress(), told]).toEqual([true, 0.5, 2]);
+        // The answer, with something found: the sentence stays and the fraction goes. Told once, for the fraction.
+        client.calls[0]?.resolve(said(tier));
+        await flush();
+        expect(foundOf(store.get())).toEqual(leadOf(tier, null));
+        expect([scans.checking(), scans.progress(), told]).toEqual([true, null, 3]);
+        // No timer runs: the sentence is said already. A late fraction of the scan moves nothing.
+        expect(vi.getTimerCount()).toBe(0);
+        client.calls[0]?.options.onProgress?.({ stage: 'detect', frac: 0.9 });
+        // Store changes that leave the find asked about leave the sentence where it is.
+        store.set({ busy: { stage: 'update', frac: null } as AppState['busy'] });
+        store.set({ busy: null });
+        vi.advanceTimersByTime(10_000);
+        expect([scans.checking(), scans.progress(), told]).toEqual([true, null, 3]);
+        // The card in the store, or the part kept, ends it: told once more.
+        if (end === 'card') store.set({ removal });
+        else scans.keep(store.get().model as ModelData);
+        expect([scans.checking(), scans.progress(), told]).toEqual([false, null, 4]);
+        // And nothing after it.
+        store.set({ removal: null });
+        vi.advanceTimersByTime(10_000);
+        expect([scans.checking(), told, vi.getTimerCount()]).toEqual([false, 4, 0]);
+      }
+    }
+    // With no fraction said, the answer tells nobody: nothing on the card changes.
+    const quiet = alone();
+    let told = 0;
+    quiet.scans.watch(() => told++);
+    quiet.scans.want();
+    vi.advanceTimersByTime(CHECKING_AFTER_MS);
+    quiet.client.calls[0]?.resolve(said(SURE));
+    await flush();
+    expect([quiet.scans.checking(), quiet.scans.progress(), told]).toEqual([true, null, 1]);
+  });
+
+  it('a scan answered before 300 ms with a find that asks: the 300 ms start again, and nothing is said when the card comes within them', async () => {
+    const removal = { surfaces: [], picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: null, failed: null, asked: true } as const;
+    const { store, client, scans } = alone();
+    let told = 0;
+    scans.watch(() => told++);
+    scans.want();
+    vi.advanceTimersByTime(CHECKING_AFTER_MS - 1);
+    client.calls[0]?.resolve(said(SURE));
+    await flush();
+    // The scan's own timer is gone and a new one runs from the answer: one timer, a full 300 ms.
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(CHECKING_AFTER_MS - 1);
+    expect([scans.checking(), told]).toEqual([false, 0]);
+    // The card comes within them: nothing was ever said, and no timer is left.
+    store.set({ removal });
+    vi.advanceTimersByTime(10_000);
+    expect([scans.checking(), told, vi.getTimerCount()]).toEqual([false, 0, 0]);
+
+    // A red that takes longer than 300 ms says the sentence, from the answer on, with no fraction; gone with the card.
+    const slow = alone();
+    let heard = 0;
+    slow.scans.watch(() => heard++);
+    slow.scans.want();
+    slow.client.calls[0]?.options.onProgress?.({ stage: 'detect', frac: 0.4 });
+    vi.advanceTimersByTime(CHECKING_AFTER_MS - 1);
+    slow.client.calls[0]?.resolve(said(MAYBE));
+    await flush();
+    expect([slow.scans.checking(), slow.scans.progress(), heard]).toEqual([false, null, 2]);
+    vi.advanceTimersByTime(CHECKING_AFTER_MS - 1);
+    expect(slow.scans.checking()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect([slow.scans.checking(), slow.scans.progress(), heard]).toEqual([true, null, 3]);
+    slow.store.set({ removal });
+    expect([slow.scans.checking(), heard, vi.getTimerCount()]).toEqual([false, 4, 0]);
+  });
+
+  it('`waitOn()` with no scan out: checking() after 300 ms, gone when the card is in the store; no effect while a timer is armed or the sentence is said', async () => {
+    const removal = { surfaces: [], picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: null, failed: null, asked: true } as const;
+    const { store, client, scans } = alone();
+    let told = 0;
+    scans.watch(() => told++);
+    scans.want();
+    client.calls[0]?.resolve(said(SURE));
+    await flush();
+    // The first wait ended with its card; Back, and the wait again: no scan is sent (the answer stands), so nothing
+    // of the scan would ever say the sentence.
+    store.set({ removal });
+    store.set({ removal: null });
+    expect([scans.checking(), told, vi.getTimerCount()]).toEqual([false, 0, 0]);
+    scans.want();
+    expect(client.scans()).toHaveLength(1);
+    vi.advanceTimersByTime(10_000);
+    expect(scans.checking()).toBe(false);
+    // `waitOn()`, as the wait calls it beside the card's start: the 300 ms run.
+    scans.waitOn();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(CHECKING_AFTER_MS - 100);
+    // While the timer is armed a second call (the wait's next render) does not start it again.
+    scans.waitOn();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(99);
+    expect([scans.checking(), told]).toEqual([false, 0]);
+    vi.advanceTimersByTime(1);
+    expect([scans.checking(), scans.progress(), told]).toEqual([true, null, 1]);
+    // Said: further calls arm nothing.
+    scans.waitOn();
+    expect(vi.getTimerCount()).toBe(0);
+    // The card in the store ends it.
+    store.set({ removal });
+    expect([scans.checking(), told, vi.getTimerCount()]).toEqual([false, 2, 0]);
+    // And a card that comes within the 300 ms of a later wait takes the timer with it: nothing is said.
+    store.set({ removal: null });
+    scans.waitOn();
+    vi.advanceTimersByTime(CHECKING_AFTER_MS - 1);
+    store.set({ removal });
+    vi.advanceTimersByTime(10_000);
+    expect([scans.checking(), told, vi.getTimerCount()]).toEqual([false, 2, 0]);
+    // While a scan is out its own timer is the one armed: `waitOn()` adds none.
+    const out = alone();
+    out.scans.want();
+    out.scans.waitOn();
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('`waitOff()`: a wait that leaves while its card is worked out stops the clock and takes the sentence back; the wait come back to starts its own 300 ms; a scan still out keeps its clock', async () => {
+    const removal = { surfaces: [], picked: null, selected: null, plane: null, preview: null, notFlat: false, marks: 0, working: null, failed: null, asked: true } as const;
+    const { store, client, scans } = alone();
+    let told = 0;
+    scans.watch(() => told++);
+    scans.want();
+    client.calls[0]?.resolve(said(SURE));
+    await flush();
+    // The scan has answered with a find that asks: the 300 ms run again, for the card being worked out.
+    expect([scans.checking(), vi.getTimerCount()]).toEqual([false, 1]);
+    vi.advanceTimersByTime(50);
+    // The wait leaves the screen (Model opened from the step strip): the clock stops, so nothing is said to nobody.
+    scans.waitOff();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(10_000);
+    expect([scans.checking(), told]).toEqual([false, 0]);
+    // The wait drawn again: its own 300 ms, from its `waitOn()`.
+    scans.want();
+    scans.waitOn();
+    expect(client.scans()).toHaveLength(1);
+    vi.advanceTimersByTime(CHECKING_AFTER_MS - 1);
+    expect(scans.checking()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect([scans.checking(), told]).toEqual([true, 1]);
+    // Left with the sentence said: taken back, and told.
+    scans.waitOff();
+    expect([scans.checking(), told, vi.getTimerCount()]).toEqual([false, 2, 0]);
+    // Again, and the card comes within the 300 ms: nothing is said.
+    scans.waitOn();
+    store.set({ removal });
+    vi.advanceTimersByTime(10_000);
+    expect([scans.checking(), told, vi.getTimerCount()]).toEqual([false, 2, 0]);
+
+    // A scan still out when the wait leaves keeps its clock and its fraction: it has been out that long, and the wait
+    // come back to says so.
+    const out = alone();
+    out.scans.want();
+    vi.advanceTimersByTime(100);
+    out.scans.waitOff();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(CHECKING_AFTER_MS);
+    expect(out.scans.checking()).toBe(true);
+    // Its answer asks, with no wait on screen: settled as any other, so the wait drawn again starts afresh.
+    out.client.calls[0]?.resolve(said(SURE));
+    await flush();
+    expect([out.scans.checking(), out.scans.progress(), vi.getTimerCount()]).toEqual([false, null, 0]);
+    expect(foundOf(out.store.get())?.tier).toBe('sure');
+    out.scans.want();
+    out.scans.waitOn();
+    expect([out.scans.checking(), vi.getTimerCount()]).toEqual([false, 1]);
+    vi.advanceTimersByTime(CHECKING_AFTER_MS);
+    expect(out.scans.checking()).toBe(true);
   });
 
   it('a scan answered within 300 ms never says it; a part the store leaves stops saying it', async () => {
@@ -814,19 +1016,18 @@ describe('app/foundMount: "Checking…" only for a scan that takes long', () => 
 });
 
 describe('app/foundMount: the words', () => {
-  it('says each of the nine strings to the letter, and “connectors”, never “hooks”', () => {
-    expect(FOUND_SURE).toBe('skadify found connectors this part already has.');
-    expect(FOUND_MAYBE).toBe('This part may already have connectors.');
-    expect(FOUND_STILL).toBe('This part may still have connectors.');
+  it('says each of the five strings to the letter, and “connectors”, never “hooks”', () => {
     expect(FOUND_CHECKING).toBe('Checking for connectors the part already has…');
-    expect(FOUND_SHOW).toBe('Show what would come off');
     expect(OLD_MOUNT_FOUND).toBe('The surface skadify found');
-    // The card a sure find brings (R1b4): its title, its second sentence and its second button.
+    // The card that asks (R1b4; one card since R1h2): its title, the first sentence of its help and its second answer.
     expect(FOUND_TITLE).toBe('Remove the old connectors first?');
     expect(FOUND_WHY).toBe('The side that goes on the board is easier to find without them.');
     expect(FOUND_KEEP).toBe('Keep them');
-    // The link's name is the one the help page quotes.
-    expect(NAMES.FOUND_SHOW).toBe(FOUND_SHOW);
-    for (const words of [FOUND_SURE, FOUND_MAYBE, FOUND_STILL, FOUND_CHECKING, FOUND_SHOW, OLD_MOUNT_FOUND, FOUND_TITLE, FOUND_WHY, FOUND_KEEP]) expect(words).not.toMatch(/hooks?/i);
+    // The second answer's name is the one the help page quotes.
+    expect(NAMES.FOUND_KEEP).toBe(FOUND_KEEP);
+    for (const words of [FOUND_CHECKING, OLD_MOUNT_FOUND, FOUND_TITLE, FOUND_WHY, FOUND_KEEP]) expect(words).not.toMatch(/hooks?/i);
+    // The four that went with the found card and the seat card's line are gone from both modules.
+    const all = { ...NAMES, ...COPY } as Record<string, unknown>;
+    for (const name of ['FOUND_SURE', 'FOUND_MAYBE', 'FOUND_STILL', 'FOUND_SHOW']) expect(all[name], name).toBeUndefined();
   });
 });

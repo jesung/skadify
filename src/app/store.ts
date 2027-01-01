@@ -188,12 +188,17 @@ export interface RemovalState {
   notFlat: boolean;
   /** The clicks that hit the part since the card opened: the card's `data-marks`, a test hook as the canvas has its own. */
   marks: number;
+  /**
+   * The scan opened the card (§8.4): it asks ("Remove the old connectors first?"), has "Keep them" beside "Remove
+   * them", and its Back is the file. Absent when the seat card's button or the pick-side card's opened it.
+   */
+  asked?: true;
   working: 'list' | 'preview' | 'remove' | null;
   /** A call of the card that failed; choosing a surface clears it. */
   failed: AppErrorJSON | null;
 }
 
-/** The one find that is said and offered (§8.4): what the found card and the seat card's line are about. */
+/** The one find that leads (§8.4): what the card that asks is about, and what the button's card opens on. */
 export interface FoundLead {
   kind: 'mount' | 'recess';
   /**
@@ -201,6 +206,7 @@ export interface FoundLead {
    * find's own object (`mount.surface` or `recess.standsOn`), so the card's chip can tell it by identity.
    */
   surface: MarkedSurface;
+  /** How sure the scan is. It decides only which find leads (`leadOf`): nothing on screen reads it since R1h2. */
   tier: 'sure' | 'maybe';
   /**
    * The way down on the board (§6.7): the hooks' lips', or for a plate that leads the way its slots hung; null where
@@ -220,9 +226,13 @@ export interface FoundState {
   mount: FoundMount | null;
   /** As answered. Nothing on screen reads it but through `lead`. */
   recess: FoundRecess | null;
-  /** What is said and offered of the two: `leadOf` (app/foundMount.ts). Null when nothing is. */
+  /** Which of the two leads: `leadOf` (app/foundMount.ts). Null when nothing does. */
   lead: FoundLead | null;
-  /** The user said to keep the connectors of this part ("Keep them", or "Put them back"): a sure find no longer asks first. */
+  /**
+   * The connectors of this part are kept as it stands, so its find is not asked about (app/guided.ts's `asksFirst`):
+   * the user said so ("Keep them", or "Put them back"), or the part could not be asked (nothing can be cut from it, or
+   * the card could not be worked out; app/oldMount.ts).
+   */
   kept?: true;
 }
 

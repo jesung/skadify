@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
 import { binaryStl, binOnPlate, inches, withOldHooksLip } from '../../test/fixtures/gen.ts';
-import { dropFile } from '../helpers.ts';
+import { askedCard, dropFile } from '../helpers.ts';
 import { inDrawer, seated, workspace, type FlowA } from './context.ts';
 
 const TINY_3MF = readFileSync(new URL('../../test/fixtures/static/tiny.3mf', import.meta.url));
@@ -63,7 +63,8 @@ export async function pass(a: FlowA): Promise<void> {
       // A part that already has connectors, and a lip a cut at its wall would take with them (§8.3): a drop as any other.
       await dropFile(page, 'lip.stl', binaryStl(await withOldHooksLip()));
       await expect(view).toHaveAttribute('aria-label', '3D view of lip.stl: 100 × 30.6 × 60 mm, 84 triangles');
-      await seated(page);
+      // skadify finds them, and the card that shows them in red asks first (§8.4); Side's pass answers it.
+      await askedCard(page);
       return;
     case 'tiny':
       await dropFile(page, 'tiny.3mf', TINY_3MF);

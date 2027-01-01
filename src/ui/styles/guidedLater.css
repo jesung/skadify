@@ -112,17 +112,43 @@
   pointer-events: none;
 }
 
-/* The hooks card's lock-plug notes, under its help line (GF14), and the seat card's two lines (§8.4): after a removal,
-   and what the scan found. The card lets the pointer through to the view; the notes take it, for their link. */
+/* The two answers of the card that asks about old connectors (§8.4), "Keep them" and "Remove them": side by side in the
+   bar's right-hand slot, each on one line. Under 400 px "Remove them" takes a narrower padding, so that Back and the
+   two answers share the bar's last row at 360 wide. */
+.g-pair {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.g-pair > * {
+  white-space: nowrap;
+}
+@media (max-width: 399.98px) {
+  .g-pair .g-go {
+    padding-inline: 14px;
+  }
+}
+/* Under 360 px (narrower than the sizes held, §9.9) the two answers do not fit beside Back: "Remove them" goes under
+   "Keep them" rather than out of the bar, so the page does not scroll. */
+@media (max-width: 359.98px) {
+  .g-pair {
+    flex-wrap: wrap;
+  }
+}
+/* The marking card's Beta mark and its key ("Comes off") on one line of the heading, in both its faces. */
+.g-head .g-beta + .g-key {
+  display: inline-flex;
+  margin: 0 0 0 10px;
+  vertical-align: middle;
+}
+
+/* The hooks card's lock-plug notes, under its help line (GF14), and the seat card's line after a removal (§8.4). The
+   card lets the pointer through to the view; the notes take it, for their link. */
 .g-head .lock-notes,
 .g-note {
   margin-top: 6px;
   pointer-events: auto;
-}
-/* The found line reads as the help line above it, without being a second `.g-help` of the card. */
-.g-found {
-  color: var(--text-muted);
-  font-size: 13px;
 }
 .g-head .lock-notes p:last-child {
   margin-bottom: 0;

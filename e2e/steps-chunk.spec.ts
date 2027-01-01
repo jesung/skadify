@@ -1,7 +1,7 @@
 // The later steps' chunk (DESIGN §3.4): the cards of Use, Hooks, Download and after it (ui/GuidedLater.tsx), and the
 // Fit and hand-placed Hooks drawers, load on demand. The built first load does not hold them, and the chunk is asked
 // for once, on idle, before any model. The seat card waits for the chunk, which holds the scan for connectors the part
-// already has, the wait's sentence and bar, and the card a sure find brings (§8.4): until the chunk has brought the
+// already has, the wait's sentence and bar, and the card that shows and asks (§8.4): until the chunk has brought the
 // scan's answer the wait card stays. (A late chunk's card is `test.fixme` below: the card that arrives late does not
 // take the focus, TODO GF22.)
 import { readdirSync, readFileSync } from 'node:fs';
@@ -11,11 +11,11 @@ import { G_AFTER_HELP, G_USE_HELP } from '../src/app/copy/guidedLater.ts';
 import { USE_QUESTION } from '../src/app/copy/use.ts';
 import { binaryStl, binOnPlate, withOldHooks } from '../test/fixtures/gen.ts';
 import { entryScript, evaluationOrder, resolveIn } from '../tools/dist-graph.ts';
-import { dropFile, dropTo, found, foundCard, holdableWorker, openGuided, pickBoardCard, toDownload } from './helpers.ts';
+import { askedCard, dropFile, dropTo, holdableWorker, openGuided, pickBoardCard, toDownload } from './helpers.ts';
 
 const DIST = new URL('../dist/', import.meta.url);
 const STEPS_CHUNK = /^\/assets\/steps-[\w-]+\.js$/;
-/** The found card's title and the wait's sentence (copy/oldMount.ts, whose imports need the build's constants). */
+/** The title of the card that asks and the wait's sentence (copy/oldMount.ts, whose imports need the build's constants). */
 const FOUND_TITLE = 'Remove the old connectors first?';
 const FOUND_CHECKING = 'Checking for connectors the part already has…';
 
@@ -32,8 +32,7 @@ test('the built first load holds none of the later steps', () => {
   expect(first).not.toContain(steps);
   // No hint in the page names it either: the app's `import()` is the only thing that asks for it.
   expect(html).not.toContain(chunks[0]);
-  // The later cards' own words (Use's, the after card's, and the title of the card a sure find of old connectors
-  // brings) are in the chunk's graph and in no file of the first load. Use's and the after card's sit in a module the
+  // The later cards' own words (Use's, the after card's, and the title of the card that asks about old connectors) are in the chunk's graph and in no file of the first load. Use's and the after card's sit in a module the
   // chunk shares with the help page (copy/guidedLater.ts), so in a file the chunk imports.
   const later = evaluationOrder(steps, read).filter((file) => !first.includes(file));
   expect(later).toContain(steps);
@@ -59,7 +58,7 @@ test('the chunk is asked for once, before any model, by nothing but the app’s 
   expect(asked).toEqual(['GET script']);
 });
 
-test('a late chunk: the wait card stays, plain, until the chunk has brought the scan’s answer; then the found card', async ({ page }) => {
+test('a late chunk: the wait card stays, plain, until the chunk has brought the scan’s answer; then the card that asks', async ({ page }) => {
   // The chunk's response is held: a slow connection, deterministically.
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -82,16 +81,16 @@ test('a late chunk: the wait card stays, plain, until the chunk has brought the 
   await expect(wait.locator('#g-title')).toHaveText(G_WORKING);
   await expect(wait.locator('#g-title')).toBeFocused();
   await expect(wait.locator('.g-spinner')).toHaveCount(1);
-  for (const id of ['g-scan', 'g-scan-bar', 'g-cancel', 'g-seat', 'g-seat-good', 'g-found', 'g-found-card']) await expect(page.getByTestId(id), id).toHaveCount(0);
+  for (const id of ['g-scan', 'g-scan-bar', 'g-cancel', 'g-seat', 'g-seat-good', 'g-old-mount', 'g-found-keep']) await expect(page.getByTestId(id), id).toHaveCount(0);
   await expect(page.getByTestId('load-error')).toHaveCount(0);
   release();
   // The chunk asks for the scan, and its answer brings the card, with the focus on its title.
-  await foundCard(page);
-  await found(page, 'sure');
-  const card = page.getByTestId('g-found-card');
+  await askedCard(page);
+  const card = page.getByTestId('g-old-mount');
   await expect(card.locator('#g-title')).toHaveText(FOUND_TITLE);
-  await expect(card.locator('.g-help')).toContainText('skadify found connectors this part already has.');
+  await expect(card.locator('.g-help')).toContainText('The side that goes on the board is easier to find without them.');
   await expect(card.locator('#g-title')).toBeFocused();
+  await expect(page.getByTestId('g-old-mount-status')).toHaveText('This removes 4 pieces that stick out up to 10.6 mm.');
   await expect(page.getByTestId('g-seat')).toHaveCount(0);
   expect(requests).toBe(1);
 });
@@ -133,11 +132,11 @@ test('a late chunk on a busy page: the card still says it is checking for old co
   await expect(wait.getByTestId('g-scan-bar')).toBeVisible();
   await expect(wait.locator('#g-title')).toHaveText(G_WORKING);
   await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'wait');
-  for (const id of ['g-seat', 'g-found-card']) await expect(page.getByTestId(id), id).toHaveCount(0);
+  for (const id of ['g-seat', 'g-old-mount']) await expect(page.getByTestId(id), id).toHaveCount(0);
   await worker.release();
-  await foundCard(page);
-  await found(page, 'sure');
-  await expect(page.getByTestId('g-found-card').locator('.g-help')).toContainText('skadify found connectors this part already has.');
+  await askedCard(page);
+  await expect(page.getByTestId('g-old-mount').locator('#g-title')).toHaveText(FOUND_TITLE);
+  await expect(page.getByTestId('g-found-keep')).toBeEnabled();
   await expect(page.getByTestId('g-scan')).toHaveCount(0);
 });
 
