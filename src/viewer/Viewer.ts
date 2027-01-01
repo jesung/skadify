@@ -262,6 +262,16 @@ export function sizeFrame(bbox: { min: Vec3; max: Vec3 }, board: Pick<BoardSpec,
   return { min: [c[0] - h, c[1] - h, c[2] - h], max: [c[0] + h, c[1] + h, c[2] + h] };
 }
 
+/**
+ * Model's look at the part ended with its answer (its Continue, or skadify's own answer for a file that does not
+ * stop): Model was not answered at the last update and is now, and the view step left is `start` (Model's, and Board's
+ * and the Use card's) or the size question's. Not an answer that comes back on the seat, hooks or download card, whose
+ * view may be the user's.
+ */
+export function modelJustAnswered(was: AppState['flow']['answered'], now: AppState['flow']['answered'], left: ViewStep): boolean {
+  return (left === 'start' || left === 'size') && was.model !== true && now.model === true;
+}
+
 export function fitView(
   bbox: { min: Vec3; max: Vec3 },
   fovDeg: number,
@@ -361,6 +371,16 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     let frame = 0;
     const draw = (): void => {
       frame = 0;
+      if (leftModel) {
+        // Model's answer or the size question's closed the drawer: the page is laid out by now. Where that gave the
+        // view another box, the next card is fitted in it; the observer's own call comes after this frame and fits
+        // nothing.
+        leftModel = false;
+        if (aspect() !== camera.aspect) {
+          size();
+          fitAgain();
+        }
+      }
       if (clearPending) {
         clearPending = false;
         keepClear();
@@ -397,6 +417,8 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       // share of the view's height to three decimals; empty in every other step.
       const seen = exampleOn(framed) || underSheet() ? mustSee() : [];
       canvas.dataset.mustSeeBottom = seen.length > 0 ? String(Math.round(((1 - screenSpan(seen).lo) / 2) * 1000) / 1000) : '';
+      // The shown part's box is whole inside the view: its eight corners (a test hook).
+      canvas.dataset.partWhole = shown && inView(cornersOf(shown.bbox)) ? '1' : '0';
       canvas.dataset.board = board.shown ? '1' : '0';
       canvas.dataset.boardSlots = String(board.slots);
       canvas.dataset.boardSmall = String(board.small);
@@ -438,8 +460,19 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
     const onOrbitEnd = (): void => {
       gesture = false;
     };
+    /**
+     * The camera stands as `fit` left it: no orbit or zoom since. Only then, and only while Model's drawer is open,
+     * does a resize fit it again (the lead's ruling on owner decision 82's plan: the narrow rule).
+     */
+    let fitStands = false;
+    /** A test hook: how many times `fit` has run. */
+    let fits = 0;
+    /** The flow's answers at the last update: Model answered since then (`modelJustAnswered`). */
+    let answered: AppState['flow']['answered'] = {};
+    /** Set when Model is answered or the size question goes; `draw` fits the view again if its box changed. */
+    let leftModel = false;
     const onOrbitChange = (): void => {
-      if (gesture) holesFitted = false;
+      if (gesture) holesFitted = fitStands = false;
     };
     const listenOrbit = (): void => {
       controls.addEventListener('start', onOrbit);
@@ -465,21 +498,31 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
      * sheet if one covers the view (`underSheet`). Declared before the first `resize` below.
      */
     let sheetPending = false;
-    const resize = (width: number, height: number): void => {
-      renderer.setSize(width, height);
-      camera.aspect = width / Math.max(height, 1);
+    const aspect = (): number => host.clientWidth / Math.max(host.clientHeight, 1);
+    const size = (): void => {
+      renderer.setSize(host.clientWidth, host.clientHeight);
+      camera.aspect = aspect();
       camera.updateProjectionMatrix();
+    };
+    const resize = (): void => {
+      size();
       // The panel beside the view changes width when the comparison gives way to the edit view: fitted again.
       if (holes.shown && holesFitted) fitHoles(holes.shown);
-      else sheetPending = true;
+      else {
+        // Model's drawer open (it opened, a phone turned, the window resized) over a view nobody has turned: the part
+        // is framed in the box the drawer leaves. Every other step keeps its camera on a resize. The first call runs
+        // before `shown` is declared: `fitStands` is false then.
+        if (fitStands && canvas.closest("[data-drawer='model']")) fitAgain();
+        sheetPending = true;
+      }
       request();
     };
-    const observer = new ResizeObserver(() => resize(host.clientWidth, host.clientHeight));
+    const observer = new ResizeObserver(resize);
     observer.observe(host);
     undo.push(() => observer.disconnect());
     // The observer's first callback comes after this returns: size now, so a model dropped
     // before the chunk arrived is fitted at the stage's aspect.
-    resize(host.clientWidth, host.clientHeight);
+    resize();
 
     // The mesh and the bodies are tracked apart: a load or a unit change brings a new mesh (re-set
     // and refit), a body toggle new bodies on the same mesh (new groups, no upload, no refit).
@@ -517,6 +560,20 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       camera.far = fitted.far;
       camera.updateProjectionMatrix();
       controls.update();
+      fitStands = true;
+      canvas.dataset.fits = String(++fits);
+    };
+    /** The fit again, as the step shown frames it: on a resize at Model, and when Model's own look at the part ends. */
+    function fitAgain(): void {
+      if (!shown || holes.shown) return;
+      fit(shown);
+      if (exampleOn(framed)) clearPending = true;
+    }
+    /** The eight corners of a box. */
+    const cornersOf = ({ min, max }: ModelData['bbox']): Vec3[] => {
+      const corners: Vec3[] = [];
+      for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) corners.push([x, y, z]);
+      return corners;
     };
     /**
      * What Hangs must keep in sight: the part's top edge (the corners of its box furthest along the up) and the
@@ -527,8 +584,7 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       if (!shown || !mount) return [];
       const { min, max } = shown.bbox;
       const u = mount.frame.upM;
-      const corners: Vec3[] = [];
-      for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) corners.push([x, y, z]);
+      const corners = cornersOf(shown.bbox);
       // Under a phone's sheet the whole part and its connectors: what the layouts compared differ in (GF18).
       if (!exampleOn(framed)) return [...corners, ...connectors.corners()];
       const along = (p: Vec3): number => p[0] * u[0] + p[1] * u[1] + p[2] * u[2];
@@ -767,6 +823,10 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       connectors.setOnTop(marks !== null);
       const was = framed;
       framed = step;
+      const asked = answered;
+      answered = state.flow.answered;
+      // Model's Continue, or skadify's own answer for a file that does not stop.
+      const leaving = modelJustAnswered(asked, answered, was);
       const fresh = model !== shown && (model === null || model.mesh !== shown?.mesh); // show() refits it
       const turned = mount ? false : model !== null && (model.mesh !== shown?.mesh || busy === null) && turnTo(MODEL_VIEW);
       // A new model, or the step closed (Use this side, a busy state) without a pointer event: the hover goes.
@@ -784,6 +844,9 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
         holesPending = true;
       } else if (refit || (opened && !marks)) {
         if (shown && !(turned && fresh)) fit(shown);
+      } else if (leaving && !fresh) {
+        // The view the user turned while looking at the part gives way to the next card's own.
+        fitAgain();
       } else if ((step === 'size') !== (was === 'size') && shown && !fresh) {
         // The size question opened or was answered with the view's axes unchanged (no frame yet): framed again.
         fit(shown);
@@ -796,6 +859,9 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       if (exampleOn(step) && (refit || fresh || newPreview)) clearPending = true;
       if (step === 'other' && !marks) sheetPending = true;
       newPreview = false;
+      // The drawer closes with this update, and the page is laid out before the next frame: see `draw`. The size
+      // question's too, where Model was answered before it was asked (a board changed later; GF17).
+      if (leaving || (was === 'size' && step !== 'size')) leftModel = true;
       request();
     };
     const setFront = (next: boolean): void => {

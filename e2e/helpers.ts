@@ -194,6 +194,53 @@ export async function viewerReady(page: Page): Promise<void> {
   await expect(page.getByTestId('viewer')).toHaveAttribute('data-state', 'ready', { timeout: 15_000 });
 }
 
+/**
+ * A drag of 40 × 20 px on the 3D view, from three tenths into it (left of a drawer, above a sheet): by touch events
+ * where the page has touch (the phone project), by the mouse otherwise. An orbit: `data-camera-from` tells.
+ */
+export async function dragView(page: Page, touch: boolean): Promise<void> {
+  const box = await page.getByTestId('viewer-canvas').boundingBox();
+  if (!box) throw new Error('the 3D view is not laid out');
+  const [x, y] = [box.x + box.width * 0.3, box.y + box.height * 0.3];
+  if (touch) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let k = 1; k <= 8; k++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 5 * k, y: y + 2.5 * k }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y + 20, { steps: 8 });
+    await page.mouse.up();
+  }
+}
+
+/** Of 19 × 19 points spread over the 3D view, how many are the view itself: nothing of the page lies over them. */
+export function reach(page: Page): Promise<number> {
+  return page.getByTestId('viewer-canvas').evaluate((canvas) => {
+    const r = canvas.getBoundingClientRect();
+    let n = 0;
+    for (let i = 1; i < 20; i++) for (let j = 1; j < 20; j++) if (document.elementFromPoint(r.left + (r.width * i) / 20, r.top + (r.height * j) / 20) === canvas) n++;
+    return n;
+  });
+}
+
+/** Nothing in flight, and the 3D view drawn again since: its test hooks (`data-fits` and the others) are the frame's. */
+export async function viewSettled(page: Page): Promise<void> {
+  await expect(page.getByTestId('status-text')).toHaveText('READY', { timeout: 30_000 });
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100)))));
+}
+
+/** The element is the topmost one at its own centre: a pointer there presses it. */
+export function topmost(target: Locator): Promise<boolean> {
+  return target.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return at !== null && el.contains(at);
+  });
+}
+
 /** Starts or ends a drag of a file over the page, as dragging one from the desktop would. */
 export async function dragFiles(page: Page, type: 'dragenter' | 'dragleave'): Promise<void> {
   const dataTransfer = await page.evaluateHandle(() => {

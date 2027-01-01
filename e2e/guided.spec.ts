@@ -1557,9 +1557,9 @@ test('Multiboard: the hooks, download and after cards say slots, never hook, and
   expect(seen).toEqual(['heat', 'holes-print-small', 'elephant-foot', 'shrinkage', 'creep', 'private', 'open']);
 });
 
-// From the deleted frame.spec.ts: on a phone a drawer's fixed primary covers a focused control (TODO GF19).
-// Fails on TODO GF19 at `/`: restore with its fix (test.fixme until then; GF1 L2).
-test.fixme('a control focused behind the fixed primary scrolls clear of it @phone', async ({ page }, info) => {
+// From the deleted frame.spec.ts: on a phone a drawer's fixed primary would cover a focused control; the drawer's own
+// scroll padding keeps it clear (GF19, closed with owner decision 82's landing).
+test('a control focused behind the fixed primary scrolls clear of it @phone', async ({ page }, info) => {
   test.skip(info.project.name !== 'phone', 'the primary is fixed on phones only');
   // A short phone: with the file's table under its fold, Model's controls end above the bar on a tall one.
   await page.setViewportSize({ width: 390, height: 600 });
@@ -1596,6 +1596,112 @@ test.fixme('a control focused behind the fixed primary scrolls clear of it @phon
   const [c, b] = await Promise.all([control.boundingBox(), bar.boundingBox()]);
   if (!c || !b) throw new Error('the control or the bar is not laid out');
   expect(c.y + c.height).toBeLessThanOrEqual(b.y);
+});
+
+/**
+ * A control of the open drawer is scrolled half under its fixed primary, where the browser's own scroll on focus would
+ * leave it (it is inside the drawer's box), then focused as Tab would: it ends above the bar, by the drawer's own
+ * scroll padding (GF19). A control wholly below the fold would not tell: Chromium centres that one with or without.
+ */
+async function focusedClearsBar(page: Page): Promise<void> {
+  const bar = page.locator('.step-panel:not([hidden]) .step-primary');
+  await page.locator('.step-panels').evaluate((el) => el.scrollTo(0, 0));
+  const under = await page.evaluate(() => {
+    const top = document.querySelector('.step-panel:not([hidden]) .step-primary')!.getBoundingClientRect().top;
+    const controls = [...document.querySelectorAll<HTMLElement>('.step-panel:not([hidden]) :is(button, select, input, a[href]):not(:disabled)')];
+    const found = controls.filter((el) => {
+      const r = el.getBoundingClientRect();
+      if (el.closest('.step-primary') || r.height === 0 || r.bottom <= top) return false;
+      // One that can take the focus (not inside a closed part of the panel): tried without scrolling.
+      el.focus({ preventScroll: true });
+      const takes = document.activeElement === el;
+      el.blur();
+      return takes;
+    });
+    document.querySelector('[data-under-bar]')?.removeAttribute('data-under-bar');
+    const control = found[0];
+    if (!control) return null;
+    control.setAttribute('data-under-bar', '');
+    // Its lower half under the bar's top edge.
+    const r = control.getBoundingClientRect();
+    document.querySelector('.step-panels')!.scrollBy(0, r.bottom - r.height / 2 - top);
+    const now = control.getBoundingClientRect();
+    return { top: now.top, bottom: now.bottom, bar: top };
+  });
+  if (!under) throw new Error('no control lies under or below the bar');
+  expect(under.top, 'the control starts above the bar').toBeLessThan(under.bar);
+  expect(under.bottom, 'and ends under it').toBeGreaterThan(under.bar);
+  const control = page.locator('[data-under-bar]');
+  await control.focus();
+  await expect(control).toBeFocused();
+  const [c, b] = await Promise.all([control.boundingBox(), bar.boundingBox()]);
+  if (!c || !b) throw new Error('the control or the bar is not laid out');
+  expect(c.y + c.height).toBeLessThanOrEqual(b.y);
+}
+
+test.describe('a phone 600 px high', () => {
+  test.use({ viewport: { width: 390, height: 600 } });
+
+  test('a control focused behind the fixed primary of the hooks\' sheet and of Fit\'s drawer scrolls clear of it @phone', async ({ page }, info) => {
+    test.skip(info.project.name !== 'phone', 'the primary is fixed on phones only');
+    test.setTimeout(120_000);
+    await openGuided(page);
+    await pickBoardCard(page);
+    await dropTo(page, 'planter');
+    await looksGood(page);
+    await answerUse(page);
+    await openHandPlacement(page);
+    await focusedClearsBar(page);
+    await page.getByTestId('g-drawer-close').click();
+    await toDownload(page);
+    await openFit(page);
+    await focusedClearsBar(page);
+  });
+});
+
+// Owner decision 82 moved Model's drawer only. Side's list and Fit still lie over the whole of a phone's view, the
+// hooks placed by hand keep their sheet over its lower 45 %, and on a desktop the view keeps its full width under
+// each of the three.
+test('the drawers of Side, Hooks and Fit lie where they did: over a phone\'s view, and over the right of a desktop\'s @phone', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const phone = info.project.name === 'phone';
+  const boxes = async (): Promise<{ stage: DOMRect; panel: DOMRect; width: number }> =>
+    page.evaluate(() => ({
+      stage: document.querySelector('[data-testid="stage"]')!.getBoundingClientRect().toJSON() as DOMRect,
+      panel: document.querySelector('.step-panels')!.getBoundingClientRect().toJSON() as DOMRect,
+      width: innerWidth,
+    }));
+  const overView = async (sheet: boolean): Promise<void> => {
+    const { stage, panel, width } = await boxes();
+    // The view is as wide as the window under every one of them.
+    expect(stage.width).toBe(width);
+    if (!phone) {
+      expect(panel.width).toBe(440);
+      expect(panel.right).toBe(width);
+    } else if (sheet) {
+      expect(panel.width).toBe(width);
+      expect(Math.abs(panel.height - stage.height * 0.45)).toBeLessThanOrEqual(1);
+      expect(Math.abs(panel.bottom - stage.bottom)).toBeLessThanOrEqual(1);
+    } else {
+      expect(panel.width).toBe(width);
+      expect(Math.abs(panel.top - stage.top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(panel.height - stage.height)).toBeLessThanOrEqual(1);
+    }
+  };
+  await openGuided(page);
+  await pickBoardCard(page);
+  await dropTo(page, 'planter');
+  await openSideList(page);
+  await overView(false);
+  await page.getByTestId('g-drawer-close').click();
+  await looksGood(page);
+  await answerUse(page);
+  await openHandPlacement(page);
+  await overView(true);
+  await page.getByTestId('g-drawer-close').click();
+  await toDownload(page);
+  await openFit(page);
+  await overView(false);
 });
 
 // Owner decision 74, on 0.9.8 on a phone: the hooks card "covers up half my screen without any way to dismiss or

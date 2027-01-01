@@ -1,4 +1,5 @@
-/* The guided flow (ui/Guided.tsx): cards over the 3D view; four of the steps' panels show as drawers. */
+/* The guided flow (ui/Guided.tsx): cards over the 3D view; four of the steps' panels show as drawers. Model's leaves
+   the view its own part of the screen (owner decision 82): beside it from 760 px, above it on an upright phone. */
 
 /* The page in the cards' place when the 3D view cannot start (ui/NoView.tsx; owner decision 59). */
 .no-view {
@@ -39,6 +40,14 @@
   background: var(--surface);
   border-left: 1px solid var(--border);
   box-shadow: -10px 0 30px rgb(0 0 0 / 18%);
+}
+/* Model's drawer (a lead default under owner decision 82): the view ends where the drawer begins, so the part is framed
+   in what can be seen. From 760 px, where the header is one row (base.css): narrower, the memory question's buttons
+   fall off a short window's view. */
+@media (min-width: 760px) {
+  .workspace.guided[data-drawer='model'] .stage {
+    margin-right: 440px;
+  }
 }
 .g-drawer-close {
   align-self: flex-end;
@@ -548,12 +557,14 @@
     padding-bottom: 0;
   }
   /* The drawer's primary is fixed at the screen's foot (frame.css): the drawer keeps that room, so its last line
-     scrolls clear of it. */
+     scrolls clear of it, and so does a control scrolled to by focus (GF19). */
   .workspace.guided[data-drawer] .step-panels {
     padding-bottom: calc(var(--tap) + 3 * var(--space) + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(var(--tap) + 3 * var(--space) + env(safe-area-inset-bottom));
   }
   /* Placing hooks by hand (owner decision 60): a sheet over the lower part of the screen, its list scrolling inside,
-     so the board above it can be tapped; the view fits the holes above it (App's coveredBottom). */
+     so the board above it can be tapped; the view fits the holes above it (App's coveredBottom). On a phone's side
+     too. */
   .workspace.guided[data-drawer='hooks'] .step-panels {
     top: auto;
     width: 100%;
@@ -563,6 +574,24 @@
     border-top: 1px solid var(--border);
     border-radius: 12px 12px 0 0;
     box-shadow: 0 -10px 30px rgb(0 0 0 / 18%);
+  }
+  /* Model's drawer on an upright phone (owner decision 82): the same sheet, and the view is the part of the screen
+     above it, so the part, the status strip and a banner are clear of the sheet. Not on a phone's side: the sheet
+     would leave 17 to 42 px of the panel above its primary. */
+  @media (orientation: portrait) {
+    .workspace.guided[data-drawer='model'] .step-panels {
+      top: auto;
+      width: 100%;
+      height: 45%;
+      overflow-y: auto;
+      border-left: 0;
+      border-top: 1px solid var(--border);
+      border-radius: 12px 12px 0 0;
+      box-shadow: 0 -10px 30px rgb(0 0 0 / 18%);
+    }
+    .workspace.guided[data-drawer='model'] .stage {
+      height: 55%;
+    }
   }
   /* The comparison in the sheet ("Compare the options again"): scrolled to, a card shows its five rows and its Pick
      button whole (290 px; its lock notes follow under it), and the view above draws the card in view, the part kept

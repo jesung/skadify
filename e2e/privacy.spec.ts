@@ -244,9 +244,9 @@ async function normalUseSendsNothing(page: Page, privacy: PrivacyLog): Promise<v
   await answers.hold();
   const respawned = page.waitForEvent('worker', { timeout: 5_000 });
   await page.getByTestId('model-units-inch').click();
-  // Cancel by keyboard: on a phone the drawer lies over the whole view and its status strip, so a pointer cannot reach
-  // the strip's Cancel there (reported with GF1 step 1); the focus can.
-  await page.getByTestId('cancel').press('Enter');
+  // Cancel by pointer: Model's drawer leaves the view its own part of the screen (on a phone a sheet under it, owner
+  // decision 82), and the status strip with its Cancel is at the view's foot, clear of the drawer.
+  await page.getByTestId('cancel').click();
   const spawned = await respawned;
   await spawned.evaluate(instrumentWorker);
   await answers.release();

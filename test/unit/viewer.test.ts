@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { Body, Vec3 } from '../../src/geom/types';
 import { loadModel } from '../../src/io/load';
 import { frameOf } from '../../src/analysis/mountFrame';
-import { fitView, MODEL_VIEW, SIZE_VIEW_RADIUS, sizeFrame, sizeView, smallOn, viewOf } from '../../src/viewer/Viewer';
+import { fitView, MODEL_VIEW, modelJustAnswered, SIZE_VIEW_RADIUS, sizeFrame, sizeView, smallOn, viewOf } from '../../src/viewer/Viewer';
 import { arrowOf } from '../../src/viewer/mountLayer';
 import { inchBox, ringOf } from '../../src/viewer/sizeLayer';
 import { bodyGroups, MODEL_COLOR, ModelLayer } from '../../src/viewer/modelLayer';
@@ -95,6 +95,28 @@ describe('the size question\'s view (B1; combined spec §3)', () => {
     const big = ringOf(10);
     expect(big.inner).toBeGreaterThan(10);
     expect(big.outer - big.inner).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('viewer/modelJustAnswered (owner decision 82)', () => {
+  it('is Model answered between two updates, from its own view', () => {
+    expect(modelJustAnswered({ board: true }, { board: true, model: true }, 'start')).toBe(true);
+    // The size question answered and Model with it.
+    expect(modelJustAnswered({ board: true }, { board: true, model: true }, 'size')).toBe(true);
+    expect(modelJustAnswered({}, { model: true }, 'start')).toBe(true);
+  });
+
+  it('is not Model staying answered, staying unanswered, or its answer dropped', () => {
+    expect(modelJustAnswered({ board: true, model: true }, { board: true, model: true, side: true }, 'start')).toBe(false);
+    expect(modelJustAnswered({ board: true }, { board: true }, 'start')).toBe(false);
+    expect(modelJustAnswered({ board: true, model: true }, { board: true }, 'start')).toBe(false);
+    expect(modelJustAnswered({ board: true, model: true }, {}, 'size')).toBe(false);
+  });
+
+  it('is not an answer that comes back on a later card: its view may be the one the user turned', () => {
+    for (const left of ['side', 'hangs', 'other', 'edit'] as const) {
+      expect(modelJustAnswered({ board: true }, { board: true, model: true }, left), left).toBe(false);
+    }
   });
 });
 

@@ -25,6 +25,8 @@
   PLY or OBJ, a face with four or more corners that skadify could not cut and so cut from its first corner; in a file
   of any type, triangles with a corner that has no valid position. Such a file used to go on by itself; now you press
   Continue.
+- **Your part**: when a file stops at the Model step, the part now stays in view while the panel is open: above the
+  list on a phone held upright, and beside it on a desktop. You can turn it and look at it before you press Continue.
 - **Your part**: when skadify cannot open a PLY or GLB, it now says why where it knows: a point cloud, a file of only
   lines, a GLB that keeps its geometry in another file or is compressed with Draco or meshopt, a .gltf file, more
   triangles or parts than it reads, or glTF features it does not read, by name.

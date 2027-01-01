@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { strFromU8, strToU8 } from 'fflate';
 import { binaryStl, garbage, glbOf, inches, join, objFile, open, plyElements, plyFile, reversed, scaled, slab, soup, translated, TWO_BODIES, twoBodies, type PlyElement } from '../test/fixtures/gen.ts';
 import { SETTINGS_KEY, today } from '../src/app/settings.ts';
-import { dropFile, dropTo, holdableWorker, inDrawer, openGuided, openModelDrawer, pickBoardCard, shot, viewerReady, workspace } from './helpers.ts';
+import { answerUse, cardReady, dragView, dropFile, dropTo, holdableWorker, inDrawer, instancedGlb, looksGood, openGuided, openModelDrawer, pickBoardCard, reach, seated, shot, topmost, viewerReady, viewSettled, workerReports, workspace } from './helpers.ts';
 
 const TINY_3MF = readFileSync(new URL('../test/fixtures/static/tiny.3mf', import.meta.url));
 
@@ -804,11 +804,10 @@ test.describe('the longest refusal in a window 600 px high', () => {
   });
 });
 
-// Kept as test.fixme (GF1 L2): at `/` a load error's banner lies under an open drawer. The banner is centred on the whole view
-// (styles/app.css .stage-banners) and the drawer, above it (styles/guided.css: z-index 6 over 5), covers the view's
-// right 440 px, so below a 1440 px window its Dismiss cannot be clicked. Passes with the Dismiss pressed by keyboard.
-// Fails on TODO GF23 at `/`: restore with its fix (test.fixme until then; GF1 L2).
-test.fixme('Keep mm answers the unit question for this model only', async ({ page }) => {
+// A load error's banner with Model's drawer open: the banner is centred on the view (styles/app.css .stage-banners),
+// which from 760 px ends where the drawer begins (styles/guided.css; owner decision 82), so its Dismiss is clear of the
+// drawer and can be clicked. Under the other drawers it still cannot (TODO GF23).
+test('Keep mm answers the unit question for this model only', async ({ page }) => {
   const { name, bytes } = await heldInches();
   await pickBoardCard(page);
   await openModelDrawer(page, { name, bytes });
@@ -871,4 +870,426 @@ test('the size is measured against the chosen board: 17 mm is asked about on Mul
   await expect(page.getByTestId('g-step-part')).toHaveAttribute('aria-current', 'step');
   await page.getByTestId('unit-banner-keep').click();
   await modelAnswered(page);
+});
+
+// ── Owner decision 82: while Model's panel is open the 3D view keeps its own part of the screen (above the panel on an
+// upright phone, left of it from 760 px), the part is framed in it and can be turned, and the card after Continue is
+// framed as for a file that did not stop. The view's own hooks say it (`data-part-whole`, `data-fits`,
+// `data-must-see-bottom`, `data-camera-from`): the board is drawn behind the part, so a picture's pixels cannot, and
+// two sessions do not draw the same picture byte for byte. ──
+
+/** The slab as a PLY, `k` times as wide; with a face of two indices (N2) it stops at Model. */
+async function slabPly(k: number, noted: boolean): Promise<Uint8Array> {
+  const [vertices, faces] = plyElements(await slab());
+  if (!vertices || !faces) throw new Error('plyElements gives two elements');
+  const wide = { ...vertices, rows: vertices.rows.map((row) => [(row[0] as number) * k, ...row.slice(1)]) };
+  return plyFile('ascii', [wide, noted ? { ...faces, rows: [...faces.rows, [[0, 1]]] } : faces]);
+}
+
+const isPhone = (info: TestInfo): boolean => info.project.name === 'phone';
+const press = (target: Locator, info: TestInfo): Promise<void> => (isPhone(info) ? target.tap() : target.click());
+// The count of fits, from the canvas's test hook. A missing or empty hook throws: "fits nothing again" must not pass as 0 = 0.
+const fitsOf = async (page: Page): Promise<number> => {
+  const fits = await page.getByTestId('viewer-canvas').getAttribute('data-fits');
+  if (!/^[1-9]\d*$/.test(fits ?? '')) throw new Error(`data-fits is ${String(fits)}, not a count of fits`);
+  return Number(fits);
+};
+const boxOf = async (target: Locator): Promise<{ x: number; y: number; width: number; height: number }> => {
+  const box = await target.boundingBox();
+  if (!box) throw new Error('not laid out');
+  return box;
+};
+
+/** Model's drawer open for a noted slab `k` times as wide, nothing in flight, the view drawn. */
+async function stoppedAtModel(page: Page, k = 1): Promise<void> {
+  await dropFile(page, 'short.ply', await slabPly(k, true));
+  await inDrawer(page, 'model');
+  await viewSettled(page);
+}
+
+/** Continue is on the screen, a finger's height, and nothing lies over it; the page does not scroll sideways. */
+async function continueInReach(page: Page): Promise<void> {
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  const primary = page.getByTestId('model-primary');
+  const box = await boxOf(primary);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+  expect(await topmost(primary)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+}
+
+for (const [width, height] of [[390, 844], [390, 667], [320, 568]] as const) {
+  test.describe(`Your part open on an upright phone, ${width} × ${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('the part is whole in the view above the panel, a drag turns it, and Continue goes on @phone', async ({ page }, info) => {
+      test.skip(!isPhone(info), 'the sheet is the upright phone\'s');
+      const check = ownOriginOnly(page);
+      const canvas = page.getByTestId('viewer-canvas');
+      await pickBoardCard(page);
+      await stoppedAtModel(page);
+      // The view is the part of the screen above the sheet: nearly all of it can be touched (the status strip lies
+      // over its lower left), and the part's box is whole in it.
+      const [view, sheet] = [await boxOf(canvas), await boxOf(page.locator('.step-panels'))];
+      expect(view.width).toBe(width);
+      expect(view.height).toBeGreaterThanOrEqual(200);
+      expect(Math.abs(view.y + view.height - sheet.y)).toBeLessThanOrEqual(1);
+      expect(sheet.width).toBe(width);
+      expect(await reach(page)).toBeGreaterThanOrEqual(340);
+      await expect(canvas).toHaveAttribute('data-part-whole', '1');
+      await continueInReach(page);
+      // A touch drag turns the part: nothing is answered, and nothing is fitted again.
+      const [fits, from] = [await fitsOf(page), await canvas.getAttribute('data-camera-from')];
+      await dragView(page, true);
+      await expect(canvas).not.toHaveAttribute('data-camera-from', from ?? '');
+      await inDrawer(page, 'model');
+      await expect(page.getByTestId('model-primary')).toBeEnabled();
+      await viewSettled(page);
+      expect(await fitsOf(page)).toBe(fits);
+      // Continue: the seat card's view is fitted afresh, in the whole view.
+      await page.getByTestId('model-primary').tap();
+      await modelAnswered(page);
+      await seated(page);
+      await viewSettled(page);
+      expect(await fitsOf(page)).toBeGreaterThan(fits);
+      await expect(canvas).toHaveAttribute('data-part-whole', '1');
+      expect((await boxOf(canvas)).height).toBeGreaterThan(view.height);
+      // A slab three times as wide, dropped at the seat card: whole in the view above the sheet too.
+      await stoppedAtModel(page, 3);
+      await expect(canvas).toHaveAttribute('data-part-whole', '1');
+      expect(await reach(page)).toBeGreaterThanOrEqual(340);
+      await continueInReach(page);
+      check();
+      // Nothing of the part is stored: the board and its day only.
+      const stored = await page.evaluate((key) => ({ keys: Object.keys(localStorage), value: localStorage.getItem(key) }), SETTINGS_KEY);
+      expect(stored).toEqual({ keys: [SETTINGS_KEY], value: JSON.stringify({ board: 'skadis', changed: today() }) });
+    });
+  });
+}
+
+for (const [width, height] of [[390, 844], [320, 568]] as const) {
+  test.describe(`a model with gaps and the size question on an upright phone, ${width} × ${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('the view above the panel shows the part, and the size question its picture; both answers scroll clear of Continue @phone', async ({ page }, info) => {
+      test.skip(!isPhone(info), 'the sheet is the upright phone\'s');
+      const check = ownOriginOnly(page);
+      const canvas = page.getByTestId('viewer-canvas');
+      await pickBoardCard(page);
+      await openModelDrawer(page, { name: 'open.stl', bytes: binaryStl(await open()) });
+      await viewSettled(page);
+      await expect(page.getByTestId('not-solid-banner')).toBeVisible();
+      expect(await reach(page)).toBeGreaterThanOrEqual(340);
+      await expect(canvas).toHaveAttribute('data-part-whole', '1');
+      // The size question: the part ringed on its board with the inch outline, in the view, where the drawer hid it.
+      await openModelDrawer(page);
+      await viewSettled(page);
+      await expect(page.getByTestId('question-model')).toHaveText('Is this the real size?');
+      await expect(canvas).toHaveAttribute('data-size-mark', 'outline');
+      await expect(canvas).toHaveAttribute('data-framed-on', 'board');
+      expect(await reach(page)).toBeGreaterThanOrEqual(340);
+      await expect(canvas).toHaveAttribute('data-part-whole', '1');
+      const bar = page.locator('.step-panel:not([hidden]) .step-primary');
+      for (const id of ['unit-banner-use', 'unit-banner-keep']) {
+        await page.getByTestId(id).scrollIntoViewIfNeeded();
+        const [answer, primary] = [await boxOf(page.getByTestId(id)), await boxOf(bar)];
+        expect(answer.y + answer.height, id).toBeLessThanOrEqual(primary.y);
+        expect(await topmost(page.getByTestId(id)), id).toBe(true);
+      }
+      check();
+    });
+  });
+}
+
+test('Your part open at 1280 × 720: the view ends where the panel begins, the part is whole in it, and a drag turns it', async ({ page }) => {
+  const check = ownOriginOnly(page);
+  const canvas = page.getByTestId('viewer-canvas');
+  await pickBoardCard(page);
+  await stoppedAtModel(page, 3);
+  const [view, panel] = [await boxOf(canvas), await boxOf(page.locator('.step-panels'))];
+  expect(panel.width).toBe(440);
+  expect(Math.abs(view.x + view.width - panel.x)).toBeLessThanOrEqual(1);
+  expect(await reach(page)).toBeGreaterThanOrEqual(340);
+  await expect(canvas).toHaveAttribute('data-part-whole', '1');
+  await continueInReach(page);
+  const [fits, from] = [await fitsOf(page), await canvas.getAttribute('data-camera-from')];
+  await dragView(page, false);
+  await expect(canvas).not.toHaveAttribute('data-camera-from', from ?? '');
+  await inDrawer(page, 'model');
+  await viewSettled(page);
+  expect(await fitsOf(page)).toBe(fits);
+  check();
+});
+
+// The windows that stay as they were (DESIGN §9.1): a small phone on its side, and 700 to 759 px of width. The drawer
+// lies over the right of a view as wide as the window.
+async function drawerOverView(page: Page): Promise<void> {
+  const { width } = page.viewportSize() ?? { width: 0 };
+  await pickBoardCard(page);
+  await stoppedAtModel(page);
+  const [view, panel] = [await boxOf(page.getByTestId('viewer-canvas')), await boxOf(page.locator('.step-panels'))];
+  expect(view.width).toBe(width);
+  expect(panel.width).toBe(Math.min(440, width));
+  expect(panel.x + panel.width).toBe(width);
+  expect(panel.height).toBeGreaterThanOrEqual(180);
+  expect(await topmost(page.getByTestId('model-primary'))).toBe(true);
+}
+
+for (const [width, height] of [[667, 375], [568, 320]] as const) {
+  test.describe(`Your part open on a small phone on its side, ${width} × ${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('the drawer lies over the right of the view, as before @phone', async ({ page }, info) => {
+      test.skip(!isPhone(info), 'a phone on its side');
+      await drawerOverView(page);
+    });
+  });
+}
+
+test.describe('Your part open in a window 700 × 400', () => {
+  test.use({ viewport: { width: 700, height: 400 } });
+
+  test('the drawer lies over the right of the view, as before', async ({ page }) => {
+    await drawerOverView(page);
+  });
+});
+
+/** One triangle on 100,000 vertices, 30,000 copies (e2e/ask.spec.ts): 48 GB estimated, asked about where 32 is reported. */
+const heavy = (): Uint8Array => instancedGlb(30_000, 0.001, { vertices: 100_000 });
+
+/** Model's drawer open and the memory question over the view: the page opened again with its worker reporting 32. */
+async function askedAtModel(page: Page): Promise<void> {
+  await workerReports(page, 32);
+  await openGuided(page);
+  await pickBoardCard(page);
+  await stoppedAtModel(page);
+  await dropFile(page, 'copies.glb', heavy());
+  await expect(page.getByTestId('load-anyway')).toBeVisible();
+  await inDrawer(page, 'model');
+}
+
+test.describe('Your part open in a window 760 × 342', () => {
+  test.use({ viewport: { width: 760, height: 342 } });
+
+  test('the view ends where the panel begins, and both buttons of the memory question can be pressed', async ({ page }) => {
+    const check = ownOriginOnly(page);
+    await askedAtModel(page);
+    const [view, panel] = [await boxOf(page.getByTestId('viewer-canvas')), await boxOf(page.locator('.step-panels'))];
+    expect(Math.abs(view.x + view.width - panel.x)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId('viewer-canvas')).toHaveAttribute('data-part-whole', '1');
+    for (const id of ['load-anyway', 'load-not']) expect(await topmost(page.getByTestId(id)), id).toBe(true);
+    check();
+  });
+});
+
+test.describe('the memory question over Your part at 320 × 568', () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+
+  test('both buttons are on top where a finger presses, and Open anyway is taken @phone', async ({ page }, info) => {
+    test.skip(!isPhone(info), 'the sheet is the upright phone\'s');
+    const check = ownOriginOnly(page);
+    await askedAtModel(page);
+    for (const id of ['load-anyway', 'load-not']) expect(await topmost(page.getByTestId(id)), id).toBe(true);
+    await page.getByTestId('load-anyway').tap();
+    // The load is tried, and refused before anything is allocated (e2e/ask.spec.ts says why).
+    await expect(page.getByTestId('load-anyway')).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId('load-error-message')).toHaveText('This model is too heavy for that step.', { timeout: 30_000 });
+    check();
+  });
+});
+
+/** The view turned at Model, then Continue: the seat card's view is the plain file's, by the view's own hooks. */
+async function turnedThenContinue(page: Page, info: TestInfo): Promise<void> {
+  const check = ownOriginOnly(page);
+  const canvas = page.getByTestId('viewer-canvas');
+  // The plain file does not stop: its seat card is the measure.
+  await pickBoardCard(page);
+  await dropFile(page, 'plain.ply', await slabPly(3, false));
+  await seated(page);
+  await viewSettled(page);
+  const plain = { bottom: await canvas.getAttribute('data-must-see-bottom'), from: await canvas.getAttribute('data-camera-from') };
+  expect(plain.bottom).toMatch(/^0\.\d+$/);
+  // The same mesh with a note, on a page opened again: turned while looking, then Continue.
+  await openGuided(page);
+  await pickBoardCard(page);
+  await stoppedAtModel(page, 3);
+  const fits = await fitsOf(page);
+  await dragView(page, isPhone(info));
+  await expect(canvas).not.toHaveAttribute('data-camera-from', plain.from ?? '');
+  await viewSettled(page);
+  await press(page.getByTestId('model-primary'), info);
+  await modelAnswered(page);
+  await seated(page);
+  await viewSettled(page);
+  await expect(canvas).toHaveAttribute('data-camera-from', plain.from ?? '');
+  await expect(canvas).toHaveAttribute('data-must-see-bottom', plain.bottom ?? '');
+  await expect(canvas).toHaveAttribute('data-part-whole', '1');
+  expect(await fitsOf(page)).toBeGreaterThan(fits);
+  check();
+}
+
+test('the view turned at Your part, then Continue: the seat card is framed as for the same part without its note @phone', async ({ page }, info) => {
+  await turnedThenContinue(page, info);
+});
+
+// Where Continue leaves the view's box as it was (the drawer lay over the view), the fit at the answer is the only one.
+test.describe('the view turned at Your part in a window 700 × 400', () => {
+  test.use({ viewport: { width: 700, height: 400 } });
+
+  test('then Continue: the seat card is framed as for the same part without its note', async ({ page }, info) => {
+    await turnedThenContinue(page, info);
+  });
+});
+
+// GF17's walk, then the answer: Model was answered before its size was asked, so the drawer that closes is the size
+// question's, not a fresh answer's. The seat card is fitted in the whole view all the same: once as the question goes,
+// and once more in the box the closed drawer leaves, as for the same file asked on its first card.
+test('the size asked after a board change, then Keep mm: the seat card is fitted in the whole view @phone', async ({ page }, info) => {
+  const canvas = page.getByTestId('viewer-canvas');
+  const box = translated(await slab(), [0, 0, 0]);
+  const small = { name: 'small.stl', bytes: binaryStl({ positions: box.positions.map((v, i) => v * [0.17, 0.3, 0.1][i % 3]!), indices: box.indices }) };
+  const keep = async (): Promise<void> => {
+    await inDrawer(page, 'model');
+    await expect(page.getByTestId('question-model')).toHaveText('Is this the real size?');
+    await viewSettled(page);
+    await press(page.getByTestId('unit-banner-keep'), info);
+    await modelAnswered(page);
+    await viewSettled(page);
+  };
+  // Asked at once: the board is Multiboard when the file is dropped.
+  await pickBoardCard(page, 'multiboard');
+  await dropFile(page, small.name, small.bytes);
+  await keep();
+  const first = { bottom: await canvas.getAttribute('data-must-see-bottom'), from: await canvas.getAttribute('data-camera-from'), view: await boxOf(canvas) };
+  expect(first.bottom).toMatch(/^0\.\d+$/);
+  // Asked later: not on Skadis, then the board changed from the step names.
+  await openGuided(page);
+  await pickBoardCard(page, 'skadis');
+  await dropFile(page, small.name, small.bytes);
+  await expect(page.getByTestId('g-seat')).toBeVisible({ timeout: 30_000 });
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+  await press(page.getByTestId('g-step-board'), info);
+  await press(page.getByTestId('g-board-multiboard'), info);
+  await inDrawer(page, 'model');
+  await viewSettled(page);
+  const asked = { fits: await fitsOf(page), view: await boxOf(canvas) };
+  expect(asked.view.width * asked.view.height).toBeLessThan(first.view.width * first.view.height);
+  await keep();
+  expect(await boxOf(canvas)).toEqual(first.view);
+  // Fitted again as the question goes; how many times is the viewer's own business (the camera below is what is held).
+  expect(await fitsOf(page)).toBeGreaterThan(asked.fits);
+  await expect(canvas).toHaveAttribute('data-camera-from', first.from ?? '');
+  await expect(canvas).toHaveAttribute('data-must-see-bottom', first.bottom ?? '');
+});
+
+test('the Use card keeps the seat card\'s camera, and Back from it fits nothing again', async ({ page }) => {
+  const canvas = page.getByTestId('viewer-canvas');
+  const walk = async (turned: boolean): Promise<string | null> => {
+    await openGuided(page);
+    await pickBoardCard(page);
+    await dropTo(page, 'planter');
+    await viewSettled(page);
+    await looksGood(page);
+    await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
+    await viewSettled(page);
+    const fits = await fitsOf(page);
+    if (turned) {
+      const from = await canvas.getAttribute('data-camera-from');
+      await dragView(page, false);
+      await expect(canvas).not.toHaveAttribute('data-camera-from', from ?? '');
+    }
+    await page.getByTestId('g-back').click();
+    await seated(page);
+    await viewSettled(page);
+    expect(await fitsOf(page)).toBe(fits);
+    return canvas.getAttribute('data-must-see-bottom');
+  };
+  const kept = await walk(false);
+  expect(kept).toMatch(/^0\.\d+$/);
+  // Turned on the Use card: the seat card shows the part as the user left it.
+  expect(await walk(true)).not.toBe(kept);
+});
+
+test('a phone turned at Your part: a view nobody turned is fitted to its new box, a turned one is left alone @phone', async ({ page }, info) => {
+  test.skip(!isPhone(info), 'a phone turned');
+  const canvas = page.getByTestId('viewer-canvas');
+  await pickBoardCard(page);
+  await stoppedAtModel(page, 3);
+  const fits = await fitsOf(page);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(() => fitsOf(page)).toBeGreaterThan(fits);
+  await viewSettled(page);
+  await expect(canvas).toHaveAttribute('data-part-whole', '1');
+  const turnedFits = await fitsOf(page);
+  const from = await canvas.getAttribute('data-camera-from');
+  await dragView(page, true);
+  await expect(canvas).not.toHaveAttribute('data-camera-from', from ?? '');
+  const mine = await canvas.getAttribute('data-camera-from');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await boxOf(canvas)).width).toBe(390);
+  await viewSettled(page);
+  expect(await fitsOf(page)).toBe(turnedFits);
+  await expect(canvas).toHaveAttribute('data-camera-from', mine ?? '');
+});
+
+// The resize rule is Model's alone (the lead's ruling on owner decision 82's plan, built narrow): on every other card a phone turned and turned
+// back fits nothing, as before.
+test('a phone turned and back on the seat card and on the Use card fits nothing again @phone', async ({ page }, info) => {
+  test.skip(!isPhone(info), 'a phone turned');
+  const canvas = page.getByTestId('viewer-canvas');
+  const turnAndBack = async (): Promise<void> => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect.poll(async () => (await boxOf(canvas)).width).toBe(844);
+    await viewSettled(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(async () => (await boxOf(canvas)).width).toBe(390);
+    await viewSettled(page);
+  };
+  await pickBoardCard(page);
+  await dropTo(page, 'planter');
+  await viewSettled(page);
+  const seat = { fits: await fitsOf(page), bottom: await canvas.getAttribute('data-must-see-bottom') };
+  await turnAndBack();
+  expect(await fitsOf(page)).toBe(seat.fits);
+  await expect(canvas).toHaveAttribute('data-must-see-bottom', seat.bottom ?? '');
+  await looksGood(page);
+  await expect(page.getByTestId('g-use')).toBeVisible({ timeout: 30_000 });
+  await viewSettled(page);
+  const from = await canvas.getAttribute('data-camera-from');
+  await turnAndBack();
+  expect(await fitsOf(page)).toBe(seat.fits);
+  await expect(canvas).toHaveAttribute('data-camera-from', from ?? '');
+  await page.getByTestId('g-back').tap();
+  await seated(page);
+  await viewSettled(page);
+  expect(await fitsOf(page)).toBe(seat.fits);
+});
+
+// Model's Continue fits the next card's view; nothing on a later card does. No press at `/` drops Model's answer and
+// gives it again on the same mesh (app/flow.ts drops it with the mesh only), so the rule's own gate, the view step left,
+// is held by test/unit/viewer.test.ts; here, the walk a user can make: the view turned on the hooks card, the board
+// changed from the step names, and the view still as the user turned it.
+test('the view turned on the hooks card stays as turned when the board is changed from there', async ({ page }) => {
+  const canvas = page.getByTestId('viewer-canvas');
+  await pickBoardCard(page);
+  await stoppedAtModel(page);
+  await page.getByTestId('model-primary').click();
+  await modelAnswered(page);
+  await looksGood(page);
+  await answerUse(page);
+  await cardReady(page, 'g-hooks-good');
+  await viewSettled(page);
+  const from = await canvas.getAttribute('data-camera-from');
+  await dragView(page, false);
+  await expect(canvas).not.toHaveAttribute('data-camera-from', from ?? '');
+  await viewSettled(page);
+  const mine = { from: await canvas.getAttribute('data-camera-from'), fits: await fitsOf(page) };
+  await page.getByTestId('g-step-board').click();
+  await page.getByTestId('g-board-multiboard').click();
+  await expect(page.getByTestId('g-board')).toBeHidden({ timeout: 30_000 });
+  await expect(workspace(page)).not.toHaveAttribute('data-drawer');
+  await viewSettled(page);
+  await expect(canvas).toHaveAttribute('data-camera-from', mine.from ?? '');
+  expect(await fitsOf(page)).toBe(mine.fits);
 });

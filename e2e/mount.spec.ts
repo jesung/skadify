@@ -234,9 +234,9 @@ test('at 390 px, Cancel stops the analysis, which Find it runs again from the ke
   await expect(status).toHaveText('WORKING: finding mount faces');
   // The label is whole at 390 px.
   expect(await status.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-  // By keyboard: at this width a drawer lies over the whole view and its status strip, so a pointer cannot reach the
-  // strip's Cancel (privacy.spec's Flow A does the same; reported with GF1 step 1).
-  await page.getByTestId('cancel').press('Enter');
+  // By pointer: at this width Model's drawer is a sheet under the view (owner decision 82), and the status strip with
+  // its Cancel is at the view's foot, clear of it (privacy.spec's Flow A does the same).
+  await page.getByTestId('cancel').click();
   await expect(status).toHaveText('READY');
   // The held answer, released, does not count: Side still has no analysis.
   await answers.release();
