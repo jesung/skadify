@@ -743,8 +743,9 @@ export function chosen(answers: readonly WallAnswer[]): WallAnswer | null {
  * no part of an answer is said. `opts.basis` and `opts.progress` are `recessWalls`'.
  *
  * `opts.cut`, when given, is the model's volume and bodies, and the answer's `standsOn` is then looked for: the nearest
- * flat level deeper behind the wall than the deepest floor looked for, where the existing cut would not refuse
- * (`plateBack`, analysis/standsOn.ts). Without it `standsOn` is null and nothing is read or paced for it.
+ * flat level deeper behind the wall than the deepest floor looked for, where the cut takes what is in front
+ * (`plateBack`, analysis/standsOn.ts: its cap rule is not asked at a found plate's back). Without it `standsOn` is
+ * null and nothing is read or paced for it.
  */
 export async function detectRecesses(
   mesh: Soup,

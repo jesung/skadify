@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { NO_PACE } from '../src/geom/pace.ts';
 import { LIMITS } from '../src/io/limits.ts';
 import { parse3mf } from '../src/io/threemf/read.ts';
-import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, solidOf, stlTurned, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withOldHooksOpen, withPegsAt, withProfileSlot, withStackedTabs, withThirdPartyPegs, slotHalf } from '../test/fixtures/gen.ts';
+import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, slotWallThird, solidOf, stlTurned, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withOldHooksOpen, withPegsAt, withProfileSlot, withStackedTabs, withThirdPartyPegs, slotHalf } from '../test/fixtures/gen.ts';
 import { answerUse, askedCard, built, cardReady, dropFile, dropTo, holdableWorker, inDrawer, keepThem, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, redSpan, screens, seated, toDownload, viewerReady } from './helpers.ts';
 
 type File = { name: string; bytes: Uint8Array };
@@ -1930,4 +1930,112 @@ test('a hook and its tab of skadify’s own, built on its side at the loosest fi
   await expect(seatHelp(page)).toHaveText(CUT_HELP);
   await expect(page.getByTestId('g-seat-good')).toBeEnabled();
   await expect(canvas).not.toHaveAttribute('data-example-triangles', '0');
+});
+
+// R1i (§8.3 rule 5, owner 2027-01-01: "Let the cut through for a found plate"). `plateOnSmallSlab.stl` is skadify's own
+// one-slot plate on a slab 30 × 42: the plate's footprint is larger than what is left of the back beside it, so the
+// cut's cap rule refused there and the scan said nothing. The back is not in the card's list.
+test('a slotted plate on a back smaller than the plate: the card asks, a click finds the back again, and Remove them takes it off', async ({ page }) => {
+  test.setTimeout(120_000);
+  await dropped(page, staticPart('plateOnSmallSlab.stl'), 'asked');
+  const card = marking(page);
+  const canvas = canvasOf(page);
+  await expect(card.locator('#g-title')).toHaveText(ASKS_TITLE);
+  await expect(card.locator('.g-beta')).toHaveCount(1);
+  await expect(card.locator('.g-beta')).toHaveText('Beta');
+  await expect(canvas).toHaveAttribute('data-model-triangles', '436');
+  await expect(page.getByTestId('g-old-mount-list').getByRole('radio')).toHaveCount(1);
+  await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
+  await expect(chip(page, 'picked')).toHaveText('● The surface skadify found');
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '420');
+  await expect(go(page)).toBeEnabled();
+  await expect(keep(page)).toBeEnabled();
+  expect(await scans(page)).toBe(1);
+
+  // A stray click: down the canvas's centre column the first of the part is the slab's top. It is a surface marked by
+  // hand, judged by every rule; the chip of the found surface is gone.
+  const [x, y] = await markOnPart(page);
+  await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
+  await expect(chip(page, 'picked')).toHaveText('● The surface you picked');
+  await expect(status(page)).toHaveText('Nothing sticks out of this surface.');
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '0');
+  await expect(go(page)).toBeDisabled();
+  // The way back is a click on the bare back beside the plate: the view turned to the surface picked, the user turns
+  // it back by hand (a drag), and the next clicks down the column reach the back. It is the found back to the worker,
+  // whoever marked it, so the plate is red again and can be removed.
+  const bar = (await card.locator('.g-bar').boundingBox())!;
+  const box = (await canvas.boundingBox())!;
+  const turned = await canvas.getAttribute('data-camera-from');
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5 - 160, { steps: 8 });
+  await page.mouse.up();
+  await expect(canvas).not.toHaveAttribute('data-camera-from', turned ?? '');
+  let back = false;
+  for (let at = y; at < bar.y - 4 && !back; at += 12) {
+    await page.mouse.click(x, at);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 150))));
+    await oldMountReady(page);
+    back = (await status(page).textContent()) === OF_PLATE;
+  }
+  expect(back, 'a click on the bare back beside the plate').toBe(true);
+  await expect(chip(page, 'picked')).toHaveText('● The surface you picked');
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '420');
+  await expect(go(page)).toBeEnabled();
+
+  await removed(page);
+  await expect(page.getByTestId('g-removed')).toContainText('skadify removed the old connectors.');
+  await expect(page.getByTestId('g-put-back')).toHaveText('Put them back');
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  expect(await scans(page)).toBe(2);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '12');
+  await expect(seatHelp(page)).toHaveText(CUT_HELP);
+});
+
+// The fence of R1i: "a found plate" stands wholly on the level behind its slots. Slots in a wall of the part itself
+// with a ledge behind them are not one (the part's walls pass through that level), and nothing is asked, as before:
+// `slottedBinWall.stl` (a bin with a slot in its own 8 mm wall; fixtures.test pins it to its function) and
+// `slotWallThird`. Should they be asked about too, this is the one journey that turns.
+for (const part of [
+  { name: 'a bin with a slot in its own wall', file: async (): Promise<File> => staticPart('slottedBinWall.stl') },
+  { name: 'a stepped wall', file: async (): Promise<File> => ({ name: 'stepped.stl', bytes: binaryStl(await slotWallThird()) }) },
+]) {
+  test(`slots in a part’s own wall with a ledge behind them: nothing is asked (${part.name})`, async ({ page }) => {
+    const seen = await screens(page);
+    await dropped(page, await part.file());
+    await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+    expect((await seen()).filter((r) => r.screen === 'old-mount')).toEqual([]);
+    expect(await scans(page)).toBe(1);
+  });
+}
+
+// A hard cancel inside the cut (§4.4): the worker is replaced, and the new one was sent the model and no scan, while
+// the page still holds its find and the card. The new worker makes the find itself when the cut asks for it.
+test('Remove them cancelled inside the cut: the new worker cuts at the found back', async ({ page }) => {
+  test.setTimeout(120_000);
+  await dropped(page, staticPart('plateOnSmallSlab.stl'), 'asked');
+  const canvas = canvasOf(page);
+  await expect(status(page)).toHaveText(OF_PLATE);
+  expect(await scans(page)).toBe(1);
+  // With the worker's answers held, the cancelled cut is still unanswered when HARD_CANCEL_MS passes: the client
+  // terminates the worker and replays the model into a new one (the recipe of privacy.spec's hard cancel).
+  await worker.hold();
+  const respawned = page.waitForEvent('worker', { timeout: 5_000 });
+  await go(page).click();
+  await page.getByTestId('g-cancel').press('Enter');
+  await respawned;
+  await worker.release();
+  await oldMountReady(page);
+  await expect(marking(page).locator('#g-title')).toHaveText(ASKS_TITLE);
+  await expect(chip(page, 'picked')).toHaveText('● The surface skadify found');
+  await expect(status(page)).toHaveText(OF_PLATE);
+  await expect(canvas).toHaveAttribute('data-removal-triangles', '420');
+  await expect(go(page)).toBeEnabled();
+  // The page does not scan again for the model it already asked about.
+  expect(await scans(page)).toBe(1);
+
+  await removed(page);
+  await expect(canvas).toHaveAttribute('data-model-triangles', '12');
+  expect(await scans(page)).toBe(2);
 });

@@ -1,12 +1,14 @@
 // The surface a slotted wall's plate stands on (DESIGN §8.1): the nearest flat level behind the wall slots were found
 // in, kept only when the existing cut (build/removeMount.ts, §8.3) would not refuse to take off what is in front of
-// it. The cut's refusals are restated here for the raw triangles, by its own formulas, so that the answer can be given
-// without a manifold call: a rule changed there is changed here. Pure and paced, no manifold-3d and nothing of
-// src/build, so it may run unasked on a part of any size and stop softly at any pace point (§4.4).
+// it. Every rule of the cut is restated here for the raw triangles, by its own formulas, so that the answer can be
+// given without a manifold call: a rule changed there is changed here. The cut's cap rule is not asked at the back of
+// a found plate (§8.3 rule 5), and the gate says what that is: a level that nothing of the part passes through, so
+// that what comes off stands wholly on it; where something does, the cap rule stands. Pure and paced, no manifold-3d
+// and nothing of src/build, so it may run unasked on a part of any size and stop softly at any pace point (§4.4).
 import { PACE_EVERY, type Pace } from '../geom/pace';
 import { BEHIND_DIST, FLAT_EPS, HULL_CONTACT_DIST, MAX_REMOVED_FRACTION, MIN_WALL_AREA, REMOVE_MIN_VOLUME, SURFACE_LEVEL, WALL_DEG, WALL_DIST } from '../geom/tolerances';
 import type { TriData } from '../geom/triData';
-import type { Body, MarkedSurface, Plane, TriMesh } from '../geom/types';
+import type { Body, MarkedSurface, ModelData, Plane, TriMesh } from '../geom/types';
 import type { RemovalBlock } from '../rpc/protocol';
 import { surfaceAt, type SurfaceCache } from './surface';
 
@@ -54,9 +56,28 @@ export async function levelBehind(mesh: Soup, tris: Uint32Array, N: TriData, wal
   return seed;
 }
 
-/** Why `cutAt` would refuse a cut of `cut`'s included bodies at `plane`, by its own rules and formulas (§8.3) on the
- *  raw triangles; null when none of them refuses. Never 'splits', and no status of the solid: those stay the cut's. */
-export async function cutRefusal(mesh: Soup, plane: Plane, cut: CutBasis, pace: Pace): Promise<Exclude<RemovalBlock, 'splits'> | null> {
+/** What the gate reads of a cut of `cut`'s included bodies at `plane` (§8.3), on the raw triangles:
+ *  - `blocked`: why `cutAt` would refuse by every rule but the cap rule, by its own formulas; never 'splits', and no
+ *    status of the solid: those stay the cut's.
+ *  - `capped`: the cap rule would refuse (the cut's cap over the wall's area, less CAP_MARGIN).
+ *  - `through`: a triangle of an included body passes through the plane: a corner more than BEHIND_DIST past it (the
+ *    cut's own "crosses") and a corner more than 2 · WALL_DIST under it (the cut's own bound of a wall's triangles).
+ *    Where none does, everything past the plane stands on it, as a plate stands on a back. It is read of the
+ *    triangles, not of the solid: a wall whose triangles end on an edge loop in the plane does not pass through. */
+export interface CutRead {
+  blocked: Exclude<RemovalBlock, 'splits'> | null;
+  capped: boolean;
+  through: boolean;
+}
+
+/** Why `cutAt(…, foundPlate)` would refuse: `cutRead`'s rules, the cap rule among them unless `foundPlate`. */
+export async function cutRefusal(mesh: Soup, plane: Plane, cut: CutBasis, pace: Pace, foundPlate = false): Promise<Exclude<RemovalBlock, 'splits'> | null> {
+  const read = await cutRead(mesh, plane, cut, pace);
+  return read.blocked ?? (read.capped && !foundPlate ? 'too-much' : null);
+}
+
+/** The gate's one pass over the included bodies' triangles: `CutRead`, above. */
+export async function cutRead(mesh: Soup, plane: Plane, cut: CutBasis, pace: Pace): Promise<CutRead> {
   const { positions: P, indices: I } = mesh;
   const [nx, ny, nz] = plane.n;
   const s = (q: number): number => nx * (P[3 * q] ?? 0) + ny * (P[3 * q + 1] ?? 0) + nz * (P[3 * q + 2] ?? 0) - plane.d;
@@ -72,7 +93,7 @@ export async function cutRefusal(mesh: Soup, plane: Plane, cut: CutBasis, pace: 
   const X = new Float64Array(21);
   const H = new Float64Array(3);
   let [depth, wallArea, cap, removed] = [0, 0, 0, 0];
-  let [open, whole] = [false, false];
+  let [open, whole, through] = [false, false, false];
   for (const body of cut.bodies) {
     if (!body.included) continue;
     let [reach, low, bodyCap, bodyRemoved] = [-Infinity, Infinity, 0, 0];
@@ -83,6 +104,7 @@ export async function cutRefusal(mesh: Soup, plane: Plane, cut: CutBasis, pace: 
       const [hi, lo] = [Math.max(s0, s1, s2), Math.min(s0, s1, s2)];
       if (hi > reach) reach = hi;
       if (lo < low) low = lo;
+      if (hi > BEHIND_DIST && lo < -2 * WALL_DIST) through = true;
       for (const [j, q] of [a, b, c].entries()) [X[3 * j], X[3 * j + 1], X[3 * j + 2]] = [(P[3 * q] ?? 0) - ox, (P[3 * q + 1] ?? 0) - oy, (P[3 * q + 2] ?? 0) - oz];
       if (hi <= FLAT_EPS && lo >= -2 * WALL_DIST) {
         // The cut's own `facing`: the triangle's area when its normal is within WALL_DEG of n, float64.
@@ -124,18 +146,30 @@ export async function cutRefusal(mesh: Soup, plane: Plane, cut: CutBasis, pace: 
     cap += bodyCap;
     removed += bodyRemoved;
   }
-  if (depth <= HULL_CONTACT_DIST) return 'nothing';
-  if (open) return 'not-solid';
-  if (whole) return 'removes-body';
-  if (removed < REMOVE_MIN_VOLUME) return 'nothing';
-  if (cut.volume === null || cap > wallArea * (1 - CAP_MARGIN) || removed > MAX_REMOVED_FRACTION * cut.volume) return 'too-much';
-  return null;
+  const capped = cap > wallArea * (1 - CAP_MARGIN);
+  const blocked = depth <= HULL_CONTACT_DIST ? 'nothing' : open ? 'not-solid' : whole ? 'removes-body' : removed < REMOVE_MIN_VOLUME ? 'nothing' : cut.volume === null || removed > MAX_REMOVED_FRACTION * cut.volume ? 'too-much' : null;
+  return { blocked, capped, through };
 }
 
-/** The surface behind `wall` a cut at which is not refused by `cutRefusal`, as `surfaceAt` fits it; else null. */
+/** The surface behind `wall` a cut at which `cutAt` takes, as `surfaceAt` fits it; else null. The cut's rules as
+ *  `cutRead` restates them; its cap rule, which the cut does not ask at the back of a found plate (§8.3 rule 5), only
+ *  where something of the part passes through the plane: what stands wholly on the level is the found plate. */
 export async function plateBack(mesh: Soup, tris: Uint32Array, N: TriData, wall: Plane, behind: number, cut: CutBasis, pace: Pace, fits?: SurfaceCache): Promise<MarkedSurface | null> {
   const seed = await levelBehind(mesh, tris, N, wall, behind, pace);
   if (seed === null) return null;
   const surface = await surfaceAt(mesh, tris, seed, pace, fits);
-  return surface && (await cutRefusal(mesh, surface.plane, cut, pace)) === null ? surface : null;
+  if (!surface) return null;
+  const read = await cutRead(mesh, surface.plane, cut, pace);
+  return read.blocked === null && !(read.capped && read.through) ? surface : null;
+}
+
+/** Whether `plane` is the found back `back` over the whole part: no point of the part's box lies more than WALL_DIST
+ *  further from the one than from the other. Measured at the part, not at the origin, so a plane that is tilted
+ *  against the back or beside it is another surface wherever the part lies. (The difference of two planes' heights is
+ *  linear in the point: its largest value over a box is its value at the box's centre plus, for each axis, the
+ *  half-extent times that axis's coefficient.) */
+export function sameBack(back: Plane, plane: Plane, { min, max }: ModelData['bbox']): boolean {
+  let far = Math.abs(plane.d - back.d - [0, 1, 2].reduce((sum, k) => sum + ((plane.n[k] ?? 0) - (back.n[k] ?? 0)) * (((min[k] ?? 0) + (max[k] ?? 0)) / 2), 0));
+  for (let k = 0; k < 3; k++) far += (Math.abs((plane.n[k] ?? 0) - (back.n[k] ?? 0)) * ((max[k] ?? 0) - (min[k] ?? 0))) / 2;
+  return far <= WALL_DIST;
 }

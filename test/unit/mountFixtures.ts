@@ -199,6 +199,23 @@ export async function steppedSlots(deep: 12 | 30): Promise<TriMesh> {
   }
 }
 
+/** [own] An open-top bin 80 × 50 × 60 (walls and floor 2) behind a wall 80 × 8 × 60 with one slot in its −Y face
+ *  (y = −4), and at that wall's top edge a notch 15 × 2.5 whose floor faces −Y 6.5 behind the slotted face
+ *  (37.5 mm²): slots in a part's own wall with a ledge behind them. 452 triangles, 64 128.02 mm³. */
+export async function slottedBinWall(): Promise<TriMesh> {
+  const m = await manifold();
+  const arena = new Arena();
+  try {
+    const wall = toManifold(arena, m, await withMulticonnectSlots([[0, 10]], { plate: [80, 8, 60] }));
+    const outer = arena.add(arena.add(m.Manifold.cube([80, 50, 60])).translate([-40, 4, -30]));
+    const inner = arena.add(arena.add(m.Manifold.cube([76, 48, 60])).translate([-38, 4, -28]));
+    const notch = arena.add(arena.add(m.Manifold.cube([15, 6.5, 2.5])).translate([20, -4, 27.5]));
+    return meshOfManifold(arena.add(arena.add(arena.add(wall.add(outer)).subtract(inner)).subtract(notch)));
+  } finally {
+    arena.dispose();
+  }
+}
+
 /** [own] `withOldHooks` and, 150 along X beside it, `withMulticonnectBacker('multiboard', 'slab')`: one STL, the hooks'
  *  wall and the plate's back in one plane (n = −Y, d = 10). */
 export async function hooksBesidePlate(): Promise<TriMesh> {

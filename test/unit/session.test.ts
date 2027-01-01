@@ -17,7 +17,7 @@ import { leadOf } from '../../src/app/foundMount';
 import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
-import { hooksAcrossPlate, hooksBesidePlate, hooksOnTwoWalls, loneHookAcrossPlate, plateAsBody, plated, withMulticonnectBacker, withMulticonnectSlots, withSkadisHook, withSkadisHookAndTab } from './mountFixtures';
+import { hooksAcrossPlate, hooksBesidePlate, hooksOnTwoWalls, loneHookAcrossPlate, plateAsBody, plated, plateOnSmallSlab, withMulticonnectBacker, withMulticonnectSlots, withSkadisHook, withSkadisHookAndTab } from './mountFixtures';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
 import { intersect } from '../../src/geom/bvh';
@@ -26,6 +26,7 @@ import {
   asSoup,
   binaryStl,
   binOnPlate,
+  box,
   bufferProblems,
   cup,
   garbage,
@@ -1918,5 +1919,452 @@ describe('workers/session: analyze.existing (§8.1)', () => {
     expect(next.mesh.indices.length / 3).toBe(12);
     expect(next.volume).toBeCloseTo(36000, 3);
     expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+});
+
+// R1i (DESIGN §8.3 rule 5): the cut's cap rule is not asked at the back of a plate this session's own find answered
+// for the model object it is asked about; any other plane and any other model keep every rule. The letters are the
+// R1i plan's tests.
+describe('workers/session: the cut at a found plate’s back (§8.3 rule 5)', () => {
+  type S = ReturnType<typeof createSession>;
+  type P = { n: Vec3; d: number };
+  const BACK: P = { n: [0, -1, 0], d: 10 };
+  /** Every pace point is a check, so a context counts them. */
+  const paced = { pacer: (tick: () => Promise<void>) => tick };
+  const stl = (mesh: ModelData['mesh'], name = 'part.stl') => ({ file: fileOf(binaryStl(mesh)), name });
+  /** A session holding `mesh`, not scanned. */
+  async function holding(mesh: ModelData['mesh'], options: Parameters<typeof createSession>[0] = {}): Promise<{ session: S; loaded: ModelData }> {
+    const session = createSession(options);
+    return { session, loaded: await session.load(stl(mesh), context()) };
+  }
+  /** A session that was sent the model and no scan, as a respawned worker is (§4.3). */
+  async function replayed(model: ModelData, options: Parameters<typeof createSession>[0] = {}): Promise<S> {
+    const session = createSession(options);
+    await session.load({ model }, context());
+    return session;
+  }
+  const answer = async (session: S, plane: P): Promise<string> => {
+    const { blocked, pieces, depth } = await session.removal({ plane }, context());
+    return blocked ?? `${pieces} piece, ${depth.toFixed(2)}`;
+  };
+  /** The pace points and checks of `build.removal` at `plane` on a session made with `paced`. */
+  const checksOf = async (session: S, plane: P): Promise<number> => {
+    const counting = context();
+    await session.removal({ plane }, counting);
+    return counting.checks();
+  };
+  /** The +X side face of a peg of `withOldHooks`, as a click marks it: n = +X, 167.2 mm² under a cap of 1 200. */
+  const pegSide = async (session: S): Promise<P> => {
+    const hit = await session.ray({ originM: [100, -15, 20], dirM: [-1, 0, 0] }, context());
+    const marked = await session.surfaceAt({ tri: hit?.tri ?? -1 }, context());
+    expect(marked?.plane.n).toEqual([1, 0, 0]);
+    expect(marked?.area).toBeCloseTo(167.2, 3);
+    return marked?.plane as P;
+  };
+  /** `BACK` tilted by `deg` about X, through the back's centre on a part moved `by` along Z, or with the back's `d`. */
+  const tilted = (deg: number, about: 'centre' | 'd', by: number): P => {
+    const a = (deg * Math.PI) / 180;
+    const n: Vec3 = [0, -Math.cos(a), Math.sin(a)];
+    return { n, d: about === 'd' ? BACK.d : n[1] * -10 + n[2] * by };
+  };
+
+  it('m. plateOnSmallSlab: asked at its back, shown, cut, and nothing is found after', async () => {
+    const { session } = await holding(await plateOnSmallSlab());
+    const { mount, recess } = await session.existing({}, context());
+    expect(mount).toBeNull();
+    const back = recess?.standsOn?.plane as P;
+    expect(back).toEqual(BACK);
+    const shown = context();
+    const preview = await session.removal({ plane: back }, shown);
+    expect(shown.stages).toEqual(['boolean']);
+    expect(preview).toMatchObject({ blocked: null, pieces: 1 });
+    expect(preview.depth).toBeCloseTo(6.5, 5);
+    expect(preview.removed?.indices.length).toBe(3 * 420);
+    const cleaned = await session.removeMount({ plane: back }, context());
+    expect(cleaned.mesh.indices.length / 3).toBe(12);
+    expect(cleaned.volume).toBeCloseTo(25200, 2);
+    expect(cleaned.bodies).toMatchObject([{ solid: true, included: true }]);
+    expect(cleaned.removed).toStrictEqual({ bodies: [0], plane: back });
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+    // The cleaned part is another model: nothing stands past the old back, and a plane through the slab is refused by
+    // the cap rule, as on any part.
+    expect(await answer(session, back)).toBe('nothing');
+    expect(await answer(session, { n: [0, -1, 0], d: 5 })).toBe('too-much');
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('n. a cut that is not the found back keeps the cap rule, wherever the part lies', async () => {
+    for (const by of [150, 500]) {
+      const { session } = await holding(translated(await plateOnSmallSlab(), [0, 0, by]));
+      const back = (await session.existing({}, context())).recess?.standsOn?.plane as P;
+      expect(back, `${by}`).toEqual(BACK);
+      const before = session.state();
+      expect(await answer(session, back), `${by}`).toBe('1 piece, 6.50');
+      // Beside the back: within WALL_DIST it is the back, 0.06 from it another surface.
+      expect(await answer(session, { n: back.n, d: back.d + 0.04 }), `${by}`).toBe('1 piece, 6.46');
+      expect(await answer(session, { n: back.n, d: back.d - 0.04 }), `${by}`).toBe('1 piece, 6.54');
+      for (const off of [0.06, -0.06, 0.1, 2]) expect(await answer(session, { n: back.n, d: back.d + off }), `${by}, d ${off}`).toBe('too-much');
+      // Tilted about the back's own centre: the back while it stays within WALL_DIST of it over the part.
+      for (const deg of [0.01, 0.05, 0.1]) expect(await answer(session, tilted(deg, 'centre', by)), `${by}, ${deg}° about the centre`).toMatch(/^1 piece, 6\.5[0-4]$/);
+      for (const deg of [0.5, 0.9]) expect(await answer(session, tilted(deg, 'centre', by)), `${by}, ${deg}° about the centre`).toBe('too-much');
+      // Tilted with the back's own `d`, which the list's rule would take for the same surface under 1°: away from the
+      // origin it is another plane at the part. (`nothing` where the tilt carries the plane clear of the part.)
+      for (const deg of [0.05, 0.1, 0.5, 0.9, 1.1, -0.5, -0.9, -1.1]) expect(['too-much', 'nothing'], `${by}, ${deg}° with the back’s d`).toContain(await answer(session, tilted(deg, 'd', by)));
+      expect(await answer(session, { n: [1, 0, 0], d: 10 }), `${by}, +X`).toBe('too-much');
+      // The cut itself holds the same line as its preview.
+      await expect(session.removeMount({ plane: { n: back.n, d: back.d + 0.1 } }, context()), `${by}`).rejects.toMatchObject({ code: 'internal', detail: { blocked: 'too-much' } });
+      await expect(session.removeMount({ plane: tilted(0.5, 'centre', by) }, context()), `${by}`).rejects.toMatchObject({ code: 'internal', detail: { blocked: 'too-much' } });
+      expect(session.state(), `${by}`).toBe(before);
+    }
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('o. a replayed session makes the find itself: it cuts at the found back, and stops at any check of the find or the cut', async () => {
+    const { session: scanned, loaded } = await holding(await plateOnSmallSlab(), paced);
+    await scanned.existing({}, context());
+    const scannedCtx = context();
+    const cleaned = await scanned.removeMount({ plane: BACK }, scannedCtx);
+    expect(cleaned.mesh.indices.length / 3).toBe(12);
+
+    // No scan was sent to this one: the preview and the cut answer as the scanned session's.
+    const replay = await replayed(loaded, paced);
+    expect(await answer(replay, BACK)).toBe('1 piece, 6.50');
+    const probe = await replayed(loaded, paced);
+    const counting = context();
+    expect(await probe.removeMount({ plane: BACK }, counting)).toEqual(cleaned);
+    // The find runs under the op's own pace: its pace points are checks of the cut.
+    expect(counting.checks()).toBeGreaterThan(scannedCtx.checks() + 30);
+    for (let k = 1; k <= counting.checks(); k++) {
+      const session = await replayed(loaded, paced);
+      const before = session.state();
+      await expect(session.removeMount({ plane: BACK }, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(session.state(), `check ${k}`).toBe(before);
+      expect(liveHandles(), `check ${k}`).toBe(0);
+      if (k % 16 === 1 || k > counting.checks() - 12) expect(await session.removeMount({ plane: BACK }, context()), `after check ${k}`).toEqual(cleaned);
+    }
+  });
+
+  it('p. the scan keeps the find: a cut after analyze.existing or analyze.recesses pays for none, a replayed session for one', async () => {
+    const mesh = await plateOnSmallSlab();
+    const { session: byExisting, loaded } = await holding(mesh, paced);
+    await byExisting.existing({}, context());
+    const { session: byRecesses } = await holding(mesh, paced);
+    expect((await byRecesses.recesses({}, context()))?.standsOn?.plane).toEqual(BACK);
+    // The first asking at the kept back reads once whether the gate answered it only by leaving the cap rule out (one
+    // pass over the part's triangles, here one pace point); after it the cut pays for nothing.
+    const asked = await checksOf(byExisting, BACK);
+    const kept = await checksOf(byExisting, BACK);
+    expect(asked).toBe(kept + 1);
+    expect(await checksOf(byExisting, BACK)).toBe(kept);
+    expect(await checksOf(byRecesses, BACK)).toBe(asked);
+    expect(await checksOf(byRecesses, BACK)).toBe(kept);
+    expect(await answer(byRecesses, BACK)).toBe('1 piece, 6.50');
+    const replay = await replayed(loaded, paced);
+    const first = await checksOf(replay, BACK);
+    expect(first).toBeGreaterThan(asked + 30);
+    // Made once: the second asking reads what the first kept.
+    expect(await checksOf(replay, BACK)).toBe(kept);
+    // A cut the cap rule does not refuse waits for no find: the slot wall (`nothing`), on a session that never scanned.
+    const idle = await replayed(loaded, paced);
+    expect(await answer(idle, { n: [0, -1, 0], d: 16.5 })).toBe('nothing');
+    expect(await checksOf(idle, { n: [0, -1, 0], d: 16.5 })).toBeLessThanOrEqual(kept);
+    expect(await checksOf(idle, BACK)).toBe(first);
+
+    // A scan that found no plate is kept too: a click the cap rule refuses on a scanned part with no slots pays for no
+    // find, by either scan; the unscanned session pays for one (s).
+    const hooks = await withOldHooks();
+    const unscanned = await holding(hooks, paced);
+    const side = await pegSide(unscanned.session);
+    const paid = await checksOf(unscanned.session, side);
+    const bare = await checksOf(unscanned.session, side);
+    expect(paid).toBeGreaterThan(bare + 30);
+    const scans: ((session: S) => Promise<unknown>)[] = [async (session) => session.existing({}, context()), async (session) => session.recesses({}, context())];
+    for (const [k, scan] of scans.entries()) {
+      const { session } = await holding(hooks, paced);
+      await scan(session);
+      expect(await checksOf(session, side), `scan ${k}`).toBe(bare);
+      expect(await answer(session, side), `scan ${k}`).toBe('too-much');
+    }
+  });
+
+  // The invariant is of the scans: each writes after its last check. On a miss the cut's own find is kept inside
+  // `cutAt`, before `build.removal`'s last check, so a cut cancelled at that check has kept it: the find is complete
+  // and of the model object itself, and the next asking reads it (o's last checks answer the same afterwards).
+  it('q. a cancelled scan keeps nothing', async () => {
+    const mesh = await plateOnSmallSlab();
+    const { session: replayLike, loaded } = await holding(mesh, paced);
+    const first = await checksOf(replayLike, BACK);
+    const scans: [string, (session: S, ctx: OpContext) => Promise<unknown>][] = [
+      ['existing', async (session, ctx) => session.existing({}, ctx)],
+      ['recesses', async (session, ctx) => session.recesses({}, ctx)],
+    ];
+    for (const [name, scan] of scans) {
+      const counting = context();
+      const whole = await replayed(loaded, paced);
+      await scan(whole, counting);
+      expect(await checksOf(whole, BACK), name).toBeLessThan(first);
+      // Stopped at its last check, the scan has answered nothing and the session has kept nothing of it: the cut
+      // makes the find itself, as on a session that was never scanned, and answers the same.
+      const session = await replayed(loaded, paced);
+      await expect(scan(session, context(counting.checks())), name).rejects.toMatchObject({ code: 'cancelled' });
+      expect(await checksOf(session, BACK), name).toBe(first);
+      expect(await answer(session, BACK), name).toBe('1 piece, 6.50');
+    }
+  });
+
+  it('r. a find that fails on a miss leaves the cap rule standing, throws nothing, and is made again at the next asking', async () => {
+    /** A pacer that throws `fail()` at its `at`-th pace point once armed; it counts from the arming. */
+    const faulty = (fail: () => Error) => {
+      let [n, at] = [0, Infinity];
+      return {
+        options: { pacer: (tick: () => Promise<void>) => async () => {
+          if (++n === at) throw fail();
+          await tick();
+        } }, // prettier-ignore
+        arm: (k: number) => void ([n, at] = [0, k]),
+        paces: () => n,
+      };
+    };
+    const hooked = await holding(await withOldHooks());
+    const side = await pegSide(hooked.session);
+    // [the part, the plane, the answer, the pace points of the one read of the found back (none where no plate is found)]
+    const rows: [name: string, model: ModelData, plane: P, then: string, read: number][] = [
+      ['plateOnSmallSlab at its back', (await holding(await plateOnSmallSlab())).loaded, BACK, '1 piece, 6.50', 1],
+      ['withOldHooks at a peg’s side face', hooked.loaded, side, 'too-much', 0],
+    ];
+    // Any failure of the find answers no, an error of the app's own or any other.
+    const fails: [kind: string, fail: () => Error, shape: object][] = [
+      ['an AppError', () => new AppError('internal', 'A fault in the find.'), { code: 'internal', message: 'A fault in the find.' }],
+      ['a plain Error', () => new Error('A fault in the find.'), { message: 'A fault in the find.' }],
+    ];
+    for (const [kind, fail, shape] of fails) {
+      for (const [part, model, plane, then, read] of rows) {
+        const name = `${part}, ${kind}`;
+        const counter = faulty(fail);
+        const whole = await replayed(model, counter.options);
+        counter.arm(Infinity);
+        expect(await answer(whole, plane), name).toBe(then);
+        const paces = counter.paces();
+        expect(paces, name).toBeGreaterThan(30);
+        // Asked again, everything is kept: the cut's own pace points.
+        counter.arm(Infinity);
+        expect(await answer(whole, plane), name).toBe(then);
+        const cutOnly = counter.paces();
+        let [swallowed, thrown, inRead] = [0, 0, 0];
+        for (let k = 1; k <= paces; k++) {
+          const fault = faulty(fail);
+          const session = await replayed(model, fault.options);
+          const before = session.state();
+          fault.arm(k);
+          const got = await answer(session, plane).catch((e: unknown) => e);
+          if (got instanceof Error) {
+            // One of the cut's own pace points: the fault is the op's, as before R1i.
+            expect(got, `${name}, pace ${k}`).toMatchObject(shape);
+            expect(got instanceof AppError, `${name}, pace ${k}`).toBe(kind === 'an AppError');
+            thrown++;
+          } else {
+            // One of the find's, or of the read of the found back: no found plate is known, so the cap rule answers.
+            expect(got, `${name}, pace ${k}`).toBe('too-much');
+            swallowed++;
+          }
+          expect(session.state(), `${name}, pace ${k}`).toBe(before);
+          expect(liveHandles(), `${name}, pace ${k}`).toBe(0);
+          // Nothing was kept of what failed: asked again, with no scan between, it is made again and answers. A fault
+          // in the find has the whole find made again; a fault in the read of the found back, the read alone.
+          fault.arm(Infinity);
+          expect(await answer(session, plane), `${name}, after pace ${k}`).toBe(then);
+          if (!(got instanceof Error)) {
+            expect([paces, cutOnly + read], `${name}, after pace ${k}`).toContain(fault.paces());
+            if (fault.paces() !== paces) inRead++;
+          }
+        }
+        expect(swallowed, name).toBeGreaterThan(30);
+        expect(thrown, name).toBeGreaterThan(0);
+        expect(swallowed + thrown, name).toBe(paces);
+        expect(inRead, name).toBe(read);
+        expect(thrown, name).toBe(cutOnly);
+      }
+    }
+  });
+
+  it('s. no scan was ever run: a hand-marked plane that is the plate’s back is cut, any other keeps the cap rule', async () => {
+    const replay = await replayed((await holding(await plateOnSmallSlab())).loaded, paced);
+    expect(await answer(replay, { n: [0, -1, 0], d: 10.1 })).toBe('too-much');
+    expect(await answer(replay, { n: [1, 0, 0], d: 10 })).toBe('too-much');
+    expect(await answer(replay, BACK)).toBe('1 piece, 6.50');
+    expect((await replay.removeMount({ plane: BACK }, context())).mesh.indices.length / 3).toBe(12);
+    // A part with hooks and no slots: the find is paid for the click on a peg's side face, finds no slots, and the cap
+    // rule answers as it always did.
+    const hooked = await holding(await withOldHooks(), paced);
+    const side = await pegSide(hooked.session);
+    const paid = await checksOf(hooked.session, side);
+    expect(await answer(hooked.session, side)).toBe('too-much');
+    expect(await checksOf(hooked.session, side)).toBeLessThan(paid - 30);
+    await expect(hooked.session.removeMount({ plane: side }, context())).rejects.toMatchObject({ code: 'internal', detail: { blocked: 'too-much' } });
+    expect(await answer(hooked.session, BACK)).toBe('4 piece, 10.60');
+  });
+
+  it('t. the find is the model’s: another part, another unit and other bodies never read it', async () => {
+    const { session } = await holding(await plateOnSmallSlab());
+    expect((await session.existing({}, context())).recess?.standsOn?.plane).toEqual(BACK);
+    expect(await answer(session, BACK)).toBe('1 piece, 6.50');
+    // The same session is given a part with no slots and the same planes: the 30 × 20 × 42 slab with a plain box
+    // 60 × 6.5 × 50 on its back. Its cap (3 000) is over its wall (1 260), and no plate was found on it.
+    const plain = join(await box(30, 20, 42), translated(await box(60, 6.5, 50), [0, -13.25, 0]));
+    await session.load(stl(plain), context());
+    expect(await answer(session, BACK)).toBe('too-much');
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+    expect(await answer(session, BACK)).toBe('too-much');
+
+    // Another unit is another model. As inches the part is 25.4 times the size and its slots are no Multiconnect
+    // slots: the old plane is a plane through the slab (over half the part past it), the scaled one has the cap over
+    // the wall and no found plate. Back in mm, with no scan, the session makes the find and cuts.
+    const unit = (await holding(await plateOnSmallSlab())).session;
+    expect((await unit.existing({}, context())).recess?.standsOn?.plane).toEqual(BACK);
+    await unit.setUnit({ unit: 'inch' }, context());
+    expect(await answer(unit, BACK)).toBe('too-much');
+    expect(await answer(unit, { n: BACK.n, d: 254 })).toBe('too-much');
+    expect((await unit.existing({}, context())).recess).toBeNull();
+    expect(await answer(unit, { n: BACK.n, d: 254 })).toBe('too-much');
+    await unit.setUnit({ unit: 'mm' }, context());
+    expect(await answer(unit, BACK)).toBe('1 piece, 6.50');
+
+    // Two bodies: the plated slab as Part and a box beside it, behind the back's plane, as Other. With Part left out
+    // nothing stands past the old plane (a lone body that does not cross it: `nothing`, not `too-much`); with Other
+    // left out, and no scan of that model, the plate comes off.
+    const plateTris = (await plateOnSmallSlab()).indices.length / 3;
+    const two = createSession();
+    const both = await two.load({ file: fileOf(objFile(join(await plateOnSmallSlab(), translated(await box(10, 10, 10), [40, 0, 0])), [{ name: 'Part', triStart: 0 }, { name: 'Other', triStart: plateTris }])), name: 'two.obj' }, context());
+    expect(both.bodies.map(({ solid, included }) => [solid, included])).toEqual([[true, true], [true, true]]);
+    expect((await two.existing({}, context())).recess?.standsOn?.plane).toEqual(BACK);
+    expect(await answer(two, BACK)).toBe('1 piece, 6.50');
+    await two.setBodies({ included: [false, true] }, context());
+    expect(await answer(two, BACK)).toBe('nothing');
+    await two.setBodies({ included: [true, false] }, context());
+    expect(await answer(two, BACK)).toBe('1 piece, 6.50');
+
+    // A body put back in after the scan: Other is a box 40 × 40 × 40 that crosses the back's plane by 6. Scanned with
+    // it left out, the plate's back is found and cut; with it put back in, and no scan, the find of that model is
+    // made for the asking and answers none (the box passes through the level), so the cap rule stands.
+    const crossing = createSession();
+    await crossing.load({ file: fileOf(objFile(join(await plateOnSmallSlab(), translated(await box(40, 40, 40), [80, 4, 0])), [{ name: 'Part', triStart: 0 }, { name: 'Other', triStart: plateTris }])), name: 'two.obj' }, context());
+    await crossing.setBodies({ included: [true, false] }, context());
+    expect((await crossing.existing({}, context())).recess?.standsOn?.plane).toEqual(BACK);
+    expect(await answer(crossing, BACK)).toBe('1 piece, 6.50');
+    await crossing.setBodies({ included: [true, true] }, context());
+    expect(await answer(crossing, BACK)).toBe('too-much');
+    expect((await crossing.existing({}, context())).recess?.standsOn).toBeNull();
+    expect(await answer(crossing, BACK)).toBe('too-much');
+
+    // The slots of a body that is left out are not read, by the scan or by the cut's own find: the plated slab as
+    // Plate, left out, and beside it as Part the slab with a plain box on its back (cap 3 000 over wall 1 260), on the
+    // same plane. Replayed with no scan, the cut at that plane keeps the cap rule.
+    const beside = translated(plain, [100, 0, 0]);
+    const out = createSession();
+    const apart = await out.load({ file: fileOf(objFile(join(await plateOnSmallSlab(), beside), [{ name: 'Plate', triStart: 0 }, { name: 'Part', triStart: plateTris }])), name: 'two.obj' }, context());
+    expect(apart.bodies.map(({ solid, included }) => [solid, included])).toEqual([[true, true], [true, true]]);
+    await out.setBodies({ included: [false, true] }, context());
+    const unscanned = await replayed(out.current() as ModelData);
+    expect(await answer(unscanned, BACK)).toBe('too-much');
+    expect(await unscanned.existing({}, context())).toEqual({ mount: null, recess: null });
+    expect(await answer(unscanned, BACK)).toBe('too-much');
+
+    // Another unit, with a back that is the same plane in both: the part moved 10 along Y, its back at d = 0. Scanned
+    // and cut in mm; as inches, with no scan, the plane is no found plate's back.
+    const zero: P = { n: [0, -1, 0], d: 0 };
+    const scaled = (await holding(translated(await plateOnSmallSlab(), [0, 10, 0]))).session;
+    const at = (await scaled.existing({}, context())).recess?.standsOn?.plane as P;
+    expect(at.n).toEqual([0, -1, 0]);
+    expect(at.d).toBeCloseTo(0, 6);
+    expect(await answer(scaled, zero)).toBe('1 piece, 6.50');
+    await scaled.setUnit({ unit: 'inch' }, context());
+    expect(await answer(scaled, zero)).toBe('too-much');
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('u. Put them back, and plates on opposite faces', async () => {
+    const { session, loaded } = await holding(await plateOnSmallSlab());
+    const back = (await session.existing({}, context())).recess?.standsOn?.plane as P;
+    const cleaned = await session.removeMount({ plane: back }, context());
+    // "Put them back" loads the model the page kept from before the cut (§8.4), and the page does not scan again.
+    await session.load({ model: loaded }, context());
+    expect(await answer(session, back)).toBe('1 piece, 6.50');
+    expect(await session.removeMount({ plane: back }, context())).toEqual(cleaned);
+
+    // A second plate on the opposite face: the first comes off, the scan then answers the second, and it comes off.
+    const twice = await holding(await plated(await plateOnSmallSlab(), { systemId: 'multiboard', plane: { n: [0, 1, 0], d: 10 }, upM: [0, 0, 1], slots: 1 }));
+    const seen: P[] = [];
+    for (let round = 0; round < 3; round++) {
+      const plane = (await twice.session.existing({}, context())).recess?.standsOn?.plane;
+      if (!plane) break;
+      seen.push(plane);
+      expect(await answer(twice.session, plane), `round ${round}`).toBe('1 piece, 6.50');
+      await twice.session.removeMount({ plane }, context());
+    }
+    expect(seen.map(({ n, d }) => [n[1], d]).sort()).toEqual([[-1, 10], [1, 10]]);
+    expect(twice.session.current()?.mesh.indices.length).toBe(3 * 12);
+    expect(twice.session.current()?.volume).toBeCloseTo(25200, 2);
+    expect(await twice.session.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('v. sure hooks and a capped plate on one part: the hooks lead, and the plate’s back is still the found back', async () => {
+    // `withOldHooks` and, 100 beside it and 5 forward, `plateOnSmallSlab` turned half round: its plate faces +Y.
+    const mesh = join(await withOldHooks(), translated(posed(await plateOnSmallSlab(), [[-1, 0, 0], [0, -1, 0], [0, 0, 1]], [0, 0, 0]), [100, 5, 0]));
+    const { session } = await holding(mesh);
+    const found = await session.existing({}, context());
+    expect(found.mount?.tier).toBe('sure');
+    expect(leadOf(found.mount, found.recess)).toMatchObject({ kind: 'mount', tier: 'sure' });
+    const back = found.recess?.standsOn?.plane as P;
+    expect(back).toEqual({ n: [0, 1, 0], d: 15 });
+    expect(await answer(session, back)).toBe('1 piece, 6.50');
+    expect(await answer(session, { n: [0, -1, 0], d: 10 })).toBe('4 piece, 10.60');
+    expect(await answer(session, await pegSide(session))).toBe('too-much');
+    expect(await answer(session, { n: [0, 1, 0], d: 15.1 })).toBe('too-much');
+  });
+
+  // The cap rule is left out only at a back the gate answered by leaving it out. A back the cap rule lets through
+  // (skadify's own plate on a slab: the wall is larger than the cap) is cut as before R1i, and a plane beside it keeps
+  // the cap rule as before R1i too: 0.04 deeper no wall lies in the plane, so the cap is over it.
+  it('w. beside a found back that the cap rule lets through, the cap rule stands', async () => {
+    const backer = await withMulticonnectBacker('multiboard', 'slab');
+    const { session, loaded } = await holding(backer, paced);
+    const back = (await session.existing({}, context())).recess?.standsOn?.plane as P;
+    expect(back).toEqual(BACK);
+    const sessions: [string, S][] = [['scanned', session], ['replayed', await replayed(loaded, paced)]];
+    for (const [name, each] of sessions) {
+      expect(await answer(each, back), name).toBe('1 piece, 6.50');
+      // In front of the back the slab's face is still the wall of the cut (within 2 · WALL_DIST under the plane).
+      expect(await answer(each, { n: back.n, d: back.d + 0.04 }), name).toBe('1 piece, 6.46');
+      expect(await answer(each, { n: back.n, d: back.d + 0.06 }), name).toBe('1 piece, 6.44');
+      for (const off of [-0.02, -0.04, -0.06]) expect(await answer(each, { n: back.n, d: back.d + off }), `${name}, d ${off}`).toBe('too-much');
+      await expect(each.removeMount({ plane: { n: back.n, d: back.d - 0.04 } }, context()), name).rejects.toMatchObject({ code: 'internal', detail: { blocked: 'too-much' } });
+    }
+    // Whether the gate left the cap rule out is read once, at the first asking beside the back, and kept.
+    const fresh = await replayed(loaded, paced);
+    await fresh.existing({}, context());
+    const beside: P = { n: back.n, d: back.d - 0.04 };
+    const first = await checksOf(fresh, beside);
+    expect(await checksOf(fresh, beside)).toBe(first - 1);
+    expect(await checksOf(fresh, beside)).toBe(first - 1);
+    expect(liveHandles()).toBe(0);
+  });
+
+  // What the session keeps of a find is its own copy: nothing done to an answer in the same process changes what the
+  // cut trusts.
+  it('x. the kept back is a copy of the answer’s plane', async () => {
+    const scans: ((session: S) => Promise<{ n: Vec3; d: number } | undefined>)[] = [
+      async (session) => (await session.existing({}, context())).recess?.standsOn?.plane,
+      async (session) => (await session.recesses({}, context()))?.standsOn?.plane,
+    ];
+    for (const [k, scan] of scans.entries()) {
+      const { session } = await holding(await plateOnSmallSlab());
+      const plane = await scan(session);
+      expect(plane, `scan ${k}`).toEqual(BACK);
+      if (!plane) continue;
+      plane.d = 5;
+      plane.n[1] = 1;
+      expect(await answer(session, BACK), `scan ${k}`).toBe('1 piece, 6.50');
+      expect(await answer(session, { n: [0, -1, 0], d: 5 }), `scan ${k}`).toBe('too-much');
+    }
   });
 });

@@ -5,6 +5,7 @@ import { backFaces, cutPlaneOf, planeAt, preferCut, type BackBasis } from '../an
 import { detectMounts } from '../analysis/detectMount';
 import { detectExisting } from '../analysis/existing';
 import { detectRecesses, type SlotTemplate } from '../analysis/recess';
+import { cutRead, sameBack } from '../analysis/standsOn';
 import { surfaceAt, surfaceCache, surfaces, type SurfaceCache } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
 import { seating, type SeatKept } from '../analysis/seat';
@@ -38,7 +39,7 @@ import { suggest, type SearchInput } from '../placement/search';
 import { spreadCheck } from '../build/spreadCheck';
 import { namedForSpacing, spacingOf, spacingSuffix } from '../systems/spacing';
 import { checkInput, checkPlacement } from '../placement/check';
-import { AppError, type BackResult, type FrameRef, type GeomOps } from '../rpc/protocol';
+import { AppError, type BackResult, type FoundRecess, type FrameRef, type GeomOps } from '../rpc/protocol';
 import type { BuildRequest } from '../build/apply';
 import { systemOf } from '../systems/registry';
 import { MULTICONNECT_PITCHES, SLOT_HALF, SLOT_PARAMS } from '../systems/multiconnect';
@@ -221,6 +222,46 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     let cache = surfaceCaches.get(model);
     if (!cache) surfaceCaches.set(model, (cache = surfaceCache()));
     return cache;
+  };
+  // §8.3 rule 5: the back of the plate the slots of a model were found on (`standsOn`'s plane, §8.1; a copy, so that
+  // nothing done to an answer changes it), or null when the find answered none: what this session's own find said, by
+  // the model object, as the fits above. The cut asks it, so that no word of the page is taken for it; where the model
+  // was never scanned here (a replay into a new worker, or a scan that did not finish), the find is made once for the
+  // asking. A cancelled scan keeps nothing. `waived` is whether the gate answered that back only by leaving the cap
+  // rule out (`cutRead`: capped there, and nothing of the part passes through): read once, at the first asking that
+  // needs it. A back the cap rule lets through keeps the cap rule beside it, as before R1i.
+  const plateBacks = new WeakMap<ModelData, { plane: Plane; waived?: boolean } | null>();
+  const backOf = (found: FoundRecess | null): { plane: Plane } | null => {
+    const plane = found?.standsOn?.plane;
+    return plane ? { plane: { n: [plane.n[0], plane.n[1], plane.n[2]], d: plane.d } } : null;
+  };
+  const slotsOf = async (model: ModelData, pace: Pace): Promise<FoundRecess | null> => {
+    const tolerance = SLOT_PARAMS[0];
+    if (!tolerance) throw new AppError('internal', 'The Multiconnect slot has no tolerance.');
+    const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
+    return detectRecesses(model.mesh, includedTris(model.bodies), template, pace, { cut: { volume: model.volume, bodies: model.bodies } });
+  };
+  /** Whether the cap rule is left out at `plane`: it is the back of the plate this model's slots were found on, and
+   *  the gate answered that back only by leaving the cap rule out. A find or a read that fails answers no, and nothing
+   *  is kept of it: the cap rule then stands, as for a model with no slots, and the next asking tries again. Only a
+   *  cancel passes through. */
+  const atPlateBack = async (model: ModelData, plane: Plane, pace: Pace): Promise<boolean> => {
+    try {
+      let back = plateBacks.get(model);
+      if (back === undefined) {
+        back = backOf(await slotsOf(model, pace));
+        plateBacks.set(model, back);
+      }
+      if (back === null || !sameBack(back.plane, plane, model.bbox)) return false;
+      if (back.waived === undefined) {
+        const read = await cutRead(model.mesh, back.plane, { volume: model.volume, bodies: model.bodies }, pace);
+        back.waived = read.blocked === null && read.capped && !read.through;
+      }
+      return back.waived;
+    } catch (e) {
+      if (e instanceof AppError && e.code === 'cancelled') throw e;
+      return false;
+    }
   };
   const bvhOf = async (model: ModelData, pace: Pace): Promise<Bvh> => {
     if (bvh?.model !== model) bvh = { model, bvh: await buildBvh(model.mesh, pace, includedTris(model.bodies)) };
@@ -531,13 +572,11 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     // so it can be stopped softly. Changes nothing.
     recesses: async (_args, ctx) => {
       if (!state) throw noModel();
-      const { mesh, bodies } = state.model;
-      const tolerance = SLOT_PARAMS[0];
-      if (!tolerance) throw new AppError('internal', 'The Multiconnect slot has no tolerance.');
+      const { model } = state;
       ctx.progress('detect', null);
-      const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
-      const found = await detectRecesses(mesh, includedTris(bodies), template, paceOf(tickOf(ctx)), { cut: { volume: state.model.volume, bodies } });
+      const found = await slotsOf(model, paceOf(tickOf(ctx)));
       ctx.check();
+      plateBacks.set(model, backOf(found));
       return found;
     },
 
@@ -561,17 +600,22 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         await tick();
       });
       const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
-      const found = await detectExisting(mesh, includedTris(bodies), lattice, template, pace, (to) => void (frac = to), { volume: state.model.volume, bodies }, fitsOf(state.model));
+      const { model } = state;
+      const found = await detectExisting(mesh, includedTris(bodies), lattice, template, pace, (to) => void (frac = to), { volume: model.volume, bodies }, fitsOf(model));
       ctx.check();
+      // The recess find's back, whichever find leads on the page (§8.3 rule 5).
+      plateBacks.set(model, backOf(found.recess));
       return found;
     },
 
     // What a cut at `plane` would take off, or why it is refused (§8.3). Changes nothing: the cut is a pure function of
-    // the model and the plane, and session.removeMount runs it again.
+    // the model and the plane, and session.removeMount runs it again, with the same asking of the found plate's back.
     removal: async ({ plane }, ctx) => {
       if (!state) throw noModel();
       cutPlane(plane);
-      const cut = await cutAt(await manifold(), state.model, plane, paceOf(tickOf(ctx)), (stage) => ctx.progress(stage, null));
+      const { model } = state;
+      const pace = paceOf(tickOf(ctx));
+      const cut = await cutAt(await manifold(), model, plane, pace, (stage) => ctx.progress(stage, null), () => atPlateBack(model, plane, pace));
       ctx.check();
       if (cut.blocked) return { plane, removed: null, pieces: 0, depth: cut.depth, blocked: cut.blocked };
       return { plane, removed: cut.removed, pieces: cut.pieces, depth: cut.depth, blocked: null };
@@ -590,7 +634,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       cutPlane(plane);
       const tick = tickOf(ctx);
       const pace = paceOf(tick);
-      const cut = await cutAt(await manifold(), model, plane, pace, (stage) => ctx.progress(stage, null));
+      const cut = await cutAt(await manifold(), model, plane, pace, (stage) => ctx.progress(stage, null), () => atPlateBack(model, plane, pace));
       // Main previews every plane it sends (build.removal), so a refusal here is the caller's error; gaps keep their code.
       if (cut.blocked === 'not-solid') throw new AppError('not-solid', 'This part has gaps in its surface, so nothing can be cut from it.');
       if (cut.blocked) throw new AppError('internal', `A cut that is refused (${cut.blocked}) cannot be applied.`, { detail: { blocked: cut.blocked } });

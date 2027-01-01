@@ -171,10 +171,12 @@ export interface FoundRecess {
   others: number;
   /** The surface behind `surface`, as analyze.surfaceAt fits it, at which the existing cut (build.removal) would take
    *  off what stands in front of it, the slotted wall with it: the nearest flat level more than a slot's depth behind,
-   *  kept only when none of the cut's rules that can be read of the raw mesh refuses there (§8.1). Null when there is
-   *  no such level or the cut would refuse. It does not say the slots are in a plate added to the part: a thick
-   *  section of the part itself in front of a larger face answers one too. `surface.plane.d − standsOn.plane.d` is
-   *  how thick what comes off is at the slots; `standsOn.depth` is how far anything stands out of it. */
+   *  kept only where the cut takes it: none of the cut's rules that can be read of the raw mesh refuses there, its cap
+   *  rule not counted where what stands in front stands wholly on the level (the back of a found plate, where the cut
+   *  does not ask it; §8.3 rule 5). Null when there is no such level or the cut would refuse (§8.1). It does not say
+   *  the slots are in a plate added to the part: a thick section of the part itself in front of a larger face answers
+   *  one too. `surface.plane.d − standsOn.plane.d` is how thick what comes off is at the slots; `standsOn.depth` is
+   *  how far anything stands out of it. */
   standsOn: MarkedSurface | null;
 }
 

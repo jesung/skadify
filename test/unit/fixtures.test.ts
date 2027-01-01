@@ -107,6 +107,7 @@ import {
   plateOnSmallSlab,
   plateOnThinBin,
   plateUnderPost,
+  slottedBinWall,
   steppedSlots,
   withMulticonnectBacker,
   withMulticonnectSlots,
@@ -182,10 +183,13 @@ describe('test fixtures (DESIGN §11.1)', () => {
 
   // skadify's own slotted plate on a generated slab, for the browser tests, by the same rule (§8.1, §8.4): on the slab
   // the plate's back is a surface of the marking card's list; on the narrow slab it is not, and the card's extra chip
-  // names it.
+  // names it. On the small slab the back is smaller than the plate's footprint (R1i); `slottedBinWall` is slots in a
+  // part's own wall with a ledge behind them, which is not asked about.
   it.each([
     ['withMulticonnectBacker.stl', () => withMulticonnectBacker('multiboard', 'slab'), 844, 128768.64, { min: [-50, -16.5, -30], max: [50, 10, 30] }],
     ['plateOnNarrowSlab.stl', plateOnNarrowSlab, 844, 64939.36, { min: [-25, -16.5, -30], max: [25, 10, 30] }],
+    ['plateOnSmallSlab.stl', plateOnSmallSlab, 436, 27858.96, { min: [-15, -16.5, -21], max: [15, 10, 21] }],
+    ['slottedBinWall.stl', slottedBinWall, 452, 64128.02, { min: [-40, -4, -30], max: [40, 54, 30] }],
     ['withSkadisHookAndTab.stl', () => withSkadisHookAndTab(0.1, 0.4), 440, 36420.46, { min: [-15, -19.8, -30], max: [15, 10, 30] }],
   ])('static/%s is its function’s part written out', async (name, make, triangles, volume, bounds) => {
     const path = fileURLToPath(new URL(`../fixtures/static/${name}`, import.meta.url));
@@ -366,6 +370,7 @@ describe('test fixtures (DESIGN §11.1)', () => {
     ['plateUnderPost [own]', plateUnderPost, 444, { min: [-50, -20, -30], max: [50, 10, 30] }, 3, 143455.77],
     ['steppedSlots(12) [own]', () => steppedSlots(12), 844, { min: [-60, -6, -45], max: [60, 15, 45] }, 1, 136111.53],
     ['steppedSlots(30) [own]', () => steppedSlots(30), 844, { min: [-60, -15, -45], max: [60, 24, 45] }, 1, 190111.53],
+    ['slottedBinWall [own]', slottedBinWall, 452, { min: [-40, -4, -30], max: [40, 54, 30] }, 1, 64128.02],
     ['hooksBesidePlate [own]', hooksBesidePlate, 920, { min: [-50, -20.6, -30], max: [200, 10, 30] }, 2, 250306.88],
     ['hooksAcrossPlate [own]', hooksAcrossPlate, 920, { min: [-50, -20.6, -30], max: [200, 16.5, 30] }, 2, 250306.88],
     // The parts with hooks by themselves (§8.1 step 7b): one own hook on the 30-wide box, with its tab, an own top row
