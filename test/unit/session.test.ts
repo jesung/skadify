@@ -905,24 +905,43 @@ describe('workers/session: the removal ops (§8.3)', () => {
   });
 
   it('the removal ops stop at any of their checks', async () => {
-    const { session } = await hooked(paced);
-    const before = session.state();
-    const ops: [string, (ctx: OpContext) => Promise<unknown>][] = [
-      ['surfaces', async (ctx) => session.surfaces({}, ctx)],
-      ['surfaceAt', async (ctx) => session.surfaceAt({ tri: 0 }, ctx)],
-      ['removal', async (ctx) => session.removal({ plane: BACK }, ctx)],
+    type S = ReturnType<typeof createSession>;
+    const ops: [string, (session: S, ctx: OpContext) => Promise<unknown>][] = [
+      ['surfaces', async (session, ctx) => session.surfaces({}, ctx)],
+      ['surfaceAt', async (session, ctx) => session.surfaceAt({ tri: 0 }, ctx)],
+      ['removal', async (session, ctx) => session.removal({ plane: BACK }, ctx)],
     ];
     for (const [name, op] of ops) {
+      // The checks of the op as it is first asked: asked again, the session reads what it kept (R1e1), with fewer.
       const counting = context();
-      const answer = await op(counting);
+      const answer = await op((await hooked(paced)).session, counting);
       expect(counting.checks(), name).toBeGreaterThan(2);
       for (let k = 1; k <= counting.checks(); k++) {
-        await expect(op(context(k)), `${name}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+        // A session of its own for each check, so every one of them is met; stopped there, it answers as one never stopped.
+        const { session } = await hooked(paced);
+        const before = session.state();
+        await expect(op(session, context(k)), `${name}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
         expect(liveHandles(), `${name}, check ${k}`).toBe(0);
+        expect(await op(session, context()), `${name}, after check ${k}`).toEqual(answer);
+        expect(session.state(), `${name}, check ${k}`).toBe(before);
       }
-      expect(await op(context()), name).toEqual(answer);
+      // The same op on a session that answered it once: it reads what the session kept, and stops at each check it still has.
+      const warm = context();
+      const { session: once } = await hooked(paced);
+      await op(once, context());
+      await op(once, warm);
+      expect(warm.checks(), `${name}, warm`).toBeGreaterThan(0);
+      expect(warm.checks(), `${name}, warm`).toBeLessThanOrEqual(counting.checks());
+      for (let k = 1; k <= warm.checks(); k++) {
+        const { session } = await hooked(paced);
+        await op(session, context());
+        const before = session.state();
+        await expect(op(session, context(k)), `${name}, warm, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+        expect(liveHandles(), `${name}, warm, check ${k}`).toBe(0);
+        expect(await op(session, context()), `${name}, warm, after check ${k}`).toEqual(answer);
+        expect(session.state(), `${name}, warm, check ${k}`).toBe(before);
+      }
     }
-    expect(session.state()).toBe(before);
   });
 
   it('12. removeMount replaces the model', async () => {
@@ -1522,9 +1541,13 @@ describe('workers/session: analyze.existing (§8.1)', () => {
       ['a hook alone', await withSkadisHook(), true, false],
     ];
     for (const [name, mesh, mount, recess] of parts) {
-      const session = createSession({ pacer: (tick) => tick });
-      await session.load({ file: fileOf(binaryStl(mesh)), name: `${name}.stl` }, context());
-      await session.setFrame({ plane: { n: [0, 0, 1], d: 30 }, upM: [0, 1, 0], pad: null }, context());
+      const framed = async (): Promise<ReturnType<typeof createSession>> => {
+        const made = createSession({ pacer: (tick) => tick });
+        await made.load({ file: fileOf(binaryStl(mesh)), name: `${name}.stl` }, context());
+        await made.setFrame({ plane: { n: [0, 0, 1], d: 30 }, upM: [0, 1, 0], pad: null }, context());
+        return made;
+      };
+      const session = await framed();
       const before = session.state();
       const counting = context();
       const found = await session.existing({}, counting);
@@ -1544,9 +1567,34 @@ describe('workers/session: analyze.existing (§8.1)', () => {
 
       // Every pace point is a check here: the op stops at each of them, as the other reading ops do, and holds no handle.
       expect(counting.checks(), name).toBeGreaterThan(10);
+      // A session of its own for each check: asked again, a session reads the fits it kept (R1e1), with fewer checks.
       for (let k = 1; k <= counting.checks(); k++) {
-        await expect(session.existing({}, context(k)), `${name}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+        const fresh = await framed();
+        const kept = fresh.state();
+        await expect(fresh.existing({}, context(k)), `${name}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
         expect(liveHandles(), `${name}, check ${k}`).toBe(0);
+        expect(fresh.state(), `${name}, check ${k}`).toBe(kept);
+        expect(await fresh.existing({}, context()), `${name}, after check ${k}`).toEqual(found);
+        expect(fresh.state(), `${name}, after check ${k}`).toBe(kept);
+      }
+      // The scan asked again reads the fits the session kept: it stops at each check it still has, and at each check of
+      // the list asked after it, which reads the scan's basis and levels.
+      const warm = context();
+      await session.existing({}, warm);
+      expect(warm.checks(), `${name}, warm`).toBeGreaterThan(0);
+      const listed = context();
+      const list = await (await framed().then(async (s) => (await s.existing({}, context()), s))).surfaces({}, listed);
+      for (const [what, checks] of [['scan', warm.checks()], ['list', listed.checks()]] as const) {
+        for (let k = 1; k <= checks; k++) {
+          const again = await framed();
+          await again.existing({}, context());
+          const held = again.state();
+          const op = async (ctx: OpContext): Promise<unknown> => (what === 'scan' ? again.existing({}, ctx) : again.surfaces({}, ctx));
+          await expect(op(context(k)), `${name}, warm ${what}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+          expect(liveHandles(), `${name}, warm ${what}, check ${k}`).toBe(0);
+          expect(await op(context()), `${name}, warm ${what}, after check ${k}`).toEqual(what === 'scan' ? found : list);
+          expect(again.state(), `${name}, warm ${what}, check ${k}`).toBe(held);
+        }
       }
       expect(await session.existing({}, context()), name).toEqual(found);
       // None of it changed the session: the same state object, its mount kept.

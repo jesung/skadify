@@ -5,7 +5,7 @@ import { backFaces, cutPlaneOf, planeAt, preferCut, type BackBasis } from '../an
 import { detectMounts } from '../analysis/detectMount';
 import { detectExisting } from '../analysis/existing';
 import { detectRecesses, type SlotTemplate } from '../analysis/recess';
-import { surfaceAt, surfaces } from '../analysis/surface';
+import { surfaceAt, surfaceCache, surfaces, type SurfaceCache } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
 import { seating, type SeatKept } from '../analysis/seat';
 import { buildBvh, rayFirstHit, type Bvh } from '../geom/bvh';
@@ -206,13 +206,22 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     built = { mount, key, ...result, ...(spread ? { summary: { ...result.summary, spread } } : {}) };
     return built;
   };
-  // Kept per model object, so every load, setUnit and setBodies (each a new model) drops them; not part of the state,
-  // so a replay needs nothing. The BVH is over the included triangles (§6.4); the basis is analyze.back's (planeAt);
-  // the seat is its opening analysis (§6.6), which analyze.up reads: the cavity, the openings and, per row, the
-  // opening that row keeps up.
+  // Kept per model object, so every load, setUnit, setBodies and removal (each a new model) drops them; not part of
+  // the state, so a replay needs nothing. An op that changes the model must make a new model object: all four read by
+  // it. The BVH is over the included triangles (§6.4); the basis is analyze.back's (planeAt); the seat is its opening
+  // analysis (§6.6), which analyze.up reads: the cavity, the openings and, per row, the opening that row keeps up.
   let bvh: { model: ModelData; bvh: Bvh } | null = null;
   let basis: { model: ModelData; basis: BackBasis } | null = null;
   let seat: { model: ModelData; kept: SeatKept | null; rows: { plane: Plane; opening: Vec3 }[] } | null = null;
+  // §8.3's fits of a model, worked out once (analysis/surface.ts's cache): by the model object, as the three above,
+  // dropped where the model is replaced (33 bytes a triangle would else ride on the old model through the next
+  // analysis), and weakly, so that nothing is held for a model the session has let go of.
+  const surfaceCaches = new WeakMap<ModelData, SurfaceCache>();
+  const fitsOf = (model: ModelData): SurfaceCache => {
+    let cache = surfaceCaches.get(model);
+    if (!cache) surfaceCaches.set(model, (cache = surfaceCache()));
+    return cache;
+  };
   const bvhOf = async (model: ModelData, pace: Pace): Promise<Bvh> => {
     if (bvh?.model !== model) bvh = { model, bvh: await buildBvh(model.mesh, pace, includedTris(model.bodies)) };
     return bvh.bvh;
@@ -253,6 +262,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         const { model } = args;
         const props: BodyProps[] = [];
         for (const body of model.bodies) props.push(await bodyProps(model.mesh, body, NO_PACE));
+        if (state) surfaceCaches.delete(state.model);
         state = loadedState(model, props);
         return model;
       }
@@ -263,6 +273,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       // The model is complete before this check and assigned in one step after it, so a
       // cancelled load leaves the session as it was.
       ctx.check();
+      if (state) surfaceCaches.delete(state.model);
       state = loadedState(model, props);
       return model;
     },
@@ -293,6 +304,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         ...(model.removed && baseCutD !== null ? { removed: { ...model.removed, plane: { n: model.removed.plane.n, d: baseCutD * r } } } : {}),
       };
       ctx.check();
+      surfaceCaches.delete(model);
       state = { ...before, model: next, bodyProps: props, mount: null };
       return next;
     },
@@ -310,6 +322,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const bodies = model.bodies.map((body, i) => ({ ...body, included: included[i] === true }));
       const patch = { bodies, ...combine(bodies, before.bodyProps, diagOf(model.bbox)) };
       ctx.check();
+      surfaceCaches.delete(model);
       state = { ...before, model: { ...model, ...patch }, mount: null };
       return patch;
     },
@@ -472,9 +485,10 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     // The card's list (§8.3): the flat surfaces of the included bodies with something sticking out. Changes nothing.
     surfaces: async (_args, ctx) => {
       if (!state) throw noModel();
-      const { mesh, bodies } = state.model;
+      const { model } = state;
+      const { mesh, bodies } = model;
       ctx.progress('detect', null);
-      const found = await surfaces(mesh, includedTris(bodies), paceOf(tickOf(ctx)));
+      const found = await surfaces(mesh, includedTris(bodies), paceOf(tickOf(ctx)), fitsOf(model));
       ctx.check();
       return found;
     },
@@ -482,10 +496,11 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     // The flat surface a picked triangle of an included body lies on (§8.3); null is main's "not flat". Changes nothing.
     surfaceAt: async ({ tri }, ctx) => {
       if (!state) throw noModel();
-      const { mesh, bodies } = state.model;
+      const { model } = state;
+      const { mesh, bodies } = model;
       includedTri(bodies, tri);
       ctx.progress('detect', null);
-      const found = await surfaceAt(mesh, includedTris(bodies), tri, paceOf(tickOf(ctx)));
+      const found = await surfaceAt(mesh, includedTris(bodies), tri, paceOf(tickOf(ctx)), fitsOf(model));
       ctx.check();
       return found;
     },
@@ -527,8 +542,9 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     },
 
     // Both of those finds from one pass over the part (§8.1): what `mounts` answers and what `recesses` answers, with
-    // the lattice and the template they take. Nothing is kept after it answers. Paced, with no manifold call, so it
-    // can be stopped softly. Changes nothing.
+    // the lattice and the template they take. Its walls are fitted through the model's cache of fits (§8.3), which
+    // keeps them and the levels for the card's list and clicks; not state. Paced, with no manifold call, so it can be
+    // stopped softly. Changes nothing.
     existing: async (_args, ctx) => {
       if (!state) throw noModel();
       const { mesh, bodies } = state.model;
@@ -545,7 +561,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         await tick();
       });
       const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
-      const found = await detectExisting(mesh, includedTris(bodies), lattice, template, pace, (to) => void (frac = to), { volume: state.model.volume, bodies });
+      const found = await detectExisting(mesh, includedTris(bodies), lattice, template, pace, (to) => void (frac = to), { volume: state.model.volume, bodies }, fitsOf(state.model));
       ctx.check();
       return found;
     },
@@ -592,6 +608,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const removed = { bodies: [...new Set([...cutBefore, ...cut.cut])].sort((a, b) => a - b), plane: { n: [plane.n[0], plane.n[1], plane.n[2]] as Vec3, d: plane.d }, ...(lips ? { down: lips } : {}) };
       const next: ModelData = { ...model, mesh, bodies, bbox, volume, comM, proxy, removed };
       ctx.check();
+      surfaceCaches.delete(model);
       state = loadedState(next, props);
       return next;
     },

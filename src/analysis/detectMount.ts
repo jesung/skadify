@@ -823,7 +823,8 @@ export async function detectMounts(
   // triangles three times and of its vertices once (the normals and the vertex stars), of the mesh's triangles once
   // more (the edge neighbours), and of the included triangles twice (the wall). Its walk over the wall and its pass
   // over the wall's own triangles are as long as the wall is large: what they add is held at the bound. A pace point
-  // has work after it, so the last share is never whole.
+  // has work after it, so the last share is never whole. Where the session's cache of fits (§8.3) already holds the
+  // basis, the fit's first pace points are the wall's: the fraction is held lower until the answer.
   const per = (length: number): number => Math.ceil(length / PACE_EVERY);
   const [all, points, own] = [per(mesh.indices.length / 3), per(mesh.positions.length / 3), per(tris.length)];
   const surfacePace = !progress
@@ -832,9 +833,9 @@ export async function detectMounts(
         const [stars, neighbours, wall] = [Math.min(calls, 3 * all + points), Math.min(Math.max(calls - 3 * all - points, 0), all), Math.min(Math.max(calls - 4 * all - points, 0), 2 * own - 1)];
         progress(scanned + SCAN_SHARE.fit + (SCAN_SHARE.stars * stars) / (3 * all + points) + (SCAN_SHARE.neighbours * neighbours) / all + (SCAN_SHARE.wall * wall) / (2 * own));
       });
-  let surface = await surfaceAt(mesh, tris, best.wall.tri, surfacePace);
+  let surface = await surfaceAt(mesh, tris, best.wall.tri, surfacePace, basis?.fits);
   // The second fit's pace points are past the first's: the fraction is held at its bound.
-  if (!surface && behind) [best, surface] = [behind, await surfaceAt(mesh, tris, behind.wall.tri, surfacePace)];
+  if (!surface && behind) [best, surface] = [behind, await surfaceAt(mesh, tris, behind.wall.tri, surfacePace, basis?.fits)];
   if (!surface) return null;
   const { wall, lips, ...rest } = best;
   // The lips' way in M: out of the wall's plane coordinates, and into the plane the answer carries.

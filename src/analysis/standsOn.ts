@@ -8,7 +8,7 @@ import { BEHIND_DIST, FLAT_EPS, HULL_CONTACT_DIST, MAX_REMOVED_FRACTION, MIN_WAL
 import type { TriData } from '../geom/triData';
 import type { Body, MarkedSurface, Plane, TriMesh } from '../geom/types';
 import type { RemovalBlock } from '../rpc/protocol';
-import { surfaceAt } from './surface';
+import { surfaceAt, type SurfaceCache } from './surface';
 
 type Soup = Pick<TriMesh, 'positions' | 'indices' | 'bodyOfTri'>;
 
@@ -133,9 +133,9 @@ export async function cutRefusal(mesh: Soup, plane: Plane, cut: CutBasis, pace: 
 }
 
 /** The surface behind `wall` a cut at which is not refused by `cutRefusal`, as `surfaceAt` fits it; else null. */
-export async function plateBack(mesh: Soup, tris: Uint32Array, N: TriData, wall: Plane, behind: number, cut: CutBasis, pace: Pace): Promise<MarkedSurface | null> {
+export async function plateBack(mesh: Soup, tris: Uint32Array, N: TriData, wall: Plane, behind: number, cut: CutBasis, pace: Pace, fits?: SurfaceCache): Promise<MarkedSurface | null> {
   const seed = await levelBehind(mesh, tris, N, wall, behind, pace);
   if (seed === null) return null;
-  const surface = await surfaceAt(mesh, tris, seed, pace);
+  const surface = await surfaceAt(mesh, tris, seed, pace, fits);
   return surface && (await cutRefusal(mesh, surface.plane, cut, pace)) === null ? surface : null;
 }

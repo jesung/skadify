@@ -2,7 +2,8 @@
 // cut on its plane shaves none of it, and the card's list of walls with something sticking out of them. Pure and
 // paced, no manifold-3d. Not detection: what runs unasked is analysis/detectMount.ts (§8.1; asked for the part the
 // seat card shows by app/foundMount.ts), which shares the list's binning (`wallLevels`) and fits what it finds with
-// `surfaceAt`. Every answer is previewed before a cut.
+// `surfaceAt`. Every answer is previewed before a cut. What the fits are made from can be kept for one model
+// (`SurfaceCache`): one cache belongs to one mesh and one set of included triangles, and changes no answer.
 import { adjacency } from '../geom/adjacency';
 import { triNormal } from '../geom/contact';
 import { PACE_EVERY, type Pace } from '../geom/pace';
@@ -39,6 +40,49 @@ async function basisOf(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<Basis
   const included = new Uint8Array(mesh.indices.length / 3);
   for (let k = 0; k < tris.length; k++) included[tris[k] ?? 0] = 1;
   return { mesh, tris, data, neighbors, included };
+}
+
+/**
+ * What a session keeps of one model object for §8.3's fits, so that they are worked out once: the basis, the list's
+ * levels, each fit by its seed triangle, and the list. Every entry is a pure function of the mesh and the included
+ * triangles the cache was first read with, so an answer is the same with it and without; a model that changes is a new
+ * object and gets a new cache (workers/session.ts). At most 33 bytes per triangle of the mesh (the normals and areas
+ * 16, the edge neighbours 12, the included flags 1, the included triangles' ids 4), held while the model is.
+ */
+export interface SurfaceCache {
+  /** The mesh and the number of included triangles the cache was first read with: it answers for no other. */
+  of: { mesh: Soup; count: number } | null;
+  /** Built by the first fit asked for. */
+  basis: Basis | null;
+  /** `wallLevels`' rows and total, as the list reads them; set by the list or by analysis/existing.ts, whichever is first. */
+  levels: Pick<WallLevels, 'levels' | 'total'> | null;
+  /** `fit`'s answer by seed triangle. */
+  fits: Map<number, MarkedSurface | null>;
+  /** `surfaces`' answer. */
+  list: MarkedSurface[] | null;
+}
+
+export const surfaceCache = (): SurfaceCache => ({ of: null, basis: null, levels: null, fits: new Map(), list: null });
+
+/** `cache`, for `mesh` and `tris`: a cache read with another mesh or another count of included triangles is a bug. */
+export function cacheFor(cache: SurfaceCache, mesh: Soup, tris: Uint32Array): SurfaceCache {
+  cache.of ??= { mesh, count: tris.length };
+  if (cache.of.mesh !== mesh || cache.of.count !== tris.length) throw new Error('A surface cache was read with another model.');
+  return cache;
+}
+
+/** An answer of its own: what is handed out is never the object the cache keeps. */
+const copyOf = ({ plane: { n, d }, area, depth }: MarkedSurface): MarkedSurface => ({ plane: { n: [n[0], n[1], n[2]], d }, area, depth });
+
+/** `fit` from `seed` on the basis of `mesh` and `tris`, through `cache`: the basis is built once and a seed fitted once. */
+async function fitted(cache: SurfaceCache, mesh: Soup, tris: Uint32Array, seed: number, pace: Pace): Promise<MarkedSurface | null> {
+  let found = cacheFor(cache, mesh, tris).fits.get(seed);
+  if (found === undefined) {
+    cache.basis ??= await basisOf(mesh, tris, pace);
+    found = await fit(cache.basis, seed, pace);
+    cache.fits.set(seed, found);
+  }
+  return found && copyOf(found);
 }
 
 /** Sums of triangles in float64: Σ area · normal (the vector area), Σ area · centroid, Σ area. */
@@ -139,11 +183,12 @@ async function fit({ mesh, tris, data: N, neighbors, included }: Basis, seed: nu
  * The flat surface picked triangle `tri` (one of the included triangles `tris`) lies on, for a cut that takes off what
  * stands out of it (§8.3): not the triangle's own plane and not its normal's support plane (analyze.planeAt's answer,
  * the connectors' tips). Null when the triangle has no area or its wall is under MIN_WALL_AREA: the spot is not on a
- * flat surface.
+ * flat surface. With `cache` (one mesh and one set of included triangles: `SurfaceCache`) the basis is built once and
+ * the seed's fit is kept; without one, one basis and one fit, and nothing kept. The answer is the same.
  */
-export async function surfaceAt(mesh: Soup, tris: Uint32Array, tri: number, pace: Pace): Promise<MarkedSurface | null> {
+export async function surfaceAt(mesh: Soup, tris: Uint32Array, tri: number, pace: Pace, cache?: SurfaceCache): Promise<MarkedSurface | null> {
   if (!triNormal(mesh, tri)) return null;
-  return fit(await basisOf(mesh, tris, pace), tri, pace);
+  return fitted(cache ?? surfaceCache(), mesh, tris, tri, pace);
 }
 
 /** The cell of a unit normal: the cube-map face of its largest component and, on it, the two other components' angles
@@ -190,6 +235,8 @@ export interface WallLevels {
 export interface WallBasis {
   N: TriData;
   levels: WallLevels;
+  /** The session's cache of the model's fits, when it keeps one: the finds fit their walls through it. */
+  fits?: SurfaceCache;
 }
 
 /**
@@ -278,18 +325,25 @@ export async function wallLevels({ positions: P, indices: I }: Soup, tris: Uint3
  * wall only its connectors' skin, and a face that the part only crosses has nothing standing on it. A wall smaller
  * than its connectors' skin is not listed, nor one whose only feature has no vertex at the wall (a ridge or a cone
  * sunk into it as its own shell); the user clicks it. Ordered by the smallest share of area
- * beyond, then the largest area. A convenience, run only when the card opens.
+ * beyond, then the largest area. A convenience, run only when the card opens. With `cache` (one mesh and one set of
+ * included triangles: `SurfaceCache`) the basis, the levels and the fits are read from it where it has them, and the
+ * list is kept; the answer is the same, and a copy.
  */
-export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promise<MarkedSurface[]> {
-  const basis = await basisOf(mesh, tris, pace);
-  const { data: N } = basis;
+export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace, cache: SurfaceCache = surfaceCache()): Promise<MarkedSurface[]> {
+  const kept = cacheFor(cache, mesh, tris).list;
+  if (kept) return kept.map(copyOf);
+  const { data: N } = (cache.basis ??= await basisOf(mesh, tris, pace));
   const { positions: P, indices: I } = mesh;
-  const { levels, total } = await wallLevels(mesh, tris, N, pace);
+  if (!cache.levels) {
+    const made = await wallLevels(mesh, tris, N, pace);
+    cache.levels = { levels: made.levels, total: made.total };
+  }
+  const { levels, total } = cache.levels;
 
   const sameCos = Math.cos(SAME_DEG * DEG);
   const fits: MarkedSurface[] = [];
   for (const level of levels) {
-    const found = await fit(basis, level.tri, pace);
+    const found = await fitted(cache, mesh, tris, level.tri, pace);
     if (!found || found.depth < SURFACE_MIN_DEPTH) continue;
     const { n, d } = found.plane;
     const repeat = fits.some(({ plane: p }) => p.n[0] * n[0] + p.n[1] * n[1] + p.n[2] * n[2] >= sameCos && Math.abs(p.d - d) <= WALL_DIST);
@@ -319,8 +373,10 @@ export async function surfaces(mesh: Soup, tris: Uint32Array, pace: Pace): Promi
     }
     if (beyond <= MAX_BEYOND * total && standing > 0 && surface.area >= standing) listed.push({ surface, share: beyond / total });
   }
-  return listed
+  const list = listed
     .sort((a, b) => a.share - b.share || b.surface.area - a.surface.area)
     .slice(0, SURFACES)
     .map(({ surface }) => surface);
+  cache.list = list.map(copyOf);
+  return list;
 }

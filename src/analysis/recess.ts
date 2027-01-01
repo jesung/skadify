@@ -765,8 +765,8 @@ export async function detectRecesses(
   }
   const best = chosen(answers);
   if (!best) return null;
-  const surface = await surfaceAt(mesh, tris, best.wall.tri, pace);
+  const surface = await surfaceAt(mesh, tris, best.wall.tri, pace, opts?.basis?.fits);
   const shape = shapeOf(template);
-  const standsOn = surface && shape && opts?.cut ? await plateBack(mesh, tris, N, surface.plane, -shape.floorLo, opts.cut, pace) : null;
+  const standsOn = surface && shape && opts?.cut ? await plateBack(mesh, tris, N, surface.plane, -shape.floorLo, opts.cut, pace, opts.basis?.fits) : null;
   return surface && { kind: 'slot', surface, tier: 'sure', confidence: 0.9, slots: best.slots, pitch: pitchOf(best.slots, template.pitches), others: best.others, standsOn };
 }
