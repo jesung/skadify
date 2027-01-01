@@ -174,9 +174,10 @@ export async function openHandPlacement(page: Page): Promise<void> {
 
 /**
  * The card that removes the connectors a part already has (DESIGN §8.2), opened as a user does: from the found card,
- * its primary; from the seat card, "No, this isn't right", then the link. And the card ready: its list answered and
- * nothing of it working (each working line of its status ends "…"). Which of the two cards the page is on is read once
- * it has settled on one: the wait that comes before them is waited out.
+ * its primary; from the seat card, its button "Remove connectors the part already has", which stands in the bar of
+ * every state of that card (no detour first). And the card ready: its list answered and nothing of it working (each
+ * working line of its status ends "…"). Which of the two cards the page is on is read once it has settled on one: the
+ * wait that comes before them is waited out.
  */
 export async function openOldMount(page: Page): Promise<void> {
   const guided = page.getByTestId('guided');
@@ -186,8 +187,6 @@ export async function openOldMount(page: Page): Promise<void> {
     await page.getByTestId('g-found-go').click();
     return oldMountReady(page);
   }
-  const no = page.getByTestId('g-seat-no');
-  if (await no.isVisible()) await no.click();
   await cardReady(page, 'g-old-mount-link');
   await page.getByTestId('g-old-mount-link').click();
   await oldMountReady(page);

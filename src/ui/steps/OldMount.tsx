@@ -1,4 +1,4 @@
-// The card that removes the connectors a part already has (DESIGN §8.2) and its link; and what the scan for them shows
+// The card that removes the connectors a part already has (DESIGN §8.2) and its button; and what the scan for them shows
 // (§8.4): the wait for it, the card a sure find brings before the seat card, and the seat card's lines (what skadify
 // removed, what its scan found). In the `steps` chunk. What the card does is app/oldMount.ts, what the scan does
 // app/foundMount.ts; their words are app/copy/oldMount.ts.
@@ -119,14 +119,23 @@ export function OldMountCard({ removal, found, controller }: { removal: RemovalS
 }
 
 /**
- * The link that opens the card, on the seat card's detour and on the pick-side card, once a side was found. The card
- * opens on what skadify found, when the scan of this part has found something.
+ * The button that opens the card, in the bar of every state of the seat card and on the pick-side card, once a side was
+ * found. The Beta mark is inside it (DESIGN §13's Beta rule: on a plain part the button is all a user sees of the
+ * feature), after a space, so the button's name reads "… already has Beta" and not the two run together. Disabled
+ * wherever its press would do nothing: while something is in flight, and under an error banner (`start` refuses both).
+ * The card opens on what skadify found, when the scan of this part has found something.
  */
-export function OldMountLink({ state, controller }: { state: AppState; controller: Controller }) {
+export function OldMountButton({ state, controller }: { state: AppState; controller: Controller }) {
   if (!state.back?.candidates.length) return null;
   return (
-    <button type="button" class="g-link" data-testid="g-old-mount-link" disabled={state.busy !== null} onClick={() => oldMountOf(controller).start(foundOf(state)?.surface)}>
-      {C.OLD_MOUNT_LINK}
+    <button
+      type="button"
+      class="button"
+      data-testid="g-old-mount-link"
+      disabled={state.busy !== null || state.phase !== 'ready'}
+      onClick={() => oldMountOf(controller).start(foundOf(state)?.surface)}
+    >
+      {C.OLD_MOUNT_LINK} <span class="g-beta">{BOARD_BETA}</span>
     </button>
   );
 }
@@ -235,7 +244,7 @@ export function FoundCard({ state, controller }: { state: AppState; controller: 
  * line). Its sentence: by the find's tier; after a removal that left connectors one sentence for either tier ("found …
  * already has" under "removed the old connectors" would read as a contradiction). The find carries the Beta mark, as
  * the marking card does: after a space, so the sentence wraps whole and reads apart from it, and inside the sentence's
- * element. A find's sentence always has its link, on the detour and when no hook fits too, where the bar has the link
+ * element. A find's sentence always has its link, in every state of the card, though the bar has the button
  * that opens the same card: the line without it sat under a title that asks for another side, and a minimized card,
  * whose notes are folded away, keeps the bar's. On a part with no listed side the card cannot open, so neither the
  * sentence nor the link is drawn there. Where no scan has ended (a seat card shown in the error phase) the line is

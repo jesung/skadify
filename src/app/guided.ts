@@ -83,8 +83,8 @@ export function guidedScreen(s: AppState, view: FlowView, f: GuidedFlags = flags
   if (s.phase === 'loading') return 'reading';
   // A file that failed to read: the banner says why, and the drop card is there for the next one.
   if (shown === 'model') return s.model === null || s.flow.open === 'model' || s.phase === 'error' ? 'drop' : 'wait';
-  // The card that removes the connectors a part already has (§8.2), opened from the seat card's detour or the
-  // pick-side card: it stays while `removal` is set.
+  // The card that removes the connectors a part already has (§8.2), opened from the seat card's button or the
+  // pick-side card's: it stays while `removal` is set.
   if (s.removal && s.phase === 'ready' && (shown === 'side' || shown === 'hangs')) return 'old-mount';
   // No analysis and none under way (stopped, or failed): only this wait can end that way. Fit and Print, which
   // skadify answers itself a moment later, are a plain wait.

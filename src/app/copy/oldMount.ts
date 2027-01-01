@@ -1,6 +1,7 @@
 // The words of the card that removes the connectors a part already has, and of the seat card's line about the ones
 // skadify found (§8.2, §8.4): in the `steps` chunk. They say "connectors", never "hooks", so slot boards read right.
-// The names of the two links and of the primary are in `copy/oldMountNames.ts`, which the help page reads too.
+// The names of the button, of the line's link and of the primary are in `copy/oldMountNames.ts`, which the help page
+// reads too.
 import type { RemovalBlock } from '../../rpc/protocol';
 import { describeError } from '../errors';
 import type { RemovalState } from '../store';

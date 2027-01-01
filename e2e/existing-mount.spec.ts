@@ -1,6 +1,6 @@
 // Removing the connectors a part already has (DESIGN §8.1 to §8.4, §11.3): the wait for the scan that looks for them,
 // with its sentence and its bar; the card a sure find brings before the seat card, and its "Keep them"; the seat card's
-// line about the ones skadify found and its link, the link on the seat card's detour, the marking card with its list,
+// line about the ones skadify found and its link, the button in the seat card's bar, the marking card with its list,
 // its click on the part and its red preview, "Remove them", what is said afterwards and "Put them back"; the side the
 // connectors were cut off as the seat afterwards (§6.6), and the card that asks for another side, with the line, both
 // links and its click (§8.4). At `/`, the one page visitors get.
@@ -783,6 +783,111 @@ test('a plain part: no line, no link, and the heading as tall as it was @phone',
   expect(Math.abs(head.height - (phone ? 109 : 84)), `the heading is ${head.height} px`).toBeLessThanOrEqual(1);
 });
 
+test('a plain part: the seat card has the button, in view without scrolling at 390 and at 360 wide, and Looks good! is the one primary @phone', async ({ page }, info) => {
+  const phone = info.project.name === 'phone';
+  const tap = (target: Locator): Promise<void> => (phone ? target.tap() : target.click());
+  const boxOf = async (target: Locator) => (await target.boundingBox())!;
+  const seat = page.getByTestId('g-seat');
+  const button = page.getByTestId('g-old-mount-link');
+  const [no, good] = [page.getByTestId('g-seat-no'), page.getByTestId('g-seat-good')];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dropped(page, await plain());
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(seat.locator('#g-title')).toHaveText(SEAT_TITLE);
+  // The button is on the plain seat card, in its bar, with nothing pressed first: a bordered button with the Beta mark
+  // inside it, which is what tells it from "No, this isn't right" beside it.
+  await expect(seat.locator('.g-bar').getByTestId('g-old-mount-link')).toHaveCount(1);
+  await expect(button).toHaveClass('button');
+  await expect(button).toBeEnabled();
+  await expect(button.locator('.g-beta')).toHaveText('Beta');
+  // Its name, as a screen reader says it and as its text reads: the label and the mark a space apart.
+  await expect(button).toHaveAccessibleName('Remove connectors the part already has Beta');
+  expect(await button.evaluate((el) => el.textContent)).toBe('Remove connectors the part already has Beta');
+  expect(await button.evaluate((el) => (el.lastChild as Element).className)).toBe('g-beta');
+  await expect(no.locator('.g-beta')).toHaveCount(0);
+  await expect(good.locator('.g-beta')).toHaveCount(0);
+  await expect(seat.locator('.g-bar .g-beta')).toHaveCount(1);
+  // "Looks good!" is the one coloured button of the bar.
+  expect(await seat.locator('.g-bar .g-go').evaluateAll((all) => all.map((el) => el.getAttribute('data-testid')))).toEqual(['g-seat-good']);
+  // In the bar's order it stands between "No, this isn't right" and "Looks good!".
+  expect(await seat.locator('.g-bar button').evaluateAll((all) => all.map((el) => el.getAttribute('data-testid')))).toEqual(['g-back', 'g-seat-no', 'g-old-mount-link', 'g-seat-good']);
+
+  for (const size of [
+    { width: 390, height: 844 },
+    { width: 360, height: 780 },
+    { width: 360, height: 648 },
+  ]) {
+    const at = `${size.width} × ${size.height}`;
+    await page.setViewportSize(size);
+    await seated(page);
+    await expect(button, at).toBeInViewport({ ratio: 1 });
+    await expect(good, at).toBeInViewport({ ratio: 1 });
+    const [b, g, n, bar] = [await boxOf(button), await boxOf(good), await boxOf(no), await boxOf(seat.locator('.g-bar'))];
+    info.annotations.push({ type: 'the seat card with the button', description: `${at}: the button ${b.width} × ${b.height} at x ${b.x}, y ${b.y}; the bar ${bar.height} px` });
+    // A full tap high, and on one line: its label's own box is one line of text high.
+    expect(b.height, at).toBeGreaterThanOrEqual(44);
+    expect(b.height, at).toBeLessThan(50);
+    expect(await button.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top / 8))).size;
+    }), `${at}: the lines of the button`).toBe(1);
+    expect(b.x, at).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width, at).toBeLessThanOrEqual(size.width);
+    // On a row of its own under "No, this isn't right" and above "Looks good!".
+    expect(b.y, at).toBeGreaterThanOrEqual(n.y + n.height);
+    expect(b.y + b.height, at).toBeLessThanOrEqual(g.y);
+    // The bar ends at the screen's foot, and the page does not scroll.
+    expect(Math.abs(bar.y + bar.height - size.height), at).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]), at).toEqual([size.width, size.height]);
+  }
+
+  // One press opens the marking card straight from the plain seat card, and Back returns to it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seated(page);
+  await tap(button);
+  await oldMountReady(page);
+  await expect(page.getByTestId('g-old-mount').locator('#g-title')).toHaveText('Which surface has the old connectors?');
+  await tap(page.getByTestId('g-back'));
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(seat.locator('#g-title')).toHaveText(SEAT_TITLE);
+  await expect(no).toBeVisible();
+  await seated(page);
+  await expect(button).toBeEnabled();
+
+  if (!phone) {
+    // On a desktop the bar is one line: Back, "No, this isn't right", the button, "Looks good!".
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seated(page);
+    const [b, g, n] = [await boxOf(button), await boxOf(good), await boxOf(no)];
+    expect(Math.abs(b.y - n.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(b.y + b.height / 2 - (g.y + g.height / 2))).toBeLessThanOrEqual(2);
+    expect(b.x).toBeGreaterThanOrEqual(n.x + n.width);
+    expect(b.x + b.width).toBeLessThanOrEqual(g.x);
+    // A narrower window or a tablet held upright (768 wide): the bar's middle wraps, and the button has the row under
+    // "No, this isn't right". Whole, on one line, over nothing, and the page does not scroll.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await seated(page);
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await expect(good).toBeInViewport({ ratio: 1 });
+    const [wb, wg, wn, wbar] = [await boxOf(button), await boxOf(good), await boxOf(no), await boxOf(seat.locator('.g-bar'))];
+    info.annotations.push({ type: 'the seat card with the button', description: `768 × 1024: the button ${wb.width} × ${wb.height} at x ${wb.x}, y ${wb.y}; the bar ${wbar.height} px` });
+    expect(wb.height).toBeLessThan(50);
+    expect(await button.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top / 8))).size;
+    }), '768 × 1024: the lines of the button').toBe(1);
+    const apart = (a: typeof wb, c: typeof wb): boolean => a.x + a.width <= c.x || c.x + c.width <= a.x || a.y + a.height <= c.y || c.y + c.height <= a.y;
+    expect(apart(wb, wn), 'the button and "No, this isn’t right"').toBe(true);
+    expect(apart(wb, wg), 'the button and "Looks good!"').toBe(true);
+    expect(apart(wn, wg), '"No, this isn’t right" and "Looks good!"').toBe(true);
+    expect(wbar.height, 'the bar at 768 wide').toBeLessThanOrEqual(116);
+    expect(Math.abs(wbar.y + wbar.height - 1024)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([768, 1024]);
+  }
+});
+
 test('Keep them: the seat card with its line and link, Looks good! goes on, and Back shows the seat card again, not the found card @phone', async ({ page }, info) => {
   const phone = info.project.name === 'phone';
   const tap = (target: Locator): Promise<void> => (phone ? target.tap() : target.click());
@@ -827,14 +932,16 @@ test('Keep them: the seat card with its line and link, Looks good! goes on, and 
   await expect(seat.locator('#g-title')).toHaveText(SEAT_TITLE);
   await expect(seat.locator('#g-title')).toBeFocused();
   await expect(card).toHaveCount(0);
-  // The two buttons stood where the seat card's two now stand: the same rows, the primary ending at the bar's right
-  // as "Looks good!" does, the second centred as "No, this isn't right" is.
-  const [good, no] = [await boxOf(page.getByTestId('g-seat-good')), await boxOf(page.getByTestId('g-seat-no'))];
-  for (const [name, was, now] of [['Show what would come off', first, good], ['Keep them', second, no]] as const) {
+  // The primary stood where the seat card's now stands: the same row, ending at the bar's right as "Looks good!" does.
+  // The seat card's bar has a row more than the found card's at this width: its button to the marking card has the
+  // row "Keep them" had, and "No, this isn't right" stands on the row above it, centred as "Keep them" was.
+  const [good, no, entry] = [await boxOf(page.getByTestId('g-seat-good')), await boxOf(page.getByTestId('g-seat-no')), await boxOf(page.getByTestId('g-old-mount-link'))];
+  for (const [name, was, now] of [['Show what would come off', first, good], ['Keep them', second, entry]] as const) {
     expect(Math.abs(now.y - was.y), `${name}: its row`).toBeLessThanOrEqual(0.5);
     expect(Math.abs(now.height - was.height), `${name}: its height`).toBeLessThanOrEqual(0.5);
   }
   expect(Math.abs(good.x + good.width - (first.x + first.width)), 'Show what would come off: its right edge').toBeLessThanOrEqual(0.5);
+  expect(no.y + no.height, 'No, this isn’t right: the row above the button').toBeLessThanOrEqual(entry.y);
   expect(Math.abs(no.x + no.width / 2 - (second.x + second.width / 2)), 'Keep them: its centre').toBeLessThanOrEqual(0.5);
   // The found line, drawn with the answer in hand: a plain line read with the card, no live region. As a reader or a
   // copy gets it: the sentence, the mark and the link, each a space apart.
@@ -845,9 +952,10 @@ test('Keep them: the seat card with its line and link, Looks good! goes on, and 
   await expect(show(page)).toHaveText(LINK);
   await expect(show(page)).toBeEnabled();
   expect(await note(page).evaluate((line) => line.textContent)).toBe(`${SURE} Beta ${LINK}`);
-  // The card's one help line is still its own, and the bar has no second link to the marking card.
+  // The card's one help line is still its own, and the bar has its button to the marking card, as on every seat card.
   await expect(seat.locator('.g-help')).toHaveCount(1);
-  await expect(page.getByTestId('g-old-mount-link')).toHaveCount(0);
+  await expect(seat.locator('.g-bar').getByTestId('g-old-mount-link')).toHaveCount(1);
+  await expect(page.getByTestId('g-old-mount-link')).toHaveCount(1);
 
   // "Looks good!" goes on; the next card says nothing of it; Back shows the seat card and its line again.
   await tap(page.getByTestId('g-seat-good'));
@@ -1000,27 +1108,33 @@ test('removed, and still found: the line says the part may still have connectors
   await expect(checked(page)).toHaveText('● Surface A');
 });
 
-test('on the detour the line has its link and the bar keeps its own: each opens the card on the found surface', async ({ page }) => {
+test('on the detour the button opens the card on the found surface, and so does the line’s link', async ({ page }) => {
   await dropped(page, await lip());
   await found(page, 'maybe');
   await expect(show(page)).toBeVisible();
   const title = page.getByTestId('g-seat').locator('#g-title');
+  const button = page.getByTestId('g-old-mount-link');
   await page.getByTestId('g-seat-no').click();
-  // Each link, pressed on the detour as it is first drawn: the card opens on the back wall, the list's second row.
-  for (const link of ['g-found-show', 'g-old-mount-link']) {
+  // Each of them, pressed on the detour as it is first drawn: the card opens on the back wall, the list's second row.
+  for (const link of ['g-old-mount-link', 'g-found-show']) {
     await expect(title).toHaveText('Click the side that goes on the board');
     await expect(said(page)).toHaveText(withBeta(MAYBE));
     await expect(note(page).locator('.g-beta')).toHaveText('Beta');
     await expect(show(page)).toHaveCount(1);
     await expect(show(page)).toHaveText(LINK);
-    await expect(page.getByTestId('g-old-mount-link')).toHaveCount(1);
-    await expect(page.getByTestId('g-old-mount-link')).toHaveText('Remove connectors the part already has');
+    // The button, in the place the link had: the bar's last in the middle, bordered, with its own Beta mark.
+    await expect(button).toHaveCount(1);
+    await expect(button).toHaveClass('button');
+    await expect(button.locator('.g-beta')).toHaveText('Beta');
+    await expect(button).toHaveAccessibleName('Remove connectors the part already has Beta');
+    expect(await button.evaluate((el) => el.textContent)).toBe('Remove connectors the part already has Beta');
+    expect(await page.getByTestId('g-seat').locator('.g-bar-mid > *').last().getAttribute('data-testid')).toBe('g-old-mount-link');
     await cardReady(page, link);
     await page.getByTestId(link).click();
     await oldMountReady(page);
     await expect(checked(page), link).toHaveText('● Surface B');
     await expect(status(page), link).toHaveText('This removes 3 pieces that stick out up to 10.6 mm.');
-    // Back is the detour the card was opened from, whichever link opened it.
+    // Back is the detour the card was opened from, whichever of the two opened it.
     await page.getByTestId('g-back').click();
   }
   await expect(title).toHaveText('Click the side that goes on the board');
@@ -1294,12 +1408,14 @@ test('a sure find on a part no hook fits: the card that asks for another side ha
   await expect(page.getByTestId('g-seat-good')).toBeDisabled();
   await expect(page.getByTestId('g-seat-no')).toHaveCount(0);
   await expect(canvas).toHaveAttribute('data-example-triangles', '0');
-  // The line, its link, and the bar's link: two ways into the marking card.
+  // The line, its link, and the bar's button: two ways into the marking card.
   await expect(said(page)).toHaveText(withBeta(SURE));
   await expect(show(page)).toHaveText(LINK);
   await expect(show(page)).toBeEnabled();
   const barLink = page.getByTestId('g-old-mount-link');
-  await expect(barLink).toHaveText('Remove connectors the part already has');
+  await expect(barLink).toHaveClass('button');
+  await expect(barLink).toHaveAccessibleName('Remove connectors the part already has Beta');
+  expect(await barLink.evaluate((el) => el.textContent)).toBe('Remove connectors the part already has Beta');
   await expect(seat.locator('.g-bar').getByTestId('g-old-mount-link')).toHaveCount(1);
   await expect(sideLine(page)).toHaveText('Back: the top (+Z)', { useInnerText: false });
   await expect(whose(page)).toHaveText('Found automatically', { useInnerText: false });
@@ -1309,9 +1425,10 @@ test('a sure find on a part no hook fits: the card that asks for another side ha
   info.annotations.push({ type: 'the card that asks for another side, with the found line', description: `${view.width} × ${view.height}: heading ${head.height} px, bar ${bar.height} px` });
   if (phone) {
     // As read at 390 × 844 and written into DESIGN §9.9: the heading is the plain card's with the line (174 px), the
-    // bar the detour's; the line's link is a full tap high.
+    // bar the detour's (202 px with the button a full tap high, where the link made it 191); the line's link is a full
+    // tap high.
     expect(Math.abs(head.height - 174), `the heading is ${head.height} px`).toBeLessThanOrEqual(4);
-    expect(Math.abs(bar.height - 191), `the bar is ${bar.height} px`).toBeLessThanOrEqual(4);
+    expect(Math.abs(bar.height - 202), `the bar is ${bar.height} px`).toBeLessThanOrEqual(4);
     expect((await boxOf(show(page))).height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   }
@@ -1394,7 +1511,8 @@ test('a sure find on a part no hook fits: the card that asks for another side ha
   await expect(whose(page)).toHaveText('Chosen by you', { useInnerText: false });
   await expect(said(page)).toHaveText(withBeta(SURE));
   await expect(show(page)).toHaveCount(1);
-  await expect(barLink).toHaveCount(0);
+  // The bar's button is on the plain seat card as on every other.
+  await expect(barLink).toHaveCount(1);
   // The card no longer asks for a side, and the view takes no further click: nothing is asked of the worker.
   const picked = await sideLine(page).textContent();
   const answers = (): Promise<number> => page.evaluate(() => (window as unknown as { seenAnswers: () => number }).seenAnswers());

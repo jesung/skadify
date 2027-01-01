@@ -25,7 +25,7 @@ import { serve, type Handlers, type ServerPort } from '../../src/rpc/server';
 import { Guided } from '../../src/ui/Guided';
 import { GuidedLater } from '../../src/ui/GuidedLater';
 import type { Later } from '../../src/ui/LaterSteps';
-import { FoundCard, OldMountCard, OldMountLink, RemovedNote, ScanShown, ScanWait, SeatNote } from '../../src/ui/steps/OldMount';
+import { FoundCard, OldMountCard, OldMountButton, RemovedNote, ScanShown, ScanWait, SeatNote } from '../../src/ui/steps/OldMount';
 import type { Suggestion, SuggestResult } from '../../src/systems/types';
 
 interface Call {
@@ -814,6 +814,17 @@ describe('app/oldMount: Put them back', () => {
   });
 });
 
+/**
+ * The button that opens the card, as drawn: a bordered `.button` whose label is followed by the Beta mark, inside it
+ * and one space after the label (the button's name reads "… already has Beta", not "… hasBeta").
+ * Null when the page has none.
+ */
+const entry = (html: string): { cls: string; text: string; beta: string; disabled: boolean } | null => {
+  const found = /<button([^>]*data-testid="g-old-mount-link"[^>]*)>([^<]*) <span class="g-beta">([^<]*)<\/span><\/button>/.exec(html);
+  return found ? { cls: /class="([^"]*)"/.exec(found[1] ?? '')?.[1] ?? '', text: found[2] ?? '', beta: found[3] ?? '', disabled: /\sdisabled(\s|=|$)/.test(found[1] ?? '') } : null;
+};
+const ENTRY = { cls: 'button', text: 'Remove connectors the part already has', beta: 'Beta', disabled: false };
+
 describe('ui/steps/OldMount: the link and the line said afterwards, drawn from those states', () => {
   /** A button of the drawn markup by its test id: its text, and whether it is disabled. */
   const button = (html: string, testId: string): { text: string; disabled: boolean } | null => {
@@ -859,9 +870,15 @@ describe('ui/steps/OldMount: the link and the line said afterwards, drawn from t
 
   it('the link that opens the card: there once a side was found, and disabled while something is in flight', () => {
     const { store, controller } = setup();
-    const link = (over: Partial<AppState> = {}): string => renderToString(h(OldMountLink, { state: { ...store.get(), ...over }, controller }));
-    expect(button(link(), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: false });
-    expect(button(link({ busy: { stage: 'candidates', frac: null } }), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: true });
+    const link = (over: Partial<AppState> = {}): string => renderToString(h(OldMountButton, { state: { ...store.get(), ...over }, controller }));
+    // A bordered button, not a link, with the Beta mark inside it and nothing else: the whole of what is drawn.
+    expect(entry(link())).toEqual(ENTRY);
+    expect(link()).toBe('<button type="button" class="button" data-testid="g-old-mount-link">Remove connectors the part already has <span class="g-beta">Beta</span></button>');
+    // Its name, as the text reads: the label and the mark a space apart.
+    expect(link().replace(/<[^>]*>/g, '')).toBe('Remove connectors the part already has Beta');
+    expect(entry(link({ busy: { stage: 'candidates', frac: null } }))).toEqual({ ...ENTRY, disabled: true });
+    // Under an error banner too: its press would do nothing there (`OldMount.start` wants the ready phase).
+    expect(entry(link({ phase: 'error' }))).toEqual({ ...ENTRY, disabled: true });
     const back = store.get().back as NonNullable<AppState['back']>;
     expect(link({ back: { ...back, candidates: [] } })).toBe('');
     expect(link({ back: null })).toBe('');
@@ -871,18 +888,20 @@ describe('ui/steps/OldMount: the link and the line said afterwards, drawn from t
     // No side selected: the card that asks for one (no fixture reaches it in a browser).
     const back = analysed().back as NonNullable<AppState['back']>;
     const { store, client, controller, card, removal } = setup(analysed({ back: { ...back, picked: null }, up: null, mount: null }));
-    const later = { OldMountLink, SeatNote } as unknown as Later;
+    const later = { OldMountButton, SeatNote } as unknown as Later;
     const page = (chunk: Later | null): string => renderToString(h(Guided, { state: store.get(), view: flowView(store.get()), controller, later: chunk, laterFailed: false, onFile: () => {} }));
     const screen = (): string => guidedScreen(store.get(), flowView(store.get()), { fixing: false, manual: false });
     expect(screen()).toBe('pick-side');
     expect(page(later)).toContain('data-testid="g-pick-side"');
-    expect(button(page(later), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: false });
+    expect(entry(page(later))).toEqual(ENTRY);
+    // In the bar's middle, right after the list's link, as its sibling.
+    expect(page(later)).toMatch(/data-testid="g-side-list"[^>]*>[^<]*<\/button><button[^>]*data-testid="g-old-mount-link"/);
     // Before the later steps' chunk has loaded the card is there without it.
     expect(page(null)).toContain('data-testid="g-pick-side"');
     expect(page(null)).not.toContain('g-old-mount-link');
 
     // The link's press: the card opens over the pick-side card and lists.
-    const press = (OldMountLink({ state: store.get(), controller }) as { props: { onClick: () => void } }).props.onClick;
+    const press = (OldMountButton({ state: store.get(), controller }) as { props: { onClick: () => void } }).props.onClick;
     press();
     expect(screen()).toBe('old-mount');
     await flush();
@@ -894,7 +913,7 @@ describe('ui/steps/OldMount: the link and the line said afterwards, drawn from t
     // Back: nothing was changed, and the card it was opened from returns.
     card.end();
     expect(screen()).toBe('pick-side');
-    expect(button(page(later), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: false });
+    expect(entry(page(later))).toEqual(ENTRY);
   });
 });
 
@@ -1097,8 +1116,7 @@ describe('ui/steps/OldMount: the seat card’s line about connectors skadify fou
 
   it('the found line always has its link: on the plain card, on the detour and when no hook fits; the bar’s link is where it was', async () => {
     const SHOW = { text: 'Show what would come off', disabled: false };
-    const BAR = { text: 'Remove connectors the part already has', disabled: false };
-    const bar = (state: AppState, controller: Controller): string => renderToString(h(OldMountLink, { state, controller }));
+    const bar = (state: AppState, controller: Controller): string => renderToString(h(OldMountButton, { state, controller }));
     // The six states: a find or none × the plain card, the detour, no hook fits.
     for (const where of ['plain', 'detour', 'no hook fits'] as const) {
       const s = setup(hangs());
@@ -1112,9 +1130,9 @@ describe('ui/steps/OldMount: the seat card’s line about connectors skadify fou
         expect(said(html).text, name).toBe(mount === null ? '' : mount.tier === 'sure' ? 'skadify found connectors this part already has.' : 'This part may already have connectors.');
         expect(button(html, 'g-found-show'), name).toEqual(mount === null ? null : SHOW);
         expect(html.match(/g-beta/g) ?? [], name).toHaveLength(mount === null ? 0 : 1);
-        // The bar's link is the same component in every state: where it is drawn is the card's (ui/Guided.tsx), on
-        // the detour, when no hook fits, and on the pick-side card, as before.
-        expect(button(bar(state, s.controller), 'g-old-mount-link'), name).toEqual(BAR);
+        // The bar's button is the same component in every state: where it is drawn is the card's (ui/Guided.tsx), on
+        // every state of the seat card and on the pick-side card.
+        expect(entry(bar(state, s.controller)), name).toEqual(ENTRY);
       }
       setGuidedFlags({ fixing: false });
     }
@@ -1147,7 +1165,7 @@ describe('ui/steps/OldMount: the seat card’s line about connectors skadify fou
       const s = setup(hangs());
       await exampled(s);
       if (answered) s.store.set({ found: foundState(s.store.get().model as ModelData, both({ ...find('sure'), surface: off })) });
-      (OldMountLink({ state: s.store.get(), controller: s.controller }) as { props: { onClick: () => void } }).props.onClick();
+      (OldMountButton({ state: s.store.get(), controller: s.controller }) as { props: { onClick: () => void } }).props.onClick();
       await flush();
       s.client.last('analyze.surfaces').resolve([A, B]);
       await flush();
@@ -1300,7 +1318,7 @@ describe('ui/steps/OldMount: the wait for the scan, and the card a sure find bri
     expect(card({ found: foundState(model('Other'), both(sure)) })).toBe('');
 
     // Through the chunk's cards, as the first load hands the screen over.
-    const later = { GuidedLater, OldMountLink, ScanWait, SeatNote } as unknown as Later;
+    const later = { GuidedLater, OldMountButton, ScanWait, SeatNote } as unknown as Later;
     const page = (): string => renderToString(h(Guided, { state: s.store.get(), view: flowView(s.store.get()), controller: s.controller, later, laterFailed: false, onFile: () => {} }));
     expect(page()).toMatch(/^<div class="guided" data-screen="found" data-testid="guided"><section class="g-card" data-testid="g-found-card" data-found="sure"/);
     expect(page()).not.toContain('data-testid="g-seat"');
@@ -1384,7 +1402,7 @@ describe('ui/steps/OldMount: the wait for the scan, and the card a sure find bri
     await flush();
     expect(store.get().found).toEqual(foundState(original, both(find('sure')), true));
     expect(screen()).toBe('seat');
-    const later = { GuidedLater, OldMountLink, ScanWait, SeatNote } as unknown as Later;
+    const later = { GuidedLater, OldMountButton, ScanWait, SeatNote } as unknown as Later;
     const page = renderToString(h(Guided, { state: store.get(), view: flowView(store.get()), controller, later, laterFailed: false, onFile: () => {} }));
     expect(page).toContain('data-testid="g-seat"');
     expect(page).toContain('skadify found connectors this part already has.');
@@ -1463,7 +1481,7 @@ describe('a slotted plate leads: the cards read the find that is said (§8.4)', 
     expect(first).toMatchObject({ selected: 'picked', plane: BACK.plane });
     expect(first.picked).toBe(PLATE.standsOn);
     // The bar's link, on the same surface.
-    expect((await opensOn(s, pressOf(OldMountLink({ state: s.store.get(), controller: s.controller }), 'g-old-mount-link'))).picked).toBe(PLATE.standsOn);
+    expect((await opensOn(s, pressOf(OldMountButton({ state: s.store.get(), controller: s.controller }), 'g-old-mount-link'))).picked).toBe(PLATE.standsOn);
 
     // "Keep them": the seat card's line says it as a sure find, with the mark and the link on the same surface.
     foundMountOf(s.controller).keep(part);
@@ -1502,7 +1520,7 @@ describe('a slotted plate leads: the cards read the find that is said (§8.4)', 
     expect(s.store.get().found?.lead).toMatchObject({ kind: 'mount', tier: 'sure' });
     const ways = [
       (): unknown => pressOf(FoundCard({ state: s.store.get(), controller: s.controller }), 'g-found-go'),
-      (): unknown => pressOf(OldMountLink({ state: s.store.get(), controller: s.controller }), 'g-old-mount-link'),
+      (): unknown => pressOf(OldMountButton({ state: s.store.get(), controller: s.controller }), 'g-old-mount-link'),
       (): unknown => pressOf(SeatNote({ state: s.store.get(), controller: s.controller }), 'g-found-show'),
     ];
     for (const way of ways) {
@@ -1615,7 +1633,7 @@ describe('a slotted plate leads: the cards read the find that is said (§8.4)', 
 
 describe('ui/Guided: the seat card waits for the scan of the part shown (§8.4)', () => {
   afterEach(() => void setGuidedFlags({ fixing: false, unscanned: false }));
-  const later = { GuidedLater, OldMountLink, ScanWait, SeatNote } as unknown as Later;
+  const later = { GuidedLater, OldMountButton, ScanWait, SeatNote } as unknown as Later;
   const SUGGESTION = { id: 'top', key: 'top', label: 'top', style: 'top', placement: { t: [0, 0], items: [] } } as unknown as Suggestion;
   const button = (html: string, testId: string): { disabled: boolean } | null => {
     const found = new RegExp(`<button([^>]*data-testid="${testId}"[^>]*)>`).exec(html);
@@ -1722,24 +1740,81 @@ describe('ui/Guided: the seat card waits for the scan of the part shown (§8.4)'
     const without = page({}, null, true);
     expect(without).toContain('data-screen="seat"');
     expect(without).not.toContain('g-found');
+    expect(without).not.toContain('g-old-mount-link');
     expect(button(without, 'g-seat-good')).toEqual({ disabled: false });
     // A chunk asked again that then arrives: the wait and the scan are back.
     setGuidedFlags({ unscanned: false });
     expect(held(page())).toBe(true);
   });
 
-  it('the card draws the note in its heading, with the link, and the bar has no second link', async () => {
+  it('the seat card has the button in its bar on every state', async () => {
     const { page, part } = await seat();
-    const html = page({ found: foundState(part, both(SURE), true) });
-    expect(html).toContain('skadify found connectors this part already has.');
-    expect(html.match(/data-testid="g-found-show"/g)).toHaveLength(1);
-    expect(html).not.toContain('g-old-mount-link');
+    /** The bar's middle, as drawn: the test ids of its children, in order. */
+    const middle = (html: string): string[] => {
+      const bar = html.slice(html.indexOf('class="g-bar-mid"'), html.indexOf('class="g-bar-right"'));
+      return [...bar.matchAll(/data-testid="([^"]*)"/g)].map((m) => m[1] ?? '').filter((id) => !/^g-rotate-|^g-flip$/.test(id));
+    };
+    /** What the bar holds: one button to the card, last in its middle; one Beta mark; and "Looks good!" the one `.g-go`. */
+    const barOf = (html: string, name: string): string => {
+      const bar = html.slice(html.indexOf('class="g-bar"'));
+      expect(html.match(/data-testid="g-old-mount-link"/g), name).toHaveLength(1);
+      expect(entry(bar), name).toEqual(ENTRY);
+      expect(bar.match(/g-beta/g), name).toHaveLength(1);
+      expect(bar.match(/class="[^"]*\bg-go\b[^"]*"[^>]*data-testid="([^"]*)"/g)?.map((m) => /data-testid="([^"]*)"/.exec(m)?.[1]), name).toEqual(['g-seat-good']);
+      return bar;
+    };
+    // The plain card, nothing found: "No, this isn't right", then the button.
+    const plain = page({ found: foundState(part, both(null)) });
+    expect(plain).toContain('data-screen="seat"');
+    expect(middle(barOf(plain, 'plain'))).toEqual(['g-seat-no', 'g-old-mount-link']);
+    // "No, this isn't right" carries no mark.
+    expect(plain).toMatch(/data-testid="g-seat-no"[^>]*>[^<]*<\/button>/);
+    // The plain card with a find that was kept: the line and its own link are as they were, in the heading; the button
+    // is in the bar all the same.
+    const kept = page({ found: foundState(part, both(SURE), true) });
+    expect(kept).toContain('skadify found connectors this part already has.');
+    expect(kept.match(/data-testid="g-found-show"/g)).toHaveLength(1);
+    expect(middle(barOf(kept, 'a kept find'))).toEqual(['g-seat-no', 'g-old-mount-link']);
     // The note is in the heading's part that minimizing hides, before the key.
-    const head = html.slice(html.indexOf('id="g-head-more"'), html.indexOf('class="g-bar"'));
+    const head = kept.slice(kept.indexOf('id="g-head-more"'), kept.indexOf('class="g-bar"'));
     expect(head.indexOf('data-testid="g-found"')).toBeGreaterThan(0);
     expect(head.indexOf('data-testid="g-found"')).toBeLessThan(head.indexOf('data-testid="g-key"'));
+    expect(head).not.toContain('g-old-mount-link');
     // Read with the card: no live region in it.
     expect(head).not.toContain('role="status"');
+    // After a removal: the removed line is in the heading, and the button in the bar as before.
+    const removed = { ...part, removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } } as ModelData;
+    const after = page({ model: removed, found: foundState(removed, both(null)) });
+    expect(after).toContain('skadify removed the old connectors.');
+    expect(middle(barOf(after, 'after a removal'))).toEqual(['g-seat-no', 'g-old-mount-link']);
+    // While something is in flight the button is disabled, as the rest of the bar.
+    expect(entry(page({ found: foundState(part, both(null)), busy: { stage: 'candidates', frac: null } }))).toEqual({ ...ENTRY, disabled: true });
+    // Under an error banner (a put-back that failed, say) the card is there with "Looks good!" disabled, and the button
+    // with it: a press that does nothing is not offered.
+    const failed = page({ found: foundState(part, both(null)), phase: 'error' });
+    expect(failed).toContain('data-screen="seat"');
+    expect(button(failed, 'g-seat-good')).toEqual({ disabled: true });
+    expect(entry(failed)).toEqual({ ...ENTRY, disabled: true });
+    // The detour: the turns, the list's link, then the button.
+    setGuidedFlags({ fixing: true });
+    try {
+      const detour = page({ found: foundState(part, both(null)) });
+      expect(detour).toContain('Click the side that goes on the board');
+      expect(middle(barOf(detour, 'the detour'))).toEqual(['g-rotate', 'g-side-list', 'g-old-mount-link']);
+    } finally {
+      setGuidedFlags({ fixing: false });
+    }
+    // No hook fits: the card that asks for another side has it too.
+    const none = await seat(false);
+    const asks = none.page({ found: foundState(none.part, both(null)) });
+    expect(asks).toContain('No hooks fit on this side this way up. Click another side, or rotate it.');
+    expect(middle(barOf(asks, 'no hook fits')).at(-1)).toBe('g-old-mount-link');
+    // Not without a listed side, and not before the chunk is there (the button is the chunk's).
+    const back = none.store.get().back as NonNullable<AppState['back']>;
+    expect(page({ found: foundState(part, both(null)), back: { ...back, candidates: [] } })).not.toContain('g-old-mount-link');
+    setGuidedFlags({ unscanned: true });
+    expect(page({}, null, true)).toContain('data-screen="seat"');
+    expect(page({}, null, true)).not.toContain('g-old-mount-link');
   });
 
   it('when no hook fits, the line has its link and the bar keeps its own', async () => {

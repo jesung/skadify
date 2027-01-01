@@ -115,9 +115,10 @@ but only once the `steps` chunk is there, so all of it but a seam is in the chun
   on screen, so it waits for the scan and, with it, for the chunk; a chunk that failed to load is not waited for, the
   flag `unscanned` that `ui/LaterSteps.tsx` writes), the controller's model update of kind `'part'` with the one seam
   method `modelHost()`, the view's `mark` step (the viewer chunk), and four slots in `ui/Guided.tsx` that draw the
-  chunk's own components through `later` (`OldMountLink` twice; `SeatNote`, the seat card's notes: the removed line
-  and the found line; `ScanWait`, in the held wait card's bar), with the screen `found` handed to `later.GuidedLater`
-  as the marking card's is. Three sentences of the feature are in first-load files, and no other word of it:
+  chunk's own components through `later` (`OldMountButton` twice, on the pick-side card and in the seat card's bar on
+  every state, a link until R1h1; `SeatNote`, the seat card's notes: the removed line and the found line; `ScanWait`,
+  in the held wait card's bar), with the screen `found` handed to `later.GuidedLater` as the marking card's is. Three
+  sentences of the feature are in first-load files, and no other word of it:
   `CHANGE_REMOVED` (`copy/spacing.ts`) for Model's list, which `copy/model.ts`'s `changesOf` builds, and since R1b3
   the two that say the cut side was picked, `G_SEAT_CUT` (`copy/guided.ts`, the seat card's help) and `SIDE_REASON_CUT`
   (`copy/side.ts`, Side's reason), which the first load's own cards read (DESIGN §3.4, §6.6).
@@ -126,13 +127,13 @@ but only once the `steps` chunk is there, so all of it but a seam is in the chun
   (`FoundMounts`, reached with `foundMountOf(controller)`: the scan asked once per model object, after the seat
   card's example, the one re-ask, the write of `found` at every end and its reset, the 300 ms before the wait card
   says it is checking, how far the scan is (`progress()`), and the parts whose connectors the user keeps (`keep`);
-  `foundOf(state)` reads the answer for the model on screen), `src/ui/steps/OldMount.tsx` (the marking card, the link,
-  the wait for the scan, the found card, the seat card's notes) and `src/app/copy/oldMount.ts` (every sentence, and
-  `statusText` for the card's status line). The found card's three strings are there: `FOUND_TITLE` "Remove the old
-  connectors first?", `FOUND_WHY` "The side that goes on the board is easier to find without them." and `FOUND_KEEP`
+  `foundOf(state)` reads the answer for the model on screen), `src/ui/steps/OldMount.tsx` (the marking card, the button
+  that opens it, the wait for the scan, the found card, the seat card's notes) and `src/app/copy/oldMount.ts` (every
+  sentence, and `statusText` for the card's status line). The found card's three strings are there: `FOUND_TITLE`
+  "Remove the old connectors first?", `FOUND_WHY` "The side that goes on the board is easier to find without them." and `FOUND_KEEP`
   "Keep them"; its first sentence is `FOUND_SURE` and its primary `FOUND_SHOW`.
-- `src/app/copy/oldMountNames.ts` holds the three names the help page quotes (the two links' and the primary's), apart
-  from the card's sentences, so the help page does not carry them: a module is in one chunk whole.
+- `src/app/copy/oldMountNames.ts` holds the three names the help page quotes (the button's, the line's link's and the
+  primary's), apart from the card's sentences, so the help page does not carry them: a module is in one chunk whole.
 - The chunk writes `found`, for the model object its scan was asked for, and sets it to null in the notification that
   changes the model; nothing else writes it, and the first load only reads it (its `model`, its find's tier and
   `kept`).

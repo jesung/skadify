@@ -289,7 +289,7 @@ export function Guided({
     body = (
       <Card title={G.G_FIX_TITLE} help={G.G_PICK_SIDE_HELP} testId="g-pick-side" back={() => controller.openStep('model')}>
         <Link label={G.G_SIDE_LIST} testId="g-side-list" onClick={() => setGuidedFlags({ list: true })} />
-        {later && <later.OldMountLink state={state} controller={controller} />}
+        {later && <later.OldMountButton state={state} controller={controller} />}
       </Card>
     );
   } else if (screen === 'seat') {
@@ -349,7 +349,9 @@ export function Guided({
             }}
           />
         )}
-        {fixing && later && <later.OldMountLink state={state} controller={controller} />}
+        {/* The button that opens the card that removes old connectors: on every state of this card (the plain card, the
+            detour, the card that asks for another side), last in the bar's middle. The chunk's; not drawn without it. */}
+        {later && <later.OldMountButton state={state} controller={controller} />}
       </Card>
     );
   } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after' || screen === 'old-mount' || screen === 'found') {

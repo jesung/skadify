@@ -6,7 +6,7 @@
 // - Nothing is aborted. The list, the pick and the previews go to the worker with no signal, outside the controller's
 //   queue: an abort of one would be a hard cancel inside the cut, a respawn, and a `cancelled` for whatever the
 //   controller had sent behind it. A call nobody wants any more runs to its end and its answer is dropped.
-// - One at a time, the latest wins. Every action takes the next number (the link, a chip, a click, "Remove them",
+// - One at a time, the latest wins. Every action takes the next number (the button, a chip, a click, "Remove them",
 //   leaving). The card's calls go to the worker one at a time, a call left in flight by a closed card counted too; of
 //   the actions waiting only the latest is sent. A click on the part is an action only once it hits: until pick.ray
 //   has answered it has written nothing, so it displaces no list or preview that waits, and one that misses leaves
@@ -156,7 +156,8 @@ export class OldMount {
   }
 
   /**
-   * The link: opens the card, lists the surfaces with something standing on them, selects one and previews it. With
+   * The button (and the found line's link): opens the card, lists the surfaces with something standing on them,
+   * selects one and previews it. With
    * `found`, the surface the scan found (app/foundMount.ts), the card opens on it: on its chip when the list has it,
    * previewed at the row's own plane, else on the extra chip at the found plane, as a click on the part chooses
    * (`markAt`). Without it, on the first row. No effect unless a ready model with at least one side is on screen,
