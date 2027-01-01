@@ -726,7 +726,7 @@ export function ahead(a: Ranked, b: Ranked): boolean {
   return (a.confidence - b.confidence || a.matched - b.matched || a.wall.area - b.wall.area || b.wall.tri - a.wall.tri) > 0;
 }
 
-/** §8.1 step 7b: what hooks by themselves are worth: a `maybe`, said hedged, under every row of the evidence table
+/** §8.1 step 7b: what hooks by themselves are worth: a `maybe`, under every row of the evidence table
  *  that is `sure` and over the table's own `maybe`. */
 export const ALONE: Pick<FoundMount, 'confidence' | 'tier'> = { confidence: 0.7, tier: 'maybe' };
 

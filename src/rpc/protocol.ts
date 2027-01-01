@@ -122,7 +122,7 @@ export interface RemovalPreview {
 export interface FoundMount {
   /** The wall, as analyze.surfaceAt fits it: the plane the card previews and cuts at. */
   surface: MarkedSurface;
-  /** `sure` is said as a statement, `maybe` as a hedged sentence (§8.1's evidence table). */
+  /** §8.1's evidence table. Both are shown and asked about the same way (§8.4); the tier decides which find leads. */
   tier: 'sure' | 'maybe';
   /** The evidence table's value: 0.90, 0.80, 0.75 or 0.60; 0.70 for hooks by themselves, a `maybe` (§8.1 step 7b). */
   confidence: number;

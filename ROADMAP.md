@@ -9,11 +9,11 @@ Ideas and votes are welcome in the repository's issues.
 
 ## Now
 
-- **Find and replace every connector skadify makes.** Today skadify finds SKÅDIS-style hooks
-  that stand on the board's grid, shows what would come off, removes them and adds its own
-  in their place; for any other connector you point at the surface it stands on. Next it
-  finds the slots cut into a part (the Multiconnect slot of Multiboard and openGrid), then
-  a single hook, and hooks that are off the grid.
+- **Find and replace every connector skadify makes.** Today skadify finds SKÅDIS-style hooks,
+  a single hook and hooks that are off the board's grid among them, and a plate with
+  Multiconnect slots on a part's back (the slot of Multiboard and openGrid). It shows them
+  in red, asks, removes them and adds its own in their place; for any other connector you
+  point at the surface it stands on. Slots cut into a part's own wall are left as they are.
 
 ## Next
 
