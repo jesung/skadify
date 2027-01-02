@@ -1,6 +1,7 @@
 // The guided cards of the later steps (Use, Hooks, Download and after it): in the `steps` chunk (DESIGN §3.4), imported
 // only from ui/steps/steps.tsx. See ui/Guided.tsx for the cards of the first load.
 import type { ComponentChildren } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import type { Controller } from '../app/controller';
 import type { FlowView } from '../app/flow';
 import { setBoardT } from '../app/boardThickness';
@@ -23,6 +24,24 @@ import { Card, Decline, Go, Key, Link, Stopped } from './GuidedParts';
 import { GuidedTips } from './GuidedTips';
 import { LockNotes } from './steps/LockNotes';
 import './styles/guidedLater.css';
+
+/**
+ * A screen too short for the download card's heading to hold the sideways button and its line above the bar (a phone on
+ * its side; a small phone with the browser's bars showing): there they stay in the bar. Measured from 320 px wide: at
+ * 560 px high both are whole above the bar at every width (owner decision 90).
+ */
+const SHORT = '(max-height: 559.98px)';
+function useShort(): boolean {
+  const media = typeof matchMedia === 'function' ? matchMedia(SHORT) : null;
+  const [short, setShort] = useState(media?.matches ?? false);
+  useEffect(() => {
+    if (!media) return;
+    const update = (): void => setShort(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return short;
+}
 
 /** A layout's small picture: the side against the board, with its hooks (and feet, paler). */
 function Thumb({ thumb }: { thumb: LayoutThumb }) {
@@ -60,6 +79,7 @@ export function GuidedLater({
   alts: boolean;
   setAlts: (on: boolean) => void;
 }) {
+  const short = useShort();
   const { slots } = view;
   const { mount, place, busy, use } = state;
   // Owner decision 20: a board thickness that is not the usual is named where the hooks are judged and where the file
@@ -248,11 +268,38 @@ export function GuidedLater({
       // Owner, 2027-01-01: "Have a button that says my model will be printed sideways with supports". Skadis only. The
       // line under it is the shown build's own: what it was built at, never the button's state.
       const narrow = summary ? narrowedWidth(summary) : null;
+      // Where the two stand (owner decision 90): in the card's heading, under the help line, so they fold with Minimize;
+      // on a short screen (`useShort`) in the bar, before the links. The card lets the pointer through to the 3D view, so
+      // in the heading the button takes it back, with room for its lit ring: by `style`, which Preact sets through the
+      // CSSOM (DESIGN §2.2), since a rule in a stylesheet would be paid from the first load.
+      const side = !slots && (
+        <>
+          <button
+            type="button"
+            class={`g-answer${controller.sideways ? ' g-answer-lit' : ''}`}
+            style={short ? undefined : { pointerEvents: 'auto', margin: '6px 0' }}
+            data-testid="g-sideways"
+            aria-pressed={controller.sideways}
+            aria-disabled={!summary || busy !== null}
+            onClick={() => summary && busy === null && controller.setSideways(!controller.sideways)}
+          >
+            {SIDEWAYS}
+          </button>
+          <div class="card-warning" role="status" data-testid="g-sideways-line" hidden={!narrow}>
+            {narrow && sidewaysBuilt(mm(narrow.built), mm(narrow.set - narrow.built))}
+          </div>
+        </>
+      );
       body = (
         <Card
           title={summary ? G.G_READY : G.G_JOINING}
           help={`${G.G_AS_FILED} ${WEIGHT_UNTESTED}`}
-          notes={thickNote()}
+          notes={
+            <>
+              {!short && side}
+              {thickNote()}
+            </>
+          }
           testId="g-download"
           back={() => controller.openStep('hooks')}
           primary={
@@ -269,23 +316,7 @@ export function GuidedLater({
             />
           }
         >
-          {!slots && (
-            <button
-              type="button"
-              class={`g-answer${controller.sideways ? ' g-answer-lit' : ''}`}
-              data-testid="g-sideways"
-              aria-pressed={controller.sideways}
-              aria-disabled={!summary || busy !== null}
-              onClick={() => summary && busy === null && controller.setSideways(!controller.sideways)}
-            >
-              {SIDEWAYS}
-            </button>
-          )}
-          {!slots && (
-            <div class="card-warning" role="status" data-testid="g-sideways-line" hidden={!narrow}>
-              {narrow && sidewaysBuilt(mm(narrow.built), mm(narrow.set - narrow.built))}
-            </div>
-          )}
+          {short && side}
           <p class="g-links">
             <span>{G.G_ADJUST}</span>
             <Link label={G.fitLink(slots)} testId="g-fit" onClick={() => controller.changeFromReview('fit')} />
