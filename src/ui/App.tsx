@@ -138,6 +138,11 @@ const viewerServices: ViewerServices = {
     const tops = over.filter((r): r is DOMRect => r !== undefined).map((r) => r.top);
     return tops.length === 0 ? 0 : Math.max(0, (box.bottom - Math.min(...tops)) / box.height);
   },
+  coveredTop: (view) => {
+    const box = view.getBoundingClientRect();
+    const head = view.closest('.stage')?.querySelector('.g-head')?.getBoundingClientRect();
+    return box.height === 0 || !head ? 0 : Math.max(0, (head.bottom - box.top) / box.height);
+  },
   sheetBottom: (view) => {
     const box = view.getBoundingClientRect();
     const sheet = box.height === 0 ? undefined : sheetOver(view, box);

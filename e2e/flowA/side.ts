@@ -1,9 +1,9 @@
 // Flow A, step 3 Side at `/`: the seat card's side. "No, this isn't right", then a side clicked in the list (Side's
 // panel, in the drawer), which is the answer; the suggested one again by keyboard; a side picked in the view. And, from
-// the line about connectors skadify found on the part (DESIGN §8.4) and the card that removes them (§8.2), opened by
-// the line's link and from the same detour: its list, its click on the part, "Remove them" and "Put them back".
+// the card that shows the connectors skadify found on the part and asks (DESIGN §8.4; §8.2): "Keep them" once, then the
+// seat card's button, the card's list, its click on the part, "Remove them" and "Put them back".
 import { expect } from '@playwright/test';
-import { found, markOnPart, oldMountReady, openOldMount, showFound } from '../helpers.ts';
+import { askedCard, markOnPart, oldMountReady, openOldMount } from '../helpers.ts';
 import { inDrawer, pointOnPart, seated, type FlowA } from './context.ts';
 
 export async function pass(a: FlowA): Promise<void> {
@@ -65,7 +65,7 @@ export async function pass(a: FlowA): Promise<void> {
       return;
     }
     case 'old-connectors': {
-      // The scan and every action of the card is a worker round trip or a store change (analyze.mounts,
+      // The scan and every action of the card is a worker round trip or a store change (analyze.existing,
       // analyze.surfaces, build.removal, pick.ray, analyze.surfaceAt, session.removeMount, session.load of the model
       // main kept): no bytes on the wire (§13 rule 1).
       const before = a.requests();
@@ -73,29 +73,36 @@ export async function pass(a: FlowA): Promise<void> {
       const status = page.getByTestId('g-old-mount-status');
       const [surfaceA, surfaceB] = [page.getByTestId('g-old-mount-row-0'), page.getByTestId('g-old-mount-row-1')];
       const ofB = 'This removes 3 pieces that stick out up to 10.6 mm.';
-      // skadify looked for connectors itself (analyze.mounts, a worker round trip) and says what it found on the seat
-      // card; "Show what would come off" opens the card on the surface found, the back wall.
-      await found(page, 'maybe');
-      await expect(page.getByTestId('g-found')).toContainText('This part may already have connectors.');
-      await showFound(page);
+      // skadify looked for connectors itself (analyze.existing, a worker round trip), worked out what would come off
+      // (analyze.surfaces, build.removal) and shows it in red on the card that asks. "Keep them" once: a store change.
+      // Then the seat card's button opens the card on the surface found, the back wall.
+      await askedCard(page);
+      await expect(page.getByTestId('g-old-mount').locator('#g-title')).toHaveText('Remove the old connectors first?');
+      await page.getByTestId('g-found-keep').click();
+      await seated(page);
+      await openOldMount(page);
+      await expect(page.getByTestId('g-found-keep')).toHaveCount(0);
       await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText(ofB);
-      // Surface A and back to B by the arrow keys and Space.
+      // Surface A and back to B by the arrow keys, which select the surface they land on; Space selects it again.
       await surfaceB.focus();
       await page.keyboard.press('ArrowLeft');
       await expect(surfaceA).toBeFocused();
-      await page.keyboard.press('Space');
       await expect(surfaceA).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText('This removes 2 pieces that stick out up to 2.6 mm.');
       await page.keyboard.press('ArrowRight');
       await expect(surfaceB).toBeFocused();
+      await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
+      await expect(status).toHaveText(ofB);
       await page.keyboard.press('Space');
       await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText(ofB);
-      // A click on the part marks the surface under it; then Surface B again.
+      // A click on the part marks the surface under it; then Surface B again, by its chip and Enter.
       await markOnPart(page);
       await expect(surfaceB).toHaveAttribute('aria-checked', 'false');
-      await surfaceB.click();
+      await surfaceB.focus();
+      await page.keyboard.press('Enter');
+      await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText(ofB);
       await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
       // Remove them: the part is replaced and analysed again, and the seat card says what skadify did.
@@ -110,7 +117,8 @@ export async function pass(a: FlowA): Promise<void> {
       await seated(page);
       // The card and "Remove them" again, then the seat card's Looks good!: Use asks again for the new part.
       await openOldMount(page);
-      await surfaceB.click();
+      await surfaceB.focus();
+      await page.keyboard.press('Enter');
       await oldMountReady(page);
       await expect(status).toHaveText(ofB);
       await page.getByTestId('g-old-mount-go').click();

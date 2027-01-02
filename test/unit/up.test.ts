@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { upCandidates, UP_AXES, type UpAxes } from '../../src/analysis/up';
+import { preferUp, upCandidates, UP_AXES, type UpAxes } from '../../src/analysis/up';
 import { NO_PACE } from '../../src/geom/pace';
 import type { Plane, TriMesh, Vec3 } from '../../src/geom/types';
+import type { UpResult } from '../../src/rpc/protocol';
 import { cross, dot, rolled } from '../../src/geom/vec';
 import { binOnPlate, meshOf, mulberry32, slab } from '../fixtures/gen';
 import { moved, rigid, rot } from './rigid';
@@ -73,6 +74,41 @@ describe('analysis/up (§6.7)', () => {
       close(candidates[0]?.u, rot(R, [0, 0, 1]), 1e-6);
       expect(confidence, `motion ${i}`).toBe(1);
     }
+  });
+
+  it('preferUp: the lips’ top first, among the four', async () => {
+    const n: Vec3 = [0, -1, 0];
+    const result = await run(await slab(), { n, d: 10 });
+    const [z, x, negX, negZ] = result.candidates;
+    expect(result.candidates.map((c) => tidy(c.u))).toEqual([[0, 0, 1], [1, 0, 0], [-1, 0, 0], [0, 0, -1]]);
+    // Nothing to say, the first anyway, or along the normal: the result itself.
+    expect(preferUp(result, n, undefined)).toBe(result);
+    expect(preferUp(result, n, [0, 0, -1])).toBe(result);
+    expect(preferUp(result, n, [0, -1, 0])).toBe(result);
+    expect(preferUp(result, n, [0, 1, 0])).toBe(result);
+    // Lips that hang to +Z: −Z first, the others in their order, each the object it was.
+    const turned = preferUp(result, n, [0, 0, 1]);
+    expect(turned).toEqual({ candidates: [negZ, z, x, negX], confidence: result.confidence });
+    expect(turned.candidates.map((c) => result.candidates.indexOf(c))).toEqual([3, 0, 1, 2]);
+    expect(result.candidates).toEqual([z, x, negX, negZ]);
+    // A top 29° from −X about n names −X; at 31° no candidate is within UP_LIPS_DEG, and the order stands.
+    const downAt = (deg: number): Vec3 => rolled([1, 0, 0], n, deg).map((c) => c + 0) as Vec3;
+    for (const deg of [29, -29]) expect(preferUp(result, n, downAt(deg)).candidates, `${deg}°`).toEqual([negX, z, x, negZ]);
+    for (const deg of [31, -31, 45]) expect(preferUp(result, n, downAt(deg)), `${deg}°`).toBe(result);
+    // Leaning out of the plane, it is read by its part in the plane.
+    expect(preferUp(result, n, [0, 0.8, 0.6]).candidates).toEqual([negZ, z, x, negX]);
+
+    // An opening's result whose first changes is no longer the opening's; one whose first stands is the object.
+    const open: UpResult = { candidates: result.candidates, confidence: 1, opening: true };
+    const moved = preferUp(open, n, [1, 0, 0]);
+    expect(moved.candidates).toEqual([negX, z, x, negZ]);
+    expect(moved.confidence).toBe(1);
+    expect('opening' in moved).toBe(false);
+    expect(preferUp(open, n, [0, 0, -1])).toBe(open);
+    expect(open.opening).toBe(true);
+
+    const empty: UpResult = { candidates: [], confidence: 0 };
+    expect(preferUp(empty, n, [0, 0, 1])).toBe(empty);
   });
 
   it('rolled turns about n, exactly at 90° steps: left makes x_W = n × u up', () => {

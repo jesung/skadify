@@ -27,6 +27,8 @@ serve<GeomOps>(scope, {
   'analyze.surfaces': session.surfaces,
   'analyze.surfaceAt': session.surfaceAt,
   'analyze.mounts': session.mounts,
+  'analyze.recesses': session.recesses,
+  'analyze.existing': session.existing,
   'build.removal': session.removal,
   'session.removeMount': session.removeMount,
 

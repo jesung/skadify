@@ -3,7 +3,10 @@
 // Node can import it; geom.worker.ts serves it.
 import { backFaces, cutPlaneOf, planeAt, preferCut, type BackBasis } from '../analysis/backFace';
 import { detectMounts } from '../analysis/detectMount';
-import { surfaceAt, surfaces } from '../analysis/surface';
+import { detectExisting } from '../analysis/existing';
+import { detectRecesses, type SlotTemplate } from '../analysis/recess';
+import { cutRead, sameBack } from '../analysis/standsOn';
+import { surfaceAt, surfaceCache, surfaces, type SurfaceCache } from '../analysis/surface';
 import { cavityOf } from '../analysis/cavity';
 import { seating, type SeatKept } from '../analysis/seat';
 import { buildBvh, rayFirstHit, type Bvh } from '../geom/bvh';
@@ -18,7 +21,7 @@ import { couponName, exportName } from '../export/naming';
 import { writeStl } from '../export/stl';
 import { write3mf } from '../io/threemf/write';
 import { identity } from '../geom/mat4';
-import { upCandidates } from '../analysis/up';
+import { preferUp, upCandidates } from '../analysis/up';
 import { adjacency, OPEN } from '../geom/adjacency';
 import { isSolid, manifold } from '../geom/manifoldBridge';
 import { bodyProps, combine, type BodyProps } from '../geom/massprops';
@@ -36,9 +39,10 @@ import { suggest, type SearchInput } from '../placement/search';
 import { spreadCheck } from '../build/spreadCheck';
 import { namedForSpacing, spacingOf, spacingSuffix } from '../systems/spacing';
 import { checkInput, checkPlacement } from '../placement/check';
-import { AppError, type BackResult, type FrameRef, type GeomOps } from '../rpc/protocol';
+import { AppError, type BackResult, type FoundRecess, type FrameRef, type GeomOps } from '../rpc/protocol';
 import type { BuildRequest } from '../build/apply';
 import { systemOf } from '../systems/registry';
+import { MULTICONNECT_PITCHES, SLOT_HALF, SLOT_PARAMS } from '../systems/multiconnect';
 import { SKADIS } from '../systems/skadis';
 import type { Handlers, OpContext } from '../rpc/server';
 
@@ -81,6 +85,8 @@ export interface Session {
   surfaces: Handlers<GeomOps>['analyze.surfaces'];
   surfaceAt: Handlers<GeomOps>['analyze.surfaceAt'];
   mounts: Handlers<GeomOps>['analyze.mounts'];
+  recesses: Handlers<GeomOps>['analyze.recesses'];
+  existing: Handlers<GeomOps>['analyze.existing'];
   removal: Handlers<GeomOps>['build.removal'];
   removeMount: Handlers<GeomOps>['session.removeMount'];
   /** The model main holds: state()?.model ?? null. */
@@ -108,6 +114,17 @@ function cutPlane({ n, d }: Plane): void {
   if (!(Math.abs(Math.hypot(n[0], n[1], n[2]) - 1) <= UNIT_EPS) || !Number.isFinite(d)) {
     throw new AppError('internal', 'The plane of a cut has no unit normal or no offset.', { detail: { n: String(n), d } });
   }
+}
+
+/** §6.7: the lips a cut at `plane` carries, as the model keeps them: `down`'s part in the plane, unit. Null when it is
+ *  not three finite numbers of unit length, or has no part in the plane longer than UP_PRIOR_MIN: such a `down` is
+ *  ignored, and the cut is what was asked. */
+function lipsOn({ n }: Plane, down: Vec3 | null | undefined): Vec3 | null {
+  if (!Array.isArray(down) || down.length !== 3 || !down.every((x) => Number.isFinite(x)) || !(Math.abs(Math.hypot(...down) - 1) <= UNIT_EPS)) return null;
+  const k = dot(down, n);
+  const p: Vec3 = [down[0] - k * n[0], down[1] - k * n[1], down[2] - k * n[2]];
+  const len = Math.hypot(...p);
+  return len > UP_PRIOR_MIN ? [p[0] / len + 0, p[1] / len + 0, p[2] / len + 0] : null;
 }
 
 const sameVec = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((x, k) => Object.is(x, b[k]));
@@ -190,13 +207,62 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     built = { mount, key, ...result, ...(spread ? { summary: { ...result.summary, spread } } : {}) };
     return built;
   };
-  // Kept per model object, so every load, setUnit and setBodies (each a new model) drops them; not part of the state,
-  // so a replay needs nothing. The BVH is over the included triangles (§6.4); the basis is analyze.back's (planeAt);
-  // the seat is its opening analysis (§6.6), which analyze.up reads: the cavity, the openings and, per row, the
-  // opening that row keeps up.
+  // Kept per model object, so every load, setUnit, setBodies and removal (each a new model) drops them; not part of
+  // the state, so a replay needs nothing. An op that changes the model must make a new model object: all four read by
+  // it. The BVH is over the included triangles (§6.4); the basis is analyze.back's (planeAt); the seat is its opening
+  // analysis (§6.6), which analyze.up reads: the cavity, the openings and, per row, the opening that row keeps up.
   let bvh: { model: ModelData; bvh: Bvh } | null = null;
   let basis: { model: ModelData; basis: BackBasis } | null = null;
   let seat: { model: ModelData; kept: SeatKept | null; rows: { plane: Plane; opening: Vec3 }[] } | null = null;
+  // §8.3's fits of a model, worked out once (analysis/surface.ts's cache): by the model object, as the three above,
+  // dropped where the model is replaced (33 bytes a triangle would else ride on the old model through the next
+  // analysis), and weakly, so that nothing is held for a model the session has let go of.
+  const surfaceCaches = new WeakMap<ModelData, SurfaceCache>();
+  const fitsOf = (model: ModelData): SurfaceCache => {
+    let cache = surfaceCaches.get(model);
+    if (!cache) surfaceCaches.set(model, (cache = surfaceCache()));
+    return cache;
+  };
+  // §8.3 rule 5: the back of the plate the slots of a model were found on (`standsOn`'s plane, §8.1; a copy, so that
+  // nothing done to an answer changes it), or null when the find answered none: what this session's own find said, by
+  // the model object, as the fits above. The cut asks it, so that no word of the page is taken for it; where the model
+  // was never scanned here (a replay into a new worker, or a scan that did not finish), the find is made once for the
+  // asking. A cancelled scan keeps nothing. `waived` is whether the gate answered that back only by leaving the cap
+  // rule out (`cutRead`: capped there, and nothing of the part passes through): read once, at the first asking that
+  // needs it. A back the cap rule lets through keeps the cap rule beside it, as before R1i.
+  const plateBacks = new WeakMap<ModelData, { plane: Plane; waived?: boolean } | null>();
+  const backOf = (found: FoundRecess | null): { plane: Plane } | null => {
+    const plane = found?.standsOn?.plane;
+    return plane ? { plane: { n: [plane.n[0], plane.n[1], plane.n[2]], d: plane.d } } : null;
+  };
+  const slotsOf = async (model: ModelData, pace: Pace): Promise<FoundRecess | null> => {
+    const tolerance = SLOT_PARAMS[0];
+    if (!tolerance) throw new AppError('internal', 'The Multiconnect slot has no tolerance.');
+    const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
+    return detectRecesses(model.mesh, includedTris(model.bodies), template, pace, { cut: { volume: model.volume, bodies: model.bodies } });
+  };
+  /** Whether the cap rule is left out at `plane`: it is the back of the plate this model's slots were found on, and
+   *  the gate answered that back only by leaving the cap rule out. A find or a read that fails answers no, and nothing
+   *  is kept of it: the cap rule then stands, as for a model with no slots, and the next asking tries again. Only a
+   *  cancel passes through. */
+  const atPlateBack = async (model: ModelData, plane: Plane, pace: Pace): Promise<boolean> => {
+    try {
+      let back = plateBacks.get(model);
+      if (back === undefined) {
+        back = backOf(await slotsOf(model, pace));
+        plateBacks.set(model, back);
+      }
+      if (back === null || !sameBack(back.plane, plane, model.bbox)) return false;
+      if (back.waived === undefined) {
+        const read = await cutRead(model.mesh, back.plane, { volume: model.volume, bodies: model.bodies }, pace);
+        back.waived = read.blocked === null && read.capped && !read.through;
+      }
+      return back.waived;
+    } catch (e) {
+      if (e instanceof AppError && e.code === 'cancelled') throw e;
+      return false;
+    }
+  };
   const bvhOf = async (model: ModelData, pace: Pace): Promise<Bvh> => {
     if (bvh?.model !== model) bvh = { model, bvh: await buildBvh(model.mesh, pace, includedTris(model.bodies)) };
     return bvh.bvh;
@@ -237,6 +303,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         const { model } = args;
         const props: BodyProps[] = [];
         for (const body of model.bodies) props.push(await bodyProps(model.mesh, body, NO_PACE));
+        if (state) surfaceCaches.delete(state.model);
         state = loadedState(model, props);
         return model;
       }
@@ -247,6 +314,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       // The model is complete before this check and assigned in one step after it, so a
       // cancelled load leaves the session as it was.
       ctx.check();
+      if (state) surfaceCaches.delete(state.model);
       state = loadedState(model, props);
       return model;
     },
@@ -277,6 +345,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
         ...(model.removed && baseCutD !== null ? { removed: { ...model.removed, plane: { n: model.removed.plane.n, d: baseCutD * r } } } : {}),
       };
       ctx.check();
+      surfaceCaches.delete(model);
       state = { ...before, model: next, bodyProps: props, mount: null };
       return next;
     },
@@ -294,6 +363,7 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const bodies = model.bodies.map((body, i) => ({ ...body, included: included[i] === true }));
       const patch = { bodies, ...combine(bodies, before.bodyProps, diagOf(model.bbox)) };
       ctx.check();
+      surfaceCaches.delete(model);
       state = { ...before, model: { ...model, ...patch }, mount: null };
       return patch;
     },
@@ -330,7 +400,13 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const result = await upCandidates(mesh, includedTris(bodies), plane, comM, paceOf(tickOf(ctx)), undefined, open);
       ctx.check();
       again?.keep();
-      return result;
+      // On the plane of a cut that carried lips, their top goes first, before an opening's (§6.7): while that plane
+      // is the cut side as analyze.back reads it (`cutPlaneOf`), so with the body that was cut left out another body's
+      // side on the plane gets neither the first place nor the lips.
+      const { removed } = model;
+      const cutPlane = removed?.down !== undefined ? cutPlaneOf(mesh, bodies, removed) : undefined;
+      const onCut = cutPlane !== undefined && dot(cutPlane.n, plane.n) >= SAME_SIDE_COS && Math.abs(cutPlane.d - plane.d) <= SAME_SIDE_OFFSET;
+      return preferUp(result, plane.n, onCut ? removed?.down : undefined);
     },
 
     // The mount context of the plane and up main chose, kept for the placement ops (L4a) until the model changes.
@@ -450,9 +526,10 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     // The card's list (§8.3): the flat surfaces of the included bodies with something sticking out. Changes nothing.
     surfaces: async (_args, ctx) => {
       if (!state) throw noModel();
-      const { mesh, bodies } = state.model;
+      const { model } = state;
+      const { mesh, bodies } = model;
       ctx.progress('detect', null);
-      const found = await surfaces(mesh, includedTris(bodies), paceOf(tickOf(ctx)));
+      const found = await surfaces(mesh, includedTris(bodies), paceOf(tickOf(ctx)), fitsOf(model));
       ctx.check();
       return found;
     },
@@ -460,10 +537,11 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     // The flat surface a picked triangle of an included body lies on (§8.3); null is main's "not flat". Changes nothing.
     surfaceAt: async ({ tri }, ctx) => {
       if (!state) throw noModel();
-      const { mesh, bodies } = state.model;
+      const { model } = state;
+      const { mesh, bodies } = model;
       includedTri(bodies, tri);
       ctx.progress('detect', null);
-      const found = await surfaceAt(mesh, includedTris(bodies), tri, paceOf(tickOf(ctx)));
+      const found = await surfaceAt(mesh, includedTris(bodies), tri, paceOf(tickOf(ctx)), fitsOf(model));
       ctx.check();
       return found;
     },
@@ -477,17 +555,67 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const { lattice } = SKADIS;
       if (lattice.kind !== 'points') throw new AppError('internal', 'Skadis has no point lattice.');
       ctx.progress('detect', null);
-      const found = await detectMounts(mesh, includedTris(bodies), lattice, paceOf(tickOf(ctx)));
+      // How far the scan is, posted when the pace yields, not at each of its pace points.
+      let frac = 0;
+      const tick = tickOf(ctx);
+      const pace = paceOf(async () => {
+        ctx.progress('detect', frac);
+        await tick();
+      });
+      const found = await detectMounts(mesh, includedTris(bodies), lattice, pace, (to) => void (frac = to));
       ctx.check();
       return found;
     },
 
+    // The wall the included bodies have Multiconnect slots cut into, found without being shown (§8.1); null when none
+    // is found. The template is the slot skadify itself cuts, over the scales it offers. Paced, with no manifold call,
+    // so it can be stopped softly. Changes nothing.
+    recesses: async (_args, ctx) => {
+      if (!state) throw noModel();
+      const { model } = state;
+      ctx.progress('detect', null);
+      const found = await slotsOf(model, paceOf(tickOf(ctx)));
+      ctx.check();
+      plateBacks.set(model, backOf(found));
+      return found;
+    },
+
+    // Both of those finds from one pass over the part (§8.1): what `mounts` answers and what `recesses` answers, with
+    // the lattice and the template they take. Its walls are fitted through the model's cache of fits (§8.3), which
+    // keeps them and the levels for the card's list and clicks; not state. Paced, with no manifold call, so it can be
+    // stopped softly. Changes nothing.
+    existing: async (_args, ctx) => {
+      if (!state) throw noModel();
+      const { mesh, bodies } = state.model;
+      const { lattice } = SKADIS;
+      if (lattice.kind !== 'points') throw new AppError('internal', 'Skadis has no point lattice.');
+      const tolerance = SLOT_PARAMS[0];
+      if (!tolerance) throw new AppError('internal', 'The Multiconnect slot has no tolerance.');
+      ctx.progress('detect', null);
+      // How far the finds are, posted when the pace yields, not at each of its pace points.
+      let frac = 0;
+      const tick = tickOf(ctx);
+      const pace = paceOf(async () => {
+        ctx.progress('detect', frac);
+        await tick();
+      });
+      const template: SlotTemplate = { half: SLOT_HALF, scale: [tolerance.min, tolerance.max], pitches: MULTICONNECT_PITCHES };
+      const { model } = state;
+      const found = await detectExisting(mesh, includedTris(bodies), lattice, template, pace, (to) => void (frac = to), { volume: model.volume, bodies }, fitsOf(model));
+      ctx.check();
+      // The recess find's back, whichever find leads on the page (§8.3 rule 5).
+      plateBacks.set(model, backOf(found.recess));
+      return found;
+    },
+
     // What a cut at `plane` would take off, or why it is refused (§8.3). Changes nothing: the cut is a pure function of
-    // the model and the plane, and session.removeMount runs it again.
+    // the model and the plane, and session.removeMount runs it again, with the same asking of the found plate's back.
     removal: async ({ plane }, ctx) => {
       if (!state) throw noModel();
       cutPlane(plane);
-      const cut = await cutAt(await manifold(), state.model, plane, paceOf(tickOf(ctx)), (stage) => ctx.progress(stage, null));
+      const { model } = state;
+      const pace = paceOf(tickOf(ctx));
+      const cut = await cutAt(await manifold(), model, plane, pace, (stage) => ctx.progress(stage, null), () => atPlateBack(model, plane, pace));
       ctx.check();
       if (cut.blocked) return { plane, removed: null, pieces: 0, depth: cut.depth, blocked: cut.blocked };
       return { plane, removed: cut.removed, pieces: cut.pieces, depth: cut.depth, blocked: null };
@@ -499,14 +627,14 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
     // result is measured, not repaired: no weld quantum of the smaller extent, no seam between a fresh cap and a
     // neighbouring body. `unit` and `report` stay the model's own: the size question and the repair list are about
     // the file. Built completely before the last check, so a failed or cancelled op leaves the session as it was.
-    removeMount: async ({ plane }, ctx) => {
+    removeMount: async ({ plane, down }, ctx) => {
       const before = state;
       if (!before) throw noModel();
       const { model } = before;
       cutPlane(plane);
       const tick = tickOf(ctx);
       const pace = paceOf(tick);
-      const cut = await cutAt(await manifold(), model, plane, pace, (stage) => ctx.progress(stage, null));
+      const cut = await cutAt(await manifold(), model, plane, pace, (stage) => ctx.progress(stage, null), () => atPlateBack(model, plane, pace));
       // Main previews every plane it sends (build.removal), so a refusal here is the caller's error; gaps keep their code.
       if (cut.blocked === 'not-solid') throw new AppError('not-solid', 'This part has gaps in its surface, so nothing can be cut from it.');
       if (cut.blocked) throw new AppError('internal', `A cut that is refused (${cut.blocked}) cannot be applied.`, { detail: { blocked: cut.blocked } });
@@ -518,10 +646,13 @@ export function createSession(options: { pacer?: (tick: Tick) => Pace; proxyAbov
       const gappy = cut.cut.find((i) => !bodies[i]?.solid);
       if (gappy !== undefined) throw new AppError('removal-failed', 'The old connectors could not be removed.', { detail: { status: 'not-solid', body: gappy } });
       const cutBefore = model.removed?.bodies ?? [];
-      // The plane of this cut replaces an earlier one's: the first side is where the part hung last (§6.6).
-      const removed = { bodies: [...new Set([...cutBefore, ...cut.cut])].sort((a, b) => a - b), plane: { n: [plane.n[0], plane.n[1], plane.n[2]] as Vec3, d: plane.d } };
+      // The plane of this cut replaces an earlier one's: the first side is where the part hung last (§6.6). So do its
+      // lips: a cut that carries none leaves none.
+      const lips = lipsOn(plane, down);
+      const removed = { bodies: [...new Set([...cutBefore, ...cut.cut])].sort((a, b) => a - b), plane: { n: [plane.n[0], plane.n[1], plane.n[2]] as Vec3, d: plane.d }, ...(lips ? { down: lips } : {}) };
       const next: ModelData = { ...model, mesh, bodies, bbox, volume, comM, proxy, removed };
       ctx.check();
+      surfaceCaches.delete(model);
       state = loadedState(next, props);
       return next;
     },

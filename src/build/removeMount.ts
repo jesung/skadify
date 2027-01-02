@@ -2,7 +2,9 @@
 // plane the user marked, as a pure function of the model and the plane. build.removal shows its result and
 // session.removeMount applies it, so the two cannot differ. Every handle is recorded in one arena, freed as soon as it
 // has been read, and the rest in `finally` (§6.2: no handle outlives the op). Each manifold call is one WASM call; the
-// paces fall between bodies, so a cancel inside one is the hard cancel (§4.4).
+// paces fall between bodies, so a cancel inside one is the hard cancel (§4.4). Its refusals are restated for the raw
+// mesh in analysis/standsOn.ts (`cutRead`, §8.1): a rule changed here is changed there, and `standsOn.test` 6 holds
+// the two together. The cap rule is not asked at the back of a plate found by its slots (`foundPlate`, §8.3 rule 5).
 import type { Manifold } from 'manifold-3d';
 import { Arena, bodyMesh, meshOfManifold, toManifold } from '../geom/manifoldBridge';
 import { PACE_EVERY, type Pace } from '../geom/pace';
@@ -201,13 +203,16 @@ function offPlane(m: ManifoldApi, half: TriMesh, n: Vec3, s: (q: number, positio
  *    volume is counted on neither side and is in neither result (`offPlane`).
  * 4. Under REMOVE_MIN_VOLUME removed: refused `nothing`. The cut's cap larger than the wall it was marked on (the
  *    included triangles within WALL_DEG of n lying in the plane), or more than MAX_REMOVED_FRACTION of the included
- *    volume removed: refused `too-much` — a click on a connector's own side face, or a plane through the part.
+ *    volume removed: refused `too-much` — a click on a connector's own side face, or a plane through the part. The
+ *    cap rule is not asked at the back of a plate found by its slots (`foundPlate`; DESIGN 8.3 rule 5): the function
+ *    is called only where the cap rule alone would refuse, so it changes no other verdict, and a cut the cap rule
+ *    does not refuse never waits for it. More than half the part is refused there too.
  *
  * A status other than NoError, halves that do not add up to the body within VOLUME_TOL, a half made again without
  * its sheets that manifold refuses or that has another volume (VOLUME_TOL), or a kept vertex more than FLAT_EPS past
  * the plane throw `removal-failed`. The model is not changed.
  */
-export async function cutAt(m: ManifoldApi, model: ModelData, plane: Plane, pace: Pace, stage: (name: 'boolean') => void = () => {}): Promise<Cut> {
+export async function cutAt(m: ManifoldApi, model: ModelData, plane: Plane, pace: Pace, stage: (name: 'boolean') => void = () => {}, foundPlate: () => Promise<boolean> = async () => false): Promise<Cut> {
   const { mesh, bodies } = model;
   const { positions: P, indices: I } = mesh;
   const [nx, ny, nz] = plane.n;
@@ -324,7 +329,9 @@ export async function cutAt(m: ManifoldApi, model: ModelData, plane: Plane, pace
       await pace();
     }
     if (removedVolume < REMOVE_MIN_VOLUME) return { blocked: 'nothing', depth };
-    if (rootArea > wallArea || removedVolume > MAX_REMOVED_FRACTION * (model.volume ?? crossedVolume)) return { blocked: 'too-much', depth };
+    // More than half the part: refused wherever the plane is. The cap over the wall: refused, but not at the back of
+    // a plate found by its slots (the owner's word, 2027-01-01), which is asked for only where the cap alone refuses.
+    if (removedVolume > MAX_REMOVED_FRACTION * (model.volume ?? crossedVolume) || (rootArea > wallArea && !(await foundPlate()))) return { blocked: 'too-much', depth };
     if (past > FLAT_EPS) throw failed({ status: 'past-plane', by: past });
 
     // The bodies in their order: a cut one as manifold gave it, any other as it was, never through manifold.

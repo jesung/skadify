@@ -13,7 +13,9 @@ import type { OpContext } from '../../src/rpc/server';
 import type { ManifoldApi } from '../../src/systems/types';
 import {
   binaryStl,
+  binOnPlate,
   boundsOf,
+  box,
   gridCube,
   hooksDoubled,
   hooksFine,
@@ -27,6 +29,7 @@ import {
   slab,
   solidOf,
   translated,
+  withHooksOnPad,
   withOldHooks,
   withOldHooksLip,
   withOldHooksRough,
@@ -34,7 +37,7 @@ import {
   withOldHooksTwoBodies,
   withRoundPins,
 } from '../fixtures/gen';
-import { withSkadisHooks } from './mountFixtures';
+import { plateAsBody, plated, plateOnBinLaid, plateOnSmallSlab, withMulticonnectBacker, withSkadisHooks } from './mountFixtures';
 
 // Every WebAssembly instance's memory, patched before the bridge initialises (as apply.test).
 const memories: WebAssembly.Memory[] = [];
@@ -463,6 +466,29 @@ describe('build/removeMount: cutAt (§8.3)', () => {
     expect(result.depth).toBeCloseTo(10.6, 5);
   });
 
+  it('connectors on a raised pad: the wall and the pad’s top are both listed, the cut at the wall takes the pad with them, the cut at the pad’s top the connectors alone', async () => {
+    const model = await stlModel(withHooksOnPad());
+    expect(await solidOf(model.mesh)).toMatchObject({ status: 'NoError', components: 1 });
+    expect(boundsOf(model.mesh)).toEqual({ min: [-50, -23, -30], max: [50, 10, 30] });
+    const listed = await surfaces(model.mesh, all(model.mesh), NO_PACE);
+    // The pad's top first (less of the part lies beyond it), then the wall under it.
+    expect(listed.map((row) => [row.plane.n, Math.round(row.plane.d * 1000) / 1000, Math.round(row.area * 10) / 10, Math.round(row.depth * 1000) / 1000])).toEqual([
+      [[0, -1, 0], 13, 1089.6, 10],
+      [[0, -1, 0], 10, 4800, 13],
+    ]);
+    // The wall under the pad: accepted, one piece (the pad with both pegs), and the plain slab is left.
+    const atWall = done(await cut(model, BACK));
+    expect(atWall.pieces).toBe(1);
+    expect((await solidOf(atWall.removed)).volume).toBeCloseTo(40 * 30 * 3 + 2 * 4.6 * 12 * 10, 1);
+    expect(Math.abs((await volumeOf(atWall.mesh)) - SLAB_VOLUME)).toBeLessThan(0.001 * SLAB_VOLUME);
+    // The pad's top: the two pegs come off and the pad stays.
+    const atPad = done(await cut(model, { n: [0, -1, 0], d: 13 }));
+    expect(atPad.pieces).toBe(2);
+    expect((await solidOf(atPad.removed)).volume).toBeCloseTo(2 * 4.6 * 12 * 10, 1);
+    // A point on the pad's top stands more than the cut's margin past the wall: it is inside what the wall's cut shows.
+    expect(13 - BACK.d).toBeGreaterThan(BEHIND_DIST);
+  });
+
   it('10. bodies that are not cut are not touched', async () => {
     const { mesh, bodies } = await withOldHooksTwoBodies();
     for (const included of [[true, false], [true, true]]) {
@@ -773,6 +799,119 @@ describe('build/removeMount: cutAt (§8.3)', () => {
       expect(bridge.liveHandles(), name).toBe(0);
     }
   }, 60_000);
+
+  // The number is the R1c1 plan's acceptance item: what taking skadify's own Multiconnect plate off a part relies on.
+  it('14. skadify’s own Multiconnect backer plate comes off at the back: one piece, and the part as it was [own]', async () => {
+    for (const [systemId, on, plane, bare] of [
+      ['multiboard', 'slab', BACK, await slab()],
+      ['opengrid', 'slab', BACK, await slab()],
+      ['multiboard', 'binOnPlate', { n: BACK.n, d: 4 }, await binOnPlate()],
+    ] as const) {
+      const name = `${systemId} on ${on}`;
+      const model = await stlModel(withMulticonnectBacker(systemId, on));
+      const before = snapshot(model);
+      const result = done(await cut(model, plane));
+      const [kept, removed, whole, part] = [await solidOf(result.mesh), await solidOf(result.removed), await solidOf(model.mesh), await solidOf(bare)];
+      // The plate is one piece, BACKER_T (6.5) deep, slots and all.
+      expect(result.pieces, name).toBe(1);
+      expect(removed.components, name).toBe(1);
+      expect(result.depth, name).toBeCloseTo(6.5, 5);
+      // What is kept is the part before the plate was built on it.
+      expect(kept.status, name).toBe('NoError');
+      expect(kept.components, name).toBe(1);
+      expect(Math.abs(kept.volume - part.volume), name).toBeLessThan(1e-4 * part.volume);
+      expect(Math.abs(kept.volume + removed.volume - whole.volume), name).toBeLessThan(1e-4 * whole.volume);
+      expect(boundsOf(result.mesh), name).toEqual(boundsOf(bare));
+      expect(past(result.mesh, plane), name).toBeLessThanOrEqual(1e-3);
+      expect(result.cut, name).toEqual([0]);
+      expectUntouched(model, before);
+      expect(bridge.liveHandles(), name).toBe(0);
+    }
+    // On `slab` with Multiboard: 120 000 mm³ kept and the plate's 8 768.64 off, the slab's 12 triangles left.
+    const model = await stlModel(withMulticonnectBacker('multiboard', 'slab'));
+    const result = done(await cut(model, BACK));
+    expect(await volumeOf(result.mesh)).toBeCloseTo(SLAB_VOLUME, 2);
+    expect(await volumeOf(result.removed)).toBeCloseTo(8768.64, 1);
+    expect(result.mesh.indices.length / 3).toBe(12);
+  });
+
+  // R1i (§8.3 rule 5): `foundPlate` is asked only where the cap rule alone would refuse, so its answer can change no
+  // other verdict, and no cut the cap rule does not refuse waits for it.
+  it('a found plate: only the cap rule is not asked', async () => {
+    /** A `foundPlate` that answers `is`, and how often it was asked. */
+    const asked = (is: boolean) => {
+      let calls = 0;
+      return { ask: async () => (calls++, is), calls: () => calls };
+    };
+    const at = (model: ModelData, plane: Plane, foundPlate?: () => Promise<boolean>): Promise<Cut> => remove.cutAt(m, model, plane, NO_PACE, () => {}, foundPlate);
+
+    // i. The plate on a back smaller than its footprint: the cap (674.6) is over the wall (585.4), under a tenth of
+    // the part would go. Refused by default and where the plate is not a found one; cut where it is.
+    const small = await stlModel(plateOnSmallSlab());
+    const before = snapshot(small);
+    expect((await cut(small, BACK)).blocked).toBe('too-much');
+    expect((await at(small, BACK)).blocked).toBe('too-much');
+    const [yes, no] = [asked(true), asked(false)];
+    const off = done(await at(small, BACK, yes.ask));
+    expect(off.pieces).toBe(1);
+    expect(off.depth).toBeCloseTo(6.5, 5);
+    expect(off.mesh.indices.length / 3).toBe(12);
+    expect(await volumeOf(off.mesh)).toBeCloseTo(25200, 2);
+    expect(past(off.mesh, BACK)).toBeLessThanOrEqual(FLAT_EPS);
+    expect(yes.calls()).toBe(1);
+    expect(await at(small, BACK, no.ask)).toMatchObject({ blocked: 'too-much' });
+    expect(no.calls()).toBe(1);
+    expectUntouched(small, before);
+    expect(bridge.liveHandles()).toBe(0);
+
+    // j. Not asked where the cap does not refuse, nor where another rule answers first.
+    const sliver = await stlModel(plated(await box(30, 2, 42), { systemId: 'multiboard', plane: { n: [0, -1, 0], d: 1 }, upM: [0, 0, 1], slots: 1 }));
+    const own = await plateAsBody();
+    const nubbed = await stlModel(join(await box(30, 20, 42), translated(await box(1, 1.2, 1), [0, -10.6, 0])));
+    expect(pastOf(nubbed.mesh, { n: [0, -1, 0], d: 10.6 }).volume).toBeCloseTo(0.6, 4);
+    const rows: [name: string, model: ModelData, plane: Plane, answer: RemovalBlock | number][] = [
+      ['withOldHooks at its back: the cap passes', await stlModel(withOldHooks()), BACK, 4],
+      // 2 659 of 5 179 mm³ would go and the cap is over the wall: the volume answers, and the find is not asked.
+      ['a plate on a sliver: the volume and the cap both refuse', sliver, { n: [0, -1, 0], d: 1 }, 'too-much'],
+      ['plateAsBody at the plate’s back', await modelOf(objFile(own.mesh, own.bodies), 'part.obj'), BACK, 'removes-body'],
+      ['nothing past the plane', small, { n: [0, -1, 0], d: 16.5 }, 'nothing'],
+      // Under REMOVE_MIN_VOLUME with the cap over the wall: a nub shell 1 × 1.2 × 1 on the slab’s back, cut 0.6 from its top
+      // (0.6 mm³ past the plane, further than HULL_CONTACT_DIST; the cap is 1 and no wall lies in the plane).
+      ['under 1 mm³ past the plane, the cap over the wall', nubbed, { n: [0, -1, 0], d: 10.6 }, 'nothing'],
+      ['a body with gaps', await stlModel(open()), { n: [0, -1, 0], d: 0 }, 'not-solid'],
+    ];
+    for (const [name, model, plane, answer] of rows) {
+      for (const is of [true, false]) {
+        const found = asked(is);
+        const result = await at(model, plane, found.ask);
+        if (typeof answer === 'number') expect(done(result).pieces, name).toBe(answer);
+        else expect(result.blocked, name).toBe(answer);
+        expect(found.calls(), name).toBe(0);
+        expect(bridge.liveHandles(), name).toBe(0);
+      }
+    }
+    const most = pastOf(sliver.mesh, { n: [0, -1, 0], d: 1 });
+    expect(most.volume).toBeGreaterThan(MAX_REMOVED_FRACTION * (sliver.volume ?? NaN));
+    expect(most.volume / (sliver.volume ?? NaN)).toBeCloseTo(0.513, 2);
+
+    // k. More than half the part is refused at a found plate's back too: the bin laid on its plate at its rim, 67.5
+    // behind the slots (0.918 of the part), and `withOldHooks` through the slab's middle.
+    const laid = await stlModel(plateOnBinLaid());
+    const rim: Plane = { n: [0, 0, -1], d: 10.5 - 67.5 };
+    expect(pastOf(laid.mesh, rim).volume / (laid.volume ?? NaN)).toBeCloseTo(0.918, 2);
+    const half: [name: string, model: ModelData, plane: Plane][] = [['plateOnBinLaid at its rim', laid, rim], ['withOldHooks through its middle', await stlModel(withOldHooks()), { n: [0, -1, 0], d: 0 }]];
+    for (const [name, model, plane] of half) {
+      const found = asked(true);
+      expect((await at(model, plane, found.ask)).blocked, name).toBe('too-much');
+      expect(found.calls(), name).toBe(0);
+      expect(bridge.liveHandles(), name).toBe(0);
+    }
+
+    // l. A `foundPlate` that throws is the op's failure, and leaves no handle: the arena is disposed.
+    await expect(at(small, BACK, async () => Promise.reject(new AppError('cancelled', 'Cancelled.')))).rejects.toMatchObject({ code: 'cancelled' });
+    expect(bridge.liveHandles()).toBe(0);
+    expectUntouched(small, before);
+  });
 
   it('concatMeshes: runs in order, indices offset', () => {
     const a: TriMesh = { positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2) };

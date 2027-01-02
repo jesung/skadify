@@ -79,8 +79,8 @@
 }
 
 /* The card that removes the connectors a part already has (ui/steps/OldMount.tsx; DESIGN §8.2). The key's mark is the
-   view's red for what comes off. The status line is a line of its own above the chips, in both layouts. A link that
-   cannot be pressed (something is in flight) looks it. */
+   view's red for what comes off. The status line is a line of its own, above the surfaces' chips while those are drawn,
+   in both layouts. A link that cannot be pressed (something is in flight) looks it. */
 .g-key-remove {
   background: #b3361c;
 }
@@ -90,22 +90,65 @@
   font-size: 13px;
   text-align: center;
 }
+/* The wait for the scan for old connectors (ui/steps/OldMount.tsx's ScanWait; §8.4): its sentence is a status line above
+   the bar. The line is on the card before its text (a live region), and while it is empty it is out of the bar's flow,
+   so the wait card is no taller than with the spinner alone and the spinner stays in the middle. The bar is the
+   browser's own, in the accent colour; nothing here moves. */
+.g-scan:empty {
+  position: absolute;
+}
+.g-scan-bar {
+  width: 160px;
+  height: 8px;
+  accent-color: var(--accent);
+}
 .g-link:disabled {
   opacity: 0.5;
   cursor: default;
 }
+/* The Beta mark inside the button that opens the card that removes old connectors (ui/steps/OldMount.tsx): a press
+   on the mark is a press on the button. */
+.button .g-beta {
+  pointer-events: none;
+}
 
-/* The hooks card's lock-plug notes, under its help line (GF14), and the seat card's two lines (§8.4): after a removal,
-   and what the scan found. The card lets the pointer through to the view; the notes take it, for their link. */
+/* The two answers of the card that asks about old connectors (§8.4), "Keep them" and "Remove them": side by side in the
+   bar's right-hand slot, each on one line. Under 400 px "Remove them" takes a narrower padding, so that Back and the
+   two answers share the bar's last row at 360 wide. */
+.g-pair {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.g-pair > * {
+  white-space: nowrap;
+}
+@media (max-width: 399.98px) {
+  .g-pair .g-go {
+    padding-inline: 14px;
+  }
+}
+/* Under 360 px (narrower than the sizes held, §9.9) the two answers do not fit beside Back: "Remove them" goes under
+   "Keep them" rather than out of the bar, so the page does not scroll. */
+@media (max-width: 359.98px) {
+  .g-pair {
+    flex-wrap: wrap;
+  }
+}
+/* The marking card's Beta mark and its key ("Comes off") on one line of the heading, in both its faces. */
+.g-head .g-beta + .g-key {
+  display: inline-flex;
+  margin: 0 0 0 10px;
+  vertical-align: middle;
+}
+
+/* The hooks card's lock-plug notes, under its help line (GF14), and the seat card's line after a removal (§8.4). The
+   card lets the pointer through to the view; the notes take it, for their link. */
 .g-head .lock-notes,
 .g-note {
   margin-top: 6px;
   pointer-events: auto;
-}
-/* The found line reads as the help line above it, without being a second `.g-help` of the card. */
-.g-found {
-  color: var(--text-muted);
-  font-size: 13px;
 }
 .g-head .lock-notes p:last-child {
   margin-bottom: 0;
@@ -242,4 +285,18 @@
     width: max-content;
     max-width: 100%;
   }
+}
+/* The marking card's surfaces (ui/steps/OldMount.tsx; DESIGN §8.2, §9.8): the way in without a pointer. Clipped to one
+   pixel, still in the tab order and still read out, until the focus is inside the group; then the chips are drawn as
+   the Use card's answers are. Back and the answers keep their place at the bar's foot when the group shows. */
+.g-surfaces:not(:focus-within) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.g-bar:has(.g-surfaces) > :is(.g-bar-left, .g-bar-right) {
+  align-self: end;
 }

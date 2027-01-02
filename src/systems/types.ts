@@ -114,11 +114,6 @@ export interface InstallPose {
   pivot: Vec2;
 }
 
-export interface DetectTemplate {
-  kind: 'protrusion' | 'recess';
-  measures: { key: string; lo: number; hi: number; sigma: number }[];
-}
-
 export interface ConnectorSolids {
   add?: Manifold;
   cut?: Manifold;
@@ -166,7 +161,6 @@ export interface ConnectorDef {
   install(p: Params): InstallPose[];
   /** Pieces that must deflect on the install path (the clip's plug, L5b). */
   flexRoles?: Role[];
-  detect?: DetectTemplate[];
 }
 
 export interface BoardVisual {

@@ -5,7 +5,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Controller } from '../app/controller';
 import { slotBoard, type FlowView } from '../app/flow';
-import { autoStep, guidedFlags, guidedScreen, setGuidedFlags, watchGuided } from '../app/guided';
+import { autoStep, guidedFlags, guidedScreen, scanHeld, setGuidedFlags, watchGuided } from '../app/guided';
 import { requestSampleShapes, SAMPLE_IDS, type SampleShapes } from '../app/sample';
 import { exampleOf, noHookFits, seatIsOwn, sideReason } from '../app/side';
 import type { AppState, StepId } from '../app/store';
@@ -135,8 +135,9 @@ export function Guided({
   onFile: (file: File) => void;
 }) {
   const flags = useFlags();
-  // Just after "Remove them" was pressed (§8.2): the button that stands where it stood, Cancel on the waiting card or
-  // "Looks good!" on the seat card, is disabled for as long as the press could be followed by a double click's second.
+  // Just after "Remove them" or "Keep them" was pressed (§8.2, §8.4): what stands where they stood, Cancel on the
+  // waiting card or the seat card's "Looks good!" and "No, this isn't right" (its button to the card holds itself), is
+  // disabled for as long as the press could be followed by a double click's second.
   const second = useSecondPress();
   const [alts, setAlts] = useState(false);
   const screen = guidedScreen(state, view, flags);
@@ -182,6 +183,35 @@ export function Guided({
     last.current = screen;
     card.current?.querySelector<HTMLElement>('#g-title')?.focus({ preventScroll: true });
   }, [screen]);
+  // The wait card's Cancel goes away with `busy`, and the card may stay (the analysis ended, the scan for old connectors
+  // is still out; §8.4). When Cancel had the focus, it goes to the card's title, not to the page. A focus the user took
+  // off Cancel while it was there (a click on the page, which gives it to nothing) is left where it is.
+  const cancel = useRef<HTMLButtonElement>(null);
+  const onCancel = useRef(false);
+  useEffect(() => {
+    const onFocus = (e: FocusEvent): void => {
+      onCancel.current = cancel.current !== null && e.target === cancel.current;
+    };
+    const onBlur = (e: FocusEvent): void => {
+      if (e.target === cancel.current && cancel.current?.isConnected) onCancel.current = false;
+    };
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('focusout', onBlur);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('focusout', onBlur);
+    };
+  }, []);
+  const idle = busy === null;
+  useLayoutEffect(() => {
+    if (!idle || !onCancel.current) return;
+    onCancel.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) card.current?.querySelector<HTMLElement>('#g-title')?.focus({ preventScroll: true });
+  }, [idle]);
+  // The wait card that holds the seat card for the scan of the part shown (app/guided.ts's `scanHeld`), told from any
+  // other wait by the same rule.
+  const held = screen === 'wait' && seat && back !== null && scanHeld(state, flags);
 
   let body: ComponentChildren = null;
   if (screen === 'board') {
@@ -238,46 +268,50 @@ export function Guided({
     body = <Stopped onRetry={() => void controller.retry()} />;
   } else if (screen === 'reading' || screen === 'wait') {
     // The work can be cancelled while it is under way (`busy`), as the status strip's Cancel does, which the bar
-    // covers.
+    // covers. While the seat card is held for the scan the chunk draws the wait in the spinner's place: the scan is the
+    // chunk's, and so are its clock, its sentence and its bar. The card stays this one from the analysis to the scan's
+    // answer, so the focus on its title is kept. Before the chunk has arrived the wait is plain.
     body = (
       <Card
         title={screen === 'reading' ? G.G_READING : G.G_WORKING}
         testId="g-wait"
         primary={
           busy !== null && (
-            <button type="button" class="button" data-testid="g-cancel" disabled={second} onClick={() => controller.cancel()}>
+            <button type="button" class="button" data-testid="g-cancel" ref={cancel} disabled={second} onClick={() => controller.cancel()}>
               {G.G_CANCEL}
             </button>
           )
         }
       >
-        <span class="g-spinner" aria-hidden="true" />
+        {held && later ? <later.ScanWait state={state} controller={controller} /> : <span class="g-spinner" aria-hidden="true" />}
       </Card>
     );
   } else if (screen === 'pick-side') {
     body = (
       <Card title={G.G_FIX_TITLE} help={G.G_PICK_SIDE_HELP} testId="g-pick-side" back={() => controller.openStep('model')}>
         <Link label={G.G_SIDE_LIST} testId="g-side-list" onClick={() => setGuidedFlags({ list: true })} />
-        {later && <later.OldMountLink state={state} controller={controller} />}
+        {later && <later.OldMountButton state={state} controller={controller} />}
       </Card>
     );
   } else if (screen === 'seat') {
     const none = noHookFits(state, controller.example());
-    // "Looks good!" also waits until the scan for connectors the part already has has ended for the part shown (§8.4:
-    // the chunk writes `found` at every end, a failure too), so its line is on the card before a side is accepted. The
-    // chunk asks for the scan, so before it has arrived the button waits for it; a chunk that failed is not waited for.
+    // In the ready phase this card comes only with the scan for old connectors ended for the part shown, and with a
+    // find of it answered or kept (the wait card holds it until then, `scanHeld`), so no side is accepted before the
+    // question was asked; the test of `found` here says the first half once more. A chunk that failed to load is not waited for: no scan will come.
     const can = shown === 'hangs' && phase === 'ready' && busy === null && controller.canConfirmHangs() && (later ? state.found?.model === state.model : laterFailed);
     const fixing = flags.fixing || none;
     const suggested = back !== null && seatIsOwn(back, state.up);
     body = (
       <Card
         title={fixing ? G.G_FIX_TITLE : G.G_SEAT_TITLE}
-        // A side that is first because old connectors were cut off it is claimed as a side only, not as a way up (§6.6).
+        // A side that is first because old connectors were cut off it is claimed as a side only: its way up may be the
+        // removed lips' (§6.7), which the card does not say.
         help={none ? G.G_SEAT_NO_HOOKS : fixing ? G.G_FIX_HELP : !suggested ? G.G_SEAT_CHOSEN : back.candidates[0]?.cut !== undefined ? G.G_SEAT_CUT : G.seatHelp(sideReason(back.candidates, slotBoard(state.choice.system)))}
         testId="g-seat"
-        // Two lines, both the chunk's (§8.4): what skadify took off the part, said where the part is shown again (owner
-        // decision 20), and what its scan found on the part, with the link that shows what would come off.
-        notes={later && <later.SeatNote state={state} controller={controller} />}
+        // The chunk's line (§8.4): what skadify took off the part, said where the part is shown again (owner decision
+        // 20), with the way back. Nothing is said here of what the scan found: a find is shown and asked about on a
+        // card of its own before this one, and the bar's button opens that card again.
+        notes={later && state.model?.removed && <later.RemovedNote state={state} controller={controller} />}
         attention={none}
         // Back leaves the detour first; from the card itself it is the file.
         back={() => (flags.fixing ? setGuidedFlags({ fixing: false }) : controller.openStep('model'))}
@@ -293,7 +327,11 @@ export function Guided({
         }
         primary={<Go testId="g-seat-good" disabled={!can || none || second} onClick={() => void controller.confirmHangs()} />}
       >
-        {!fixing && <Decline label={G.G_NOT_RIGHT} testId="g-seat-no" onClick={() => setGuidedFlags({ fixing: true })} />}
+        {/* Held, as "Looks good!" and the button are, while a press could be the second of a double click on "Keep
+            them" or "Remove them" (GuidedParts' `useSecondPress`). And, as they are, disabled outside the ready phase:
+            under an error banner a find of this part has not been asked about yet (the wait and its card come once the
+            banner is dismissed), and the detour would lead past the question. */}
+        {!fixing && <Decline label={G.G_NOT_RIGHT} testId="g-seat-no" disabled={second || phase !== 'ready'} onClick={() => setGuidedFlags({ fixing: true })} />}
         {fixing && mount !== null && (
           <div class="g-rotate" role="group" aria-label={G.G_ROTATE_LABEL} data-testid="g-rotate">
             <button type="button" class="button" title={G.G_ROTATE_CCW} aria-label={G.G_ROTATE_CCW} data-testid="g-rotate-ccw" disabled={busy !== null} onClick={() => void controller.turnHangs(90)}>
@@ -317,7 +355,9 @@ export function Guided({
             }}
           />
         )}
-        {fixing && later && <later.OldMountLink state={state} controller={controller} />}
+        {/* The button that opens the card that removes old connectors: on every state of this card (the plain card, the
+            detour, the card that asks for another side), last in the bar's middle. The chunk's; not drawn without it. */}
+        {later && <later.OldMountButton state={state} controller={controller} />}
       </Card>
     );
   } else if (screen === 'use' || screen === 'hooks' || screen === 'download' || screen === 'after' || screen === 'old-mount') {

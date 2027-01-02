@@ -34,11 +34,11 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 export { GuidedLater } from '../GuidedLater';
 
 /**
- * The removal of the connectors a part already has (§8.2, §8.4): the link and the seat card's notes (what was removed,
- * what the scan found) that the first load's cards draw through `later`, and the card's logic for the view's click
- * (App's `markAt`).
+ * The removal of the connectors a part already has (§8.2, §8.4): the button, the wait for the scan (behind which the
+ * card of a find is worked out) and the seat card's line after a removal, which the first load's cards draw through
+ * `later`, and the card's logic for the view's click (App's `markAt`).
  */
-export { OldMountLink, SeatNote } from './OldMount';
+export { OldMountButton, RemovedNote, ScanWait } from './OldMount';
 export { oldMountOf } from '../../app/oldMount';
 
 /** The page in the guided cards' place when the 3D view cannot start (owner decision 59): loaded only then. */

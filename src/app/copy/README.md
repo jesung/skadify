@@ -70,7 +70,7 @@ your copy file (update its importers); nothing is added to it.
 | `kept` | B6 | what a change of an earlier answer kept and could not keep (`flow.reconcile` writes it) |
 | `removal` | R1a2 | the card that removes a part's own connectors, while it is open; optional, absent from `initialState` |
 | `restore` | R1a2 | the model before the first removal, while "Put them back" can restore it; optional, absent from `initialState` |
-| `found` | R1b2 | the scan's answer for connectors the part already has, with the model object it was asked for; optional, absent from `initialState` |
+| `found` | R1b2, R1b4 | the scan's answer for connectors the part already has, with the model object it was asked for and `kept` once the user said to keep them; optional, absent from `initialState` |
 
 ## Kept answers when going back (B6)
 
@@ -104,32 +104,43 @@ Hand editing of the picked layout is split so that the first load holds only wha
 - A new method or sentence of hook editing goes in the chunk's files. Add to `hookGround.ts` or to `copy/hooks.ts` only
   what the flow, the board, the review or a build must read, and check the first load's size after (`npm run build`).
 
-## Finding and removing a part's own connectors (R1a2, R1b2, R1b3): what is in the first load, and what loads with the later steps
+## Finding and removing a part's own connectors (R1a2, R1b2, R1b3, R1b4, R1h): what is in the first load, and what loads with the later steps
 
-The card that removes the connectors a part already has, and the seat card's line about the ones skadify found
-(DESIGN §8.2, §8.4), are reached on Side and Hangs, but only once the `steps` chunk is there, so all of it but a seam
-is in the chunk:
+The card that removes the connectors a part already has, in its two faces (the scan's, which asks, and the button's),
+the wait for the scan that looks for them and for that card, and the button on the seat card (DESIGN §8.2, §8.4) are
+reached on Side and Hangs, but only once the `steps` chunk is there, so all of it but a seam is in the chunk:
 
-- First load: the three store fields (types), the screen `old-mount` in `app/guided.ts`, the controller's model update
-  of kind `'part'` with the one seam method `modelHost()`, the view's `mark` step (the viewer chunk), three slots in
-  `ui/Guided.tsx` that draw the chunk's own components through `later` (`OldMountLink` twice, and `SeatNote`, the
-  seat card's notes: the removed line and the found line), and the condition on "Looks good!": it is enabled only
-  while the store's `found` is of the model on screen, so it waits for the scan and, with it, for the chunk (a chunk
-  that failed to load is not waited for). Three sentences of the feature are in first-load files, and no other word of
-  it: `CHANGE_REMOVED` (`copy/spacing.ts`) for Model's list, which `copy/model.ts`'s `changesOf` builds, and since R1b3
+- First load: the three store fields (types), the screen `old-mount` in `app/guided.ts` with the rule that holds the
+  seat card (`scanHeld`: the wait card stays while the store's `found` is not of the model on screen, so it waits for
+  the scan and, with it, for the chunk; and, since R1h2, while that answer asks first, `asksFirst`: a find that leads,
+  on a part neither kept nor cut, until the chunk has written the card that shows it; a chunk that failed to load is
+  not waited for, the flag `unscanned` that `ui/LaterSteps.tsx` writes), the controller's model update of kind `'part'` with the one seam
+  method `modelHost()`, the view's `mark` step (the viewer chunk), and four slots in `ui/Guided.tsx` that draw the
+  chunk's own components through `later` (`OldMountButton` twice, on the pick-side card and in the seat card's bar on
+  every state, a link until R1h1; `RemovedNote`, the seat card's line after a removal; `ScanWait`, in the held wait
+  card's bar), with the screen `old-mount` handed to `later.GuidedLater`. Three
+  sentences of the feature are in first-load files, and no other word of it:
+  `CHANGE_REMOVED` (`copy/spacing.ts`) for Model's list, which `copy/model.ts`'s `changesOf` builds, and since R1b3
   the two that say the cut side was picked, `G_SEAT_CUT` (`copy/guided.ts`, the seat card's help) and `SIDE_REASON_CUT`
   (`copy/side.ts`, Side's reason), which the first load's own cards read (DESIGN §3.4, §6.6).
-- The chunk: `src/app/oldMount.ts` (`OldMount`, reached with `oldMountOf(controller)`: the list, the click, the
-  previews, "Remove them", "Put them back"; `start(found)` opens the card on a found surface), `src/app/foundMount.ts`
+- The chunk: `src/app/oldMount.ts` (`OldMount`, reached with `oldMountOf(controller)`: the keyboard's list, the click, the
+  previews, "Remove them", "Put them back"; `start(found)` opens the card on a found surface, and `start(found, true)` works
+  the scan's card out behind the wait and writes it once, whole; `keep()` is "Keep them"), `src/app/foundMount.ts`
   (`FoundMounts`, reached with `foundMountOf(controller)`: the scan asked once per model object, after the seat
-  card's example, the one re-ask, the write of `found` at every end and its reset, and the 300 ms before the line
-  says it is checking; `foundOf(state)` reads the answer for the model on screen), `src/ui/steps/OldMount.tsx` (the
-  card, the link, the seat card's notes) and `src/app/copy/oldMount.ts` (every sentence, and `statusText` for the
-  card's status line).
-- `src/app/copy/oldMountNames.ts` holds the three names the help page quotes (the two links' and the primary's), apart
-  from the card's sentences, so the help page does not carry them: a module is in one chunk whole.
+  card's example, the one re-ask, the write of `found` at every end and its reset, the 300 ms before the wait card
+  says it is checking (from the scan's answer on too, while the card is worked out, and on a later wait: `waitOn()`),
+  how far the scan is (`progress()`), and the parts whose connectors the user keeps (`keep`);
+  `foundOf(state)` reads the answer for the model on screen), `src/ui/steps/OldMount.tsx` (the marking card, the button
+  that opens it, the wait, the seat card's line after a removal) and `src/app/copy/oldMount.ts` (every
+  sentence, and `statusText` for the card's status line). The three strings of the card that asks are there:
+  `FOUND_TITLE` "Remove the old connectors first?", its title; `FOUND_WHY` "The side that goes on the board is easier
+  to find without them.", the first sentence of its help; and `FOUND_KEEP` "Keep them", its second answer (the name is
+  in `oldMountNames.ts`). Its primary is the marking card's own, "Remove them".
+- `src/app/copy/oldMountNames.ts` holds the three names the help page quotes (the button's, the primary's and "Keep
+  them"), apart from the card's sentences, so the help page does not carry them: a module is in one chunk whole.
 - The chunk writes `found`, for the model object its scan was asked for, and sets it to null in the notification that
-  changes the model; nothing else writes it, and the first load only compares its `model`.
+  changes the model; nothing else writes it, and the first load only reads it (its `model`, whether a find leads and
+  `kept`).
 - The controller only ever sets `removal` to null (a unit or body click, a file, a model set); the chunk writes it,
   and only over its own last write. `restore` is written by the chunk after its own removal and set to null by every
   model update that succeeds and every file that loads.

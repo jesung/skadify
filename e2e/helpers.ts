@@ -60,20 +60,63 @@ export async function pickBoardCard(page: Page, board: BoardId = 'skadis'): Prom
   await expect(page.getByTestId('g-board')).toBeHidden({ timeout: 30_000 });
 }
 
+/**
+ * The card that shows the connectors a part already has and asks whether they come off first (DESIGN §8.4), as the scan
+ * opens it after the wait: the marking card with "Keep them" beside "Remove them", its status line ended, nothing in
+ * flight, and, when a cut is offered ("Remove them" can be pressed), the red drawn. The view draws the red a frame
+ * after the card comes, so it is waited for.
+ */
+export async function askedCard(page: Page, timeout = 60_000): Promise<void> {
+  await expect(page.getByTestId('guided')).toHaveAttribute('data-screen', 'old-mount', { timeout });
+  await expect(page.getByTestId('g-found-keep')).toBeVisible({ timeout });
+  await expect(page.getByTestId('g-old-mount-go')).toBeVisible();
+  await expect(page.getByTestId('g-old-mount-status')).toHaveText(/[^…]$/, { timeout });
+  await expect(page.getByTestId('status-text')).toHaveText('READY');
+  if (await page.getByTestId('g-old-mount-go').isEnabled()) await expect(page.getByTestId('viewer-canvas')).not.toHaveAttribute('data-removal-triangles', '0');
+}
+
+/** That card's "Keep them": the seat card of the part as it is, ready to confirm what it shows. */
+export async function keepThem(page: Page): Promise<void> {
+  await askedCard(page);
+  await page.getByTestId('g-found-keep').click();
+  await seated(page);
+}
+
+/**
+ * Records, from before the page loads and at every change of the page, the screen the guided flow is on and the text
+ * of the marking card's status line (null while that card is not drawn): one record per change of the pair. Returns the
+ * reader of the records so far. Nothing leaves the page.
+ */
+export async function screens(page: Page): Promise<() => Promise<{ screen: string; status: string | null }[]>> {
+  await page.addInitScript(() => {
+    const seen: { screen: string; status: string | null }[] = [];
+    Object.assign(window, { screensSeen: seen });
+    new MutationObserver(() => {
+      const screen = document.querySelector('[data-testid="guided"]')?.getAttribute('data-screen');
+      if (!screen) return;
+      const status = document.querySelector('[data-testid="g-old-mount-status"]')?.textContent ?? null;
+      const last = seen[seen.length - 1];
+      if (!last || last.screen !== screen || last.status !== status) seen.push({ screen, status });
+    }).observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { screensSeen: { screen: string; status: string | null }[] }).screensSeen.slice());
+}
+
 export type SampleId = 'planter' | 'headphone-hanger' | 'tray';
 
 /**
- * To the seat card: a sample's button on the drop card, or a file dropped on the page (a drop is taken wherever the
- * page is), and the seat card ready to confirm what it shows. Board is answered first (pickBoardCard): before it, a
- * drop answers nothing. A file whose size is asked or that has a notice stops at Model's drawer instead
- * (openModelDrawer), one with no flat side at Side's.
+ * To the card that follows the wait: a sample's button on the drop card, or a file dropped on the page (a drop is
+ * taken wherever the page is), and that card ready: the seat card, to confirm what it shows, or, for a part on which
+ * skadify finds connectors, the card that asks (`card`). Board is answered first (pickBoardCard): before it, a drop
+ * answers nothing. A file whose size is asked or that has a notice stops at Model's drawer instead (openModelDrawer),
+ * one with no flat side at Side's.
  */
-export async function dropTo(page: Page, what: SampleId | { name: string; bytes: Uint8Array }): Promise<void> {
+export async function dropTo(page: Page, what: SampleId | { name: string; bytes: Uint8Array }, card: 'seat' | 'asked' = 'seat'): Promise<void> {
   if (typeof what === 'string') {
     await expect(page.getByTestId('g-drop')).toBeVisible();
     await page.getByTestId(`g-sample-${what}`).click();
   } else await dropFile(page, what.name, what.bytes);
-  await seated(page);
+  await (card === 'asked' ? askedCard(page) : seated(page));
 }
 
 /** The seat card's Looks good!: side and way up confirmed together, and the seat card gone. */
@@ -93,16 +136,17 @@ export async function answerUse(page: Page, answer: UseAnswer = 'unsure'): Promi
 }
 
 /**
- * On to the download card, as a user who takes what is offered: the seat card's Looks good!, Use answered "Not sure"
- * (skadify then picks the engine's first layout), the hooks card's Looks good!, until the part is built. A drawer, a
- * stopped card or the after card is not answered here: it throws.
+ * On to the download card, as a user who takes what is offered: "Keep them" on the card that asks, where it comes, the seat
+ * card's Looks good!, Use answered "Not sure" (skadify then picks the engine's first layout), the hooks card's Looks
+ * good!, until the part is built. A drawer, a stopped card or the after card is not answered here: it throws.
  */
 export async function toDownload(page: Page): Promise<void> {
   const guided = page.getByTestId('guided');
   for (let guard = 0; guard < 12; guard++) {
     const screen = await guided.getAttribute('data-screen');
     if (screen === 'download') return built(page);
-    if (screen === 'seat') await looksGood(page);
+    if (screen === 'old-mount' && (await page.getByTestId('g-found-keep').count()) > 0) await keepThem(page);
+    else if (screen === 'seat') await looksGood(page);
     else if (screen === 'use') await answerUse(page);
     else if (screen === 'hooks') {
       await cardReady(page, 'g-hooks-good');
@@ -154,30 +198,19 @@ export async function openHandPlacement(page: Page): Promise<void> {
 }
 
 /**
- * The card that removes the connectors a part already has (DESIGN §8.2), opened as a user does: from the seat card,
- * "No, this isn't right", then the link; and the card ready: its list answered and nothing of it working (each working
- * line of its status ends "…").
+ * The card that removes the connectors a part already has (DESIGN §8.2), as a user gets to it: the scan has opened it
+ * (the card that asks; nothing to press), or, on the seat card, its button "Remove connectors the part already has",
+ * which stands in the bar of every state of that card (no detour first). And the card ready: its surfaces answered and
+ * nothing of it working (each working line of its status ends "…"). Which of the two the page is on is read once it
+ * has settled on one: the wait that comes before them is waited out, and the wait holds the seat card of a part that is
+ * asked.
  */
 export async function openOldMount(page: Page): Promise<void> {
-  const no = page.getByTestId('g-seat-no');
-  if (await no.isVisible()) await no.click();
+  const guided = page.getByTestId('guided');
+  await expect(guided).toHaveAttribute('data-screen', /^(old-mount|seat)$/, { timeout: 60_000 });
+  if ((await guided.getAttribute('data-screen')) === 'old-mount') return askedCard(page);
   await cardReady(page, 'g-old-mount-link');
   await page.getByTestId('g-old-mount-link').click();
-  await oldMountReady(page);
-}
-
-/**
- * The seat card's line about connectors the part already has (DESIGN §8.4), once the scan of the part shown has ended:
- * found for sure, maybe, or not at all (also a scan that could not finish).
- */
-export async function found(page: Page, tier: 'sure' | 'maybe' | 'none', timeout = 60_000): Promise<void> {
-  await expect(page.getByTestId('g-found')).toHaveAttribute('data-found', tier, { timeout });
-}
-
-/** The marking card opened by that line's link, "Show what would come off", and ready. */
-export async function showFound(page: Page): Promise<void> {
-  await cardReady(page, 'g-found-show');
-  await page.getByTestId('g-found-show').click();
   await oldMountReady(page);
 }
 
@@ -191,8 +224,11 @@ export async function oldMountReady(page: Page, timeout = 30_000): Promise<void>
  * Marks a surface in the view while the marking card is open and ready: clicks, or taps, down the canvas's centre
  * column, from under the heading's bottom edge to above the bar's top, until the card's `data-marks` rises (a click
  * that hit the part); returns the point. `pointOnPart` finds the part by the hover tint, which the card switches off.
- * A miss writes nothing, so a click is read only once its ray has answered: the page counts the worker's answers
- * (`holdableWorker`, installed before the page loaded), and with the card ready nothing else is with the worker.
+ * A miss writes nothing, and neither does a click on the red (what is shown to come off is already chosen), which
+ * asks the worker twice before it is known to change nothing. So a click is read only once its ray has answered and
+ * nothing more is with the worker: the page counts the worker's answers and the calls still out (`holdableWorker`,
+ * installed before the page loaded), and with the card ready nothing else is with the worker. The red is passed over
+ * as a miss is.
  */
 export async function markOnPart(page: Page, tap = false): Promise<[number, number]> {
   const card = page.getByTestId('g-old-mount');
@@ -211,12 +247,20 @@ export async function markOnPart(page: Page, tap = false): Promise<[number, numb
     await (tap ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
     // The ray's answer, a hit or a miss; the card has drawn a hit a frame later.
     await expect.poll(answered, { message: `the ray of the click at ${x}, ${y} has answered`, intervals: [20, 50, 100], timeout: 30_000 }).toBeGreaterThan(before);
+    await workerIdle(page);
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
     if ((await card.getAttribute('data-marks')) === marks) continue; // a miss: the next point down
     await oldMountReady(page);
     return [x, y];
   }
   throw new Error('no point of the canvas’s centre column is over the part');
+}
+
+/** Nothing is with the worker: every call the page has sent it has been answered (`holdableWorker` counts them). */
+export async function workerIdle(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { callsOut: () => number }).callsOut()), { message: 'every call to the worker has answered', intervals: [20, 50, 100], timeout: 30_000 })
+    .toBe(0);
 }
 
 /** Waits until the geometry worker is up and its test cube measured (the sidebar's data-engine; no visible line). */
@@ -297,17 +341,20 @@ export async function cancelLargeLoad(page: Page): Promise<void> {
  * Holds the geometry worker's answers in the page until release(): a slow model, deterministically.
  * Nothing leaves the page; it only delays messages from the app's own workers, including a worker
  * spawned while answers are held. It takes effect at the page's next navigation. The page also counts
- * the answers it has been given, held or not (`seenAnswers`, which `markOnPart` reads).
+ * the answers it has been given, held or not (`seenAnswers`), and the calls that are out with no answer given yet
+ * (`callsOut`; a worker that is terminated takes its own along); `markOnPart` reads both.
  */
 export async function holdableWorker(
   page: Page,
-): Promise<{ hold: () => Promise<void>; release: () => Promise<void>; answers: () => Promise<number>; pass: () => Promise<void> }> {
+): Promise<{ hold: () => Promise<void>; release: () => Promise<void>; answers: () => Promise<number>; seen: () => Promise<number>; pass: () => Promise<void>; one: () => Promise<number> }> {
   await page.addInitScript(() => {
     const Native = window.Worker;
     let held: Array<() => void> | null = null;
     let answers = 0;
     let seen = 0;
+    const out = new Map<Worker, Set<number>>();
     Object.assign(window, {
+      callsOut: () => [...out.values()].reduce((sum, ids) => sum + ids.size, 0),
       holdAnswers: () => {
         held = [];
         answers = 0;
@@ -319,6 +366,10 @@ export async function holdableWorker(
         held = null;
         for (const answer of answers) answer();
       },
+      giveOne: () => {
+        held?.shift()?.();
+        return held?.length ?? 0;
+      },
     });
     window.Worker = class extends Native {
       set onmessage(handler: ((event: MessageEvent) => void) | null) {
@@ -328,7 +379,10 @@ export async function holdableWorker(
             // An answer carries `ok`; a progress report does not.
             const answer = 'ok' in Object(event.data);
             const give = (): void => {
-              if (answer) seen++;
+              if (answer) {
+                seen++;
+                out.get(this)?.delete((event.data as { id: number }).id);
+              }
               handler(event);
             };
             if (!held) return give();
@@ -339,14 +393,28 @@ export async function holdableWorker(
       get onmessage(): ((event: MessageEvent) => void) | null {
         return super.onmessage;
       }
+      postMessage(...args: unknown[]): void {
+        const call = args[0] as { id?: number; op?: string } | null;
+        if (typeof call?.op === 'string' && typeof call.id === 'number') {
+          if (!out.has(this)) out.set(this, new Set());
+          out.get(this)?.add(call.id);
+        }
+        (super.postMessage as (...a: unknown[]) => void)(...args);
+      }
+      terminate(): void {
+        out.delete(this);
+        super.terminate();
+      }
     };
   });
-  type Holding = { holdAnswers: () => void; releaseAnswers: () => void; heldAnswers: () => number };
+  type Holding = { holdAnswers: () => void; releaseAnswers: () => void; heldAnswers: () => number; giveOne: () => number };
   return {
     hold: () => page.evaluate(() => (window as unknown as Holding).holdAnswers()),
     release: () => page.evaluate(() => (window as unknown as Holding).releaseAnswers()),
     /** How many answers (not progress reports) are held since hold(). */
     answers: () => page.evaluate(() => (window as unknown as Holding).heldAnswers()),
+    /** How many answers the page has been given since it loaded, held first or not. */
+    seen: () => page.evaluate(() => (window as unknown as { seenAnswers: () => number }).seenAnswers()),
     /**
      * Delivers the held answers and holds again in the same task: the call that follows them is sent from
      * microtasks, so its answer is held, not raced. Called once the answer it passes is held.
@@ -357,6 +425,11 @@ export async function holdableWorker(
         w.releaseAnswers();
         w.holdAnswers();
       }),
+    /**
+     * Delivers the oldest held message alone, an answer or a progress report, and keeps holding; resolves to how many
+     * are still held. What each report changes on the page can so be read before the next arrives.
+     */
+    one: () => page.evaluate(() => (window as unknown as Holding).giveOne()),
   };
 }
 
@@ -430,6 +503,65 @@ export async function stagePixels(page: Page): Promise<{ coverage: number; centr
  * A landing's screenshots (COMMON.md): with SHOTS set, saves the page as `docs/launch/shots/<landing>/<state>-desktop.png`
  * at 1280 × 800, or `-phone.png` on the phone project as it is. Without SHOTS it does nothing.
  */
+/**
+ * Where the red of the marking card (what would come off) is drawn, from a screenshot of the canvas with the cards
+ * hidden: the top, the foot and the two sides of the red pixels in page px, how many there are, and `at`, a point well
+ * inside the red (the middle of its longest row), for a click on it. A pixel is red when its red channel is more than
+ * 40 over both others (the part is grey, the stage near white). `count` 0: no red in sight.
+ */
+export async function redSpan(page: Page): Promise<{ top: number; bottom: number; left: number; right: number; count: number; at: [number, number] }> {
+  const canvas = page.getByTestId('viewer-canvas');
+  const overlays = (hide: boolean) =>
+    page.evaluate((hide) => {
+      for (const el of document.querySelectorAll<HTMLElement>('.legend, .status, [data-testid="guided"]')) el.style.visibility = hide ? 'hidden' : '';
+    }, hide);
+  await overlays(true);
+  const [box, png] = await (async () => [(await canvas.boundingBox())!, await canvas.screenshot()] as const)().finally(() => overlays(false));
+  const decoder = await page.context().newPage();
+  try {
+    const red = await decoder.evaluate(async (base64) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]));
+      const { width, height } = bitmap;
+      const context = new OffscreenCanvas(width, height).getContext('2d');
+      if (!context) throw new Error('no 2D context');
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, width, height);
+      let [first, last, left, right, count] = [height, -1, width, -1, 0];
+      // The longest run of red in one row: its length, its row and its first pixel.
+      let [longest, row, from] = [0, 0, 0];
+      for (let y = 0; y < height; y++) {
+        let run = 0;
+        for (let x = 0; x < width; x++) {
+          const i = 4 * (y * width + x);
+          const r = data[i] ?? 0;
+          if (r - (data[i + 1] ?? 0) <= 40 || r - (data[i + 2] ?? 0) <= 40) {
+            run = 0;
+            continue;
+          }
+          count++;
+          first = Math.min(first, y);
+          last = Math.max(last, y);
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          if (++run > longest) [longest, row, from] = [run, y, x - run + 1];
+        }
+      }
+      return { first, last, left, right, count, height, x: from + longest / 2, y: row + 0.5 };
+    }, png.toString('base64'));
+    const scale = box.height / red.height;
+    return {
+      top: box.y + red.first * scale,
+      bottom: box.y + (red.last + 1) * scale,
+      left: box.x + red.left * scale,
+      right: box.x + (red.right + 1) * scale,
+      count: red.count,
+      at: [Math.round(box.x + red.x * scale), Math.round(box.y + red.y * scale)],
+    };
+  } finally {
+    await decoder.close();
+  }
+}
+
 export async function shot(page: Page, info: TestInfo, landing: string, state: string): Promise<void> {
   if (!process.env.SHOTS) return;
   const phone = info.project.name === 'phone';

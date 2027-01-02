@@ -1,28 +1,33 @@
 // The card that removes the connectors a part already has, the part that acts (DESIGN §8.2, §8.4): `OldMount` on a
 // real Controller over a client that records each call and leaves it pending, and, for what must not abort, over the
 // real RpcClient on a worker in this thread that holds a call. With it, what the first load's cards draw of it from
-// those states: the link that opens the card, the line said afterwards, the seat card's line about the connectors the
-// scan found (app/foundMount.ts, whose own rules are foundMount.test's) and the "Looks good!" that waits for it
-// (ui/steps/OldMount.tsx, ui/Guided.tsx).
-import { h } from 'preact';
+// those states: the button that opens the card, the line said afterwards, the wait for the scan (app/foundMount.ts,
+// whose own rules are foundMount.test's), the card worked out behind that wait, which asks, and the seat card that
+// waits for both (ui/steps/OldMount.tsx, ui/Guided.tsx).
+import { h, options, type ComponentChild, type VNode } from 'preact';
 import { renderToString } from 'preact-render-to-string';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { frameOf } from '../../src/analysis/mountFrame';
 import { Controller, type GeomClient } from '../../src/app/controller';
+import { BOARD_BETA } from '../../src/app/copy/board';
+import * as COPY from '../../src/app/copy/oldMount';
 import { oldMountHelp, statusText } from '../../src/app/copy/oldMount';
 import { describeError, ERROR_TEXT } from '../../src/app/errors';
 import { flowView, reconcile } from '../../src/app/flow';
-import { CHECKING_AFTER_MS, foundMountOf } from '../../src/app/foundMount';
-import { guidedScreen, setGuidedFlags } from '../../src/app/guided';
+import { CHECKING_AFTER_MS, foundMountOf, foundState, leadOf } from '../../src/app/foundMount';
+import { asksFirst, guidedScreen, setGuidedFlags } from '../../src/app/guided';
 import { oldMountOf } from '../../src/app/oldMount';
 import { createStore, initialState, type AppState, type BackState, type RemovalState } from '../../src/app/store';
+import { BEHIND_DIST, WALL_DIST } from '../../src/geom/tolerances';
 import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, Vec3 } from '../../src/geom/types';
 import { HARD_CANCEL_MS, RpcClient, type CallOptions, type ReplayCall, type WorkerLike } from '../../src/rpc/client';
-import { AppError, type AppErrorJSON, type ErrorCode, type FoundMount, type GeomOps, type OpArgs, type OpName, type OpResult, type RemovalBlock, type RemovalPreview, type Req, type Res } from '../../src/rpc/protocol';
+import { AppError, type AppErrorJSON, type ErrorCode, type FoundExisting, type FoundMount, type FoundRecess, type GeomOps, type OpArgs, type OpName, type OpResult, type RemovalBlock, type RemovalPreview, type Req, type Res } from '../../src/rpc/protocol';
 import { serve, type Handlers, type ServerPort } from '../../src/rpc/server';
 import { Guided } from '../../src/ui/Guided';
+import { GuidedLater } from '../../src/ui/GuidedLater';
 import type { Later } from '../../src/ui/LaterSteps';
-import { OldMountCard, OldMountLink, RemovedNote, SeatNote } from '../../src/ui/steps/OldMount';
+import { DOUBLE_PRESS_MS } from '../../src/ui/GuidedParts';
+import { OldMountCard, OldMountButton, RemovedNote, ScanShown, ScanWait } from '../../src/ui/steps/OldMount';
 import type { Suggestion, SuggestResult } from '../../src/systems/types';
 
 interface Call {
@@ -53,6 +58,29 @@ class FakeClient implements GeomClient {
 }
 
 const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * The press of the element `testId` of `what` as it is drawn: the `onClick` of the element made with that test id while
+ * `what` renders. (The cards' buttons hold state of their own, so they are read from a render, not called as functions.)
+ */
+function pressIn(what: ComponentChild, testId: string): (() => void) | null {
+  let press: (() => void) | null = null;
+  const before = options.vnode;
+  options.vnode = (vnode: VNode) => {
+    const props = vnode.props as { 'data-testid'?: string; onClick?: () => void };
+    if (typeof vnode.type === 'string' && props['data-testid'] === testId && props.onClick) press = props.onClick;
+    before?.(vnode);
+  };
+  try {
+    renderToString(h('div', null, what));
+  } finally {
+    options.vnode = before;
+  }
+  return press;
+}
+
+/** The scan's answer with a hook find and, where given, a recess find. */
+const both = (mount: FoundMount | null, recess: FoundRecess | null = null): FoundExisting => ({ mount, recess });
 
 function model(name = 'Part'): ModelData {
   return {
@@ -497,6 +525,124 @@ describe('app/oldMount: a click on the part', () => {
   });
 });
 
+describe('app/oldMount: a click on the red', () => {
+  // What is shown to come off stands past the card's plane (A: n·p = 10, outward -y): a point with y below -10.
+  const past = (mm: number): typeof HIT => ({ tri: 7, pointM: [3, -10 - mm, 5], groupId: null });
+  /** A click whose ray answers `hit`: the surface is then asked for, and nothing else has happened yet. */
+  async function pressed({ client, card }: Pick<Opened, 'client' | 'card'>, hit: typeof HIT): Promise<void> {
+    card.markAt(ORIGIN, DIR);
+    await flush();
+    client.last('pick.ray').resolve(hit);
+    await flush();
+  }
+
+  it('the margin is the cut’s own: what stands more than BEHIND_DIST past the plane comes off', () => {
+    expect(BEHIND_DIST).toBe(0.2);
+    expect(BEHIND_DIST).toBeGreaterThan(WALL_DIST);
+  });
+
+  for (const [what, answer] of [
+    ['a spot that is not flat', null],
+    ['a surface the list does not have (a connector’s own face)', { plane: { n: [0, -1, 0], d: 20.6 }, area: 40, depth: 0 }],
+    ['the listed surface already chosen', { plane: { n: [0, -1, 0], d: 10.04 }, area: 6000, depth: 10.6 }],
+  ] as const) {
+    it(`${what}: nothing is written at any moment; the same press behind a chip chosen meanwhile is dropped, and the chip’s preview is sent`, async () => {
+      const s = await opened();
+      const { store, client, card } = s;
+      const before = store.get().removal;
+      const previews = client.count('build.removal');
+      await pressed(s, past(1));
+      // The ray has hit: the surface is asked for, and the card is the same object, not counted and not working.
+      expect(client.last('analyze.surfaceAt').args).toEqual({ tri: 7 });
+      expect(store.get().removal).toBe(before);
+      client.last('analyze.surfaceAt').resolve(answer);
+      await flush();
+      expect(store.get().removal).toBe(before);
+      expect(before).toMatchObject({ selected: 0, plane: A.plane, preview: { pieces: 4 }, marks: 0, working: null, notFlat: false, picked: null });
+      expect(client.count('build.removal')).toBe(previews);
+
+      // The same press behind a ray still out, a chip chosen meanwhile: the click is no longer the latest action and
+      // its ray's answer is dropped; chip B's preview, which waited, is sent.
+      card.markAt(ORIGIN, DIR);
+      await flush();
+      card.select(1);
+      client.last('pick.ray').resolve(past(1));
+      await flush();
+      expect(client.last('build.removal').args).toEqual({ plane: B.plane });
+      client.last('build.removal').resolve(previewOf(B.plane, 2));
+      await flush();
+      expect(s.removal()).toMatchObject({ selected: 1, preview: { pieces: 2 }, working: null, marks: 0 });
+    });
+  }
+
+  it('after a click on the red that changed nothing the card takes the next action as ever', async () => {
+    const s = await opened();
+    const { client, card, removal } = s;
+    await pressed(s, past(1));
+    const untouched = s.store.get().removal;
+    client.last('analyze.surfaceAt').resolve(null);
+    await flush();
+    expect(s.store.get().removal).toBe(untouched);
+    // The card takes the next action as ever: chip C.
+    card.select(2);
+    await flush();
+    expect(client.last('build.removal').args).toEqual({ plane: C.plane });
+    client.last('build.removal').resolve(previewOf(C.plane, 1));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 2, preview: { pieces: 1 }, working: null, marks: 0 });
+  });
+
+  it('another listed surface under the red (a raised pad the connectors stand on): nothing until its surface is known, then it is chosen, counted and previewed', async () => {
+    const s = await opened();
+    const { store, client, removal } = s;
+    const before = store.get().removal;
+    const previews = client.count('build.removal');
+    await pressed(s, past(8));
+    expect(store.get().removal).toBe(before);
+    expect(client.count('build.removal')).toBe(previews);
+    // The pad's top, on Surface B's plane by the list's own rule for repeats.
+    client.last('analyze.surfaceAt').resolve({ plane: { n: [0, -1, 0], d: 18.03 }, area: 900, depth: 2.6 });
+    await flush();
+    expect(removal()).toMatchObject({ selected: 1, plane: B.plane, picked: null, preview: null, notFlat: false, failed: null, working: 'preview', marks: 1 });
+    expect(client.count('build.removal')).toBe(previews + 1);
+    expect(client.last('build.removal').args).toEqual({ plane: B.plane });
+    client.last('build.removal').resolve(previewOf(B.plane, 2));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 1, preview: { pieces: 2 }, working: null, marks: 1 });
+  });
+
+  it('not on the red: a hit within the cut’s margin of the plane, and any hit while nothing is shown to come off, is counted and works before its surface is known', async () => {
+    // Half the margin past the plane: the wall itself, or something too low to come off.
+    const near = await opened();
+    await pressed(near, past(BEHIND_DIST / 2));
+    expect(near.removal()).toMatchObject({ marks: 1, working: 'preview', selected: 0 });
+    near.client.last('analyze.surfaceAt').resolve(null);
+    await flush();
+    expect(near.removal()).toMatchObject({ selected: null, plane: null, notFlat: true, marks: 1, working: null });
+
+    // Just past the margin it is the red.
+    const just = await opened();
+    const same = just.store.get().removal;
+    await pressed(just, past(BEHIND_DIST * 1.5));
+    expect(just.store.get().removal).toBe(same);
+
+    // A refused preview shows no red: the same point 1 mm past the plane is a click as any other.
+    const refused = await opened(undefined, previewOf(A.plane, 0, 'too-much'));
+    await pressed(refused, past(1));
+    expect(refused.removal()).toMatchObject({ marks: 1, working: 'preview' });
+    refused.client.last('analyze.surfaceAt').resolve({ plane: { n: [0, -1, 0], d: 20.6 }, area: 40, depth: 0 });
+    await flush();
+    expect(refused.removal()).toMatchObject({ selected: 'picked', plane: { d: 20.6 }, marks: 1, working: 'preview' });
+
+    // No preview at all (the selection cleared by a spot that was not flat): the same.
+    const none = await opened();
+    await marked(none, null);
+    expect(none.removal()).toMatchObject({ preview: null, plane: null, marks: 1 });
+    await pressed(none, past(1));
+    expect(none.removal()).toMatchObject({ marks: 2, working: 'preview' });
+  });
+});
+
 describe('app/oldMount: Remove them', () => {
   it('removing replaces the model, and the analysis runs again', async () => {
     const { store, client, done, call, before } = await removing();
@@ -538,6 +684,42 @@ describe('app/oldMount: Remove them', () => {
     // Its first connectors went before a unit or body change, which ended what could be put back: nothing is kept.
     const later = await removedOnce(analysed({ model: cut(model()) }));
     expect(later.store.get().restore ?? null).toBeNull();
+  });
+
+  it('Remove them sends the found lips with a cut at the found wall, and nothing with any other cut', async () => {
+    const part = model();
+    const find = (down: Vec3 | null, at: MarkedSurface = A): FoundMount => ({ surface: at, tier: 'sure', confidence: 0.9, matched: 4, others: 0, down });
+    /** What "Remove them" sends with `found` in the store, the card on Surface A or on the chip `chip`. */
+    const sent = async (found: AppState['found'], chip?: number): Promise<unknown> => {
+      const s = await opened(undefined, undefined, analysed({ model: part, ...(found === undefined ? {} : { found }) }));
+      if (chip !== undefined) {
+        s.card.select(chip);
+        await flush();
+        s.client.last('build.removal').resolve(previewOf(([A, B, C][chip] as MarkedSurface).plane));
+        await flush();
+      }
+      void s.card.remove();
+      await flush();
+      return s.client.last('session.removeMount').args;
+    };
+    // The card on the found wall: the plane is the card's own, the lips the find's.
+    expect(await sent(foundState(part, both(find([0, 0, -1]))))).toStrictEqual({ plane: A.plane, down: [0, 0, -1] });
+    // The found wall as the scan fitted it, within the list's tolerance of the row.
+    expect(await sent(foundState(part, both(find([0, 0, -1], { ...A, plane: { n: A.plane.n, d: A.plane.d + 0.04 } }))))).toStrictEqual({ plane: A.plane, down: [0, 0, -1] });
+    // On another chip the found lips did not stand on the cut: nothing of them is sent, not even a key.
+    expect(await sent(foundState(part, both(find([0, 0, -1]))), 1)).toStrictEqual({ plane: B.plane });
+    expect(await sent(foundState(part, both(find([0, 0, -1]))), 2)).toStrictEqual({ plane: C.plane });
+    // A hedged find that has a way down (hooks by themselves, §8.1 step 7b): the same at its wall, the same on another.
+    const hedged: FoundMount = { ...find([0, 0, -1]), tier: 'maybe', confidence: 0.7, matched: 1 };
+    expect(foundState(part, both(hedged)).lead).toMatchObject({ kind: 'mount', tier: 'maybe', down: [0, 0, -1] });
+    expect(await sent(foundState(part, both(hedged)))).toStrictEqual({ plane: A.plane, down: [0, 0, -1] });
+    expect(await sent(foundState(part, both(hedged)), 1)).toStrictEqual({ plane: B.plane });
+    // Lips that say no way, a find of another part, nothing found, and a scan that has not ended.
+    expect(await sent(foundState(part, both(find(null))))).toStrictEqual({ plane: A.plane });
+    expect(await sent(foundState(model(), both(find([0, 0, -1]))))).toStrictEqual({ plane: A.plane });
+    expect(await sent(foundState(part, both(null)))).toStrictEqual({ plane: A.plane });
+    expect(await sent(null)).toStrictEqual({ plane: A.plane });
+    expect(await sent(undefined)).toStrictEqual({ plane: A.plane });
   });
 
   it('remove sends nothing it should not', async () => {
@@ -772,6 +954,17 @@ describe('app/oldMount: Put them back', () => {
   });
 });
 
+/**
+ * The button that opens the card, as drawn: a bordered `.button` whose label is followed by the Beta mark, inside it
+ * and one space after the label (the button's name reads "… already has Beta", not "… hasBeta").
+ * Null when the page has none.
+ */
+const entry = (html: string): { cls: string; text: string; beta: string; disabled: boolean } | null => {
+  const found = /<button([^>]*data-testid="g-old-mount-link"[^>]*)>([^<]*) <span class="g-beta">([^<]*)<\/span><\/button>/.exec(html);
+  return found ? { cls: /class="([^"]*)"/.exec(found[1] ?? '')?.[1] ?? '', text: found[2] ?? '', beta: found[3] ?? '', disabled: /\sdisabled(\s|=|$)/.test(found[1] ?? '') } : null;
+};
+const ENTRY = { cls: 'button', text: 'Remove connectors the part already has', beta: 'Beta', disabled: false };
+
 describe('ui/steps/OldMount: the link and the line said afterwards, drawn from those states', () => {
   /** A button of the drawn markup by its test id: its text, and whether it is disabled. */
   const button = (html: string, testId: string): { text: string; disabled: boolean } | null => {
@@ -817,9 +1010,15 @@ describe('ui/steps/OldMount: the link and the line said afterwards, drawn from t
 
   it('the link that opens the card: there once a side was found, and disabled while something is in flight', () => {
     const { store, controller } = setup();
-    const link = (over: Partial<AppState> = {}): string => renderToString(h(OldMountLink, { state: { ...store.get(), ...over }, controller }));
-    expect(button(link(), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: false });
-    expect(button(link({ busy: { stage: 'candidates', frac: null } }), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: true });
+    const link = (over: Partial<AppState> = {}): string => renderToString(h(OldMountButton, { state: { ...store.get(), ...over }, controller }));
+    // A bordered button, not a link, with the Beta mark inside it and nothing else: the whole of what is drawn.
+    expect(entry(link())).toEqual(ENTRY);
+    expect(link()).toBe('<button type="button" class="button" data-testid="g-old-mount-link">Remove connectors the part already has <span class="g-beta">Beta</span></button>');
+    // Its name, as the text reads: the label and the mark a space apart.
+    expect(link().replace(/<[^>]*>/g, '')).toBe('Remove connectors the part already has Beta');
+    expect(entry(link({ busy: { stage: 'candidates', frac: null } }))).toEqual({ ...ENTRY, disabled: true });
+    // Under an error banner too: its press would do nothing there (`OldMount.start` wants the ready phase).
+    expect(entry(link({ phase: 'error' }))).toEqual({ ...ENTRY, disabled: true });
     const back = store.get().back as NonNullable<AppState['back']>;
     expect(link({ back: { ...back, candidates: [] } })).toBe('');
     expect(link({ back: null })).toBe('');
@@ -829,19 +1028,20 @@ describe('ui/steps/OldMount: the link and the line said afterwards, drawn from t
     // No side selected: the card that asks for one (no fixture reaches it in a browser).
     const back = analysed().back as NonNullable<AppState['back']>;
     const { store, client, controller, card, removal } = setup(analysed({ back: { ...back, picked: null }, up: null, mount: null }));
-    const later = { OldMountLink, SeatNote } as unknown as Later;
+    const later = { OldMountButton } as unknown as Later;
     const page = (chunk: Later | null): string => renderToString(h(Guided, { state: store.get(), view: flowView(store.get()), controller, later: chunk, laterFailed: false, onFile: () => {} }));
     const screen = (): string => guidedScreen(store.get(), flowView(store.get()), { fixing: false, manual: false });
     expect(screen()).toBe('pick-side');
     expect(page(later)).toContain('data-testid="g-pick-side"');
-    expect(button(page(later), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: false });
+    expect(entry(page(later))).toEqual(ENTRY);
+    // In the bar's middle, right after the list's link, as its sibling.
+    expect(page(later)).toMatch(/data-testid="g-side-list"[^>]*>[^<]*<\/button><button[^>]*data-testid="g-old-mount-link"/);
     // Before the later steps' chunk has loaded the card is there without it.
     expect(page(null)).toContain('data-testid="g-pick-side"');
     expect(page(null)).not.toContain('g-old-mount-link');
 
     // The link's press: the card opens over the pick-side card and lists.
-    const press = (OldMountLink({ state: store.get(), controller }) as { props: { onClick: () => void } }).props.onClick;
-    press();
+    pressIn(h(OldMountButton, { state: store.get(), controller }), 'g-old-mount-link')?.();
     expect(screen()).toBe('old-mount');
     await flush();
     client.last('analyze.surfaces').resolve([A]);
@@ -852,7 +1052,7 @@ describe('ui/steps/OldMount: the link and the line said afterwards, drawn from t
     // Back: nothing was changed, and the card it was opened from returns.
     card.end();
     expect(screen()).toBe('pick-side');
-    expect(button(page(later), 'g-old-mount-link')).toEqual({ text: 'Remove connectors the part already has', disabled: false });
+    expect(entry(page(later))).toEqual(ENTRY);
   });
 });
 
@@ -916,7 +1116,7 @@ describe('app/oldMount: the card opened on the surface skadify found', () => {
 
   it('the extra chip is named for who chose it: skadify’s find, then the user’s own click', async () => {
     const off: MarkedSurface = { plane: { n: [1, 0, 0], d: 50 }, area: 1800, depth: 10 };
-    const found: FoundMount = { surface: off, tier: 'sure', confidence: 0.9, matched: 4, others: 0 };
+    const found = leadOf({ surface: off, tier: 'sure', confidence: 0.9, matched: 4, others: 0, down: null }, null);
     const s = await openedOn(off, [A]);
     s.client.last('build.removal').resolve(previewOf(off.plane));
     await flush();
@@ -941,169 +1141,22 @@ describe('app/oldMount: the card opened on the surface skadify found', () => {
   });
 });
 
-describe('ui/steps/OldMount: the seat card’s line about connectors skadify found (§8.4)', () => {
-  afterEach(() => {
-    setGuidedFlags({ fixing: false });
-    vi.useRealTimers();
-  });
-
+describe('ui/steps/OldMount: the seat card’s button and what the scan found (§8.4)', () => {
   const WALL: MarkedSurface = surface(10);
-  const find = (tier: FoundMount['tier']): FoundMount => ({ surface: WALL, tier, confidence: tier === 'sure' ? 0.9 : 0.6, matched: tier === 'sure' ? 4 : 2, others: 0 });
+  const find = (tier: FoundMount['tier']): FoundMount => ({ surface: WALL, tier, confidence: tier === 'sure' ? 0.9 : 0.6, matched: tier === 'sure' ? 4 : 2, others: 0, down: null });
   /** Hangs, the side answered: the seat card as "Here’s how it will hang". */
   const hangs = (over: Partial<AppState> = {}): AppState => analysed({ flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null }, ...over });
-  /** `state` with the scan of its model ended as `mount`. */
-  const scanned = (state: AppState, mount: FoundMount | null): AppState => ({ ...state, found: { model: state.model as ModelData, mount } });
-  const SUGGESTION = { id: 'top', key: 'top', label: 'top', style: 'top', placement: { t: [0, 0], items: [] } } as unknown as Suggestion;
-  const layouts = (suggestions: Suggestion[]): SuggestResult => ({ connectorId: 'skadis.hook', attach: 'fused', suggestions, failure: null });
-  /** The seat card's example, answered: drawn with one layout, or ready with none (no hook fits). */
-  async function exampled({ client, controller }: Pick<ReturnType<typeof setup>, 'client' | 'controller'>, fits = true): Promise<void> {
-    void controller.exampleFor();
-    await flush();
-    client.last('place.suggest').resolve(layouts(fits ? [SUGGESTION] : []));
-    await flush();
-    if (fits) client.last('build.preview').resolve({ connectors: SOLID, removed: null });
-    await flush();
-    expect(controller.example()).toMatchObject({ status: 'ready' });
-  }
-  const note = (state: AppState, controller: Controller): string => renderToString(h(SeatNote, { state, controller }));
-  const attr = (html: string, name: string): string | null => new RegExp(`data-testid="g-found"[^>]*\\s${name}="([^"]*)"`).exec(html)?.[1] ?? null;
-  /** The Beta mark as a find carries it: after a space, inside the sentence's element. */
-  const BETA = ' <span class="g-beta">Beta</span>';
-  /** The found line's sentence, without its Beta mark, and whether its element is a live region. */
-  const said = (html: string): { text: string; live: boolean } => {
-    const m = /data-testid="g-found"[^>]*><span( role="status")?>([^<]*?)(?: <span class="g-beta">Beta<\/span>)?<\/span>/.exec(html);
-    if (!m) throw new Error(`no found line in ${html}`);
-    return { text: m[2] ?? '', live: m[1] !== undefined };
-  };
-  const button = (html: string, testId: string): { text: string; disabled: boolean } | null => {
-    const found = new RegExp(`<button([^>]*data-testid="${testId}"[^>]*)>([^<]*)</button>`).exec(html);
-    return found ? { text: found[2] ?? '', disabled: /\sdisabled(\s|=|$)/.test(found[1] ?? '') } : null;
-  };
 
-  it('says a sure find as a statement and a maybe hedged, each with the Beta mark and the link', async () => {
-    const s = setup(hangs());
-    await exampled(s);
-    const sure = note(scanned(s.store.get(), find('sure')), s.controller);
-    expect(said(sure).text).toBe('skadify found connectors this part already has.');
-    expect(attr(sure, 'data-found')).toBe('sure');
-    // The mark is in the sentence's element, so a find that arrives is announced with it, and a space apart, so the
-    // sentence wraps whole and copies apart from it; the link follows outside.
-    expect(sure).toContain(`<span>skadify found connectors this part already has.${BETA}</span> <button`);
-    expect(sure.match(/g-beta/g)).toHaveLength(1);
-    expect(button(sure, 'g-found-show')).toEqual({ text: 'Show what would come off', disabled: false });
-    expect(sure).not.toContain('g-removed');
-    const maybe = note(scanned(s.store.get(), find('maybe')), s.controller);
-    expect(said(maybe).text).toBe('This part may already have connectors.');
-    expect(attr(maybe, 'data-found')).toBe('maybe');
-    expect(maybe).toContain(`<span>This part may already have connectors.${BETA}</span> <button`);
-    expect(button(maybe, 'g-found-show')).toEqual({ text: 'Show what would come off', disabled: false });
-    // While something is in flight the link waits, as the bar's link does.
-    expect(button(note({ ...scanned(s.store.get(), find('sure')), busy: { stage: 'frame', frac: null } }, s.controller), 'g-found-show')?.disabled).toBe(true);
-  });
-
-  it('says nothing when nothing was found or the scan could not finish, and before the scan has ended', async () => {
-    const s = setup(hangs());
-    await exampled(s);
-    const none = note(scanned(s.store.get(), null), s.controller);
-    expect(said(none).text).toBe('');
-    expect(attr(none, 'data-found')).toBe('none');
-    expect(none).not.toContain('g-beta');
-    expect(none).not.toContain('g-found-show');
-    // Not ended: the element is there, empty, with no `data-found`.
-    const waiting = note(s.store.get(), s.controller);
-    expect(said(waiting).text).toBe('');
-    expect(attr(waiting, 'data-found')).toBeNull();
-    expect(waiting).toMatch(/^<span class="g-note g-found" data-testid="g-found"><span role="status"><\/span><\/span>$/);
-    // The answer of another part is no answer for this one.
-    const other = note({ ...s.store.get(), found: { model: model('Other'), mount: find('sure') } }, s.controller);
-    expect(said(other).text).toBe('');
-    expect(attr(other, 'data-found')).toBeNull();
-  });
-
-  it('a note drawn before the scan ended is a live region; one drawn with the answer in hand is not', async () => {
-    const s = setup(hangs());
-    await exampled(s);
-    expect(said(note(s.store.get(), s.controller))).toEqual({ text: '', live: true });
-    expect(said(note(scanned(s.store.get(), find('sure')), s.controller))).toEqual({ text: 'skadify found connectors this part already has.', live: false });
-    expect(said(note(scanned(s.store.get(), null), s.controller)).live).toBe(false);
-    // The link is outside the sentence's element either way: the element ends with the Beta mark, then the link.
-    expect(note(scanned(s.store.get(), find('sure')), s.controller)).toMatch(/<span>[^<]*<span class="g-beta">Beta<\/span><\/span> <button[^>]*data-testid="g-found-show"/);
-  });
-
-  it('after a removal that left connectors: one sentence for either tier, under the removed line', async () => {
-    const s = await removedOnce(hangs());
-    await exampled(s);
-    for (const tier of ['sure', 'maybe'] as const) {
-      const html = note(scanned(s.store.get(), find(tier)), s.controller);
-      expect(html.indexOf('data-testid="g-removed"')).toBeGreaterThanOrEqual(0);
-      expect(html.indexOf('data-testid="g-removed"')).toBeLessThan(html.indexOf('data-testid="g-found"'));
-      expect(html).toContain('skadify removed the old connectors.');
-      expect(button(html, 'g-put-back')).toEqual({ text: 'Put them back', disabled: false });
-      expect(said(html).text).toBe('This part may still have connectors.');
-      expect(attr(html, 'data-found')).toBe(tier);
-      expect(html).toContain(`<span>This part may still have connectors.${BETA}</span> <button`);
-      expect(button(html, 'g-found-show')).toEqual({ text: 'Show what would come off', disabled: false });
-      expect(html).not.toContain('already ha');
-    }
-    // After a cut at the found wall nothing is found, and only the removed line is said.
-    const clean = note(scanned(s.store.get(), null), s.controller);
-    expect(clean).toContain('skadify removed the old connectors.');
-    expect(said(clean).text).toBe('');
-  });
-
-  it('the found line always has its link: on the plain card, on the detour and when no hook fits; the bar’s link is where it was', async () => {
-    const SHOW = { text: 'Show what would come off', disabled: false };
-    const BAR = { text: 'Remove connectors the part already has', disabled: false };
-    const bar = (state: AppState, controller: Controller): string => renderToString(h(OldMountLink, { state, controller }));
-    // The six states: a find or none × the plain card, the detour, no hook fits.
-    for (const where of ['plain', 'detour', 'no hook fits'] as const) {
-      const s = setup(hangs());
-      await exampled(s, where !== 'no hook fits');
-      setGuidedFlags({ fixing: where === 'detour' });
-      for (const mount of [find('sure'), find('maybe'), null]) {
-        const state = scanned(s.store.get(), mount);
-        const html = note(state, s.controller);
-        const name = `${where}, ${mount?.tier ?? 'nothing found'}`;
-        // A find's sentence has its link, wherever the card stands; nothing found, neither.
-        expect(said(html).text, name).toBe(mount === null ? '' : mount.tier === 'sure' ? 'skadify found connectors this part already has.' : 'This part may already have connectors.');
-        expect(button(html, 'g-found-show'), name).toEqual(mount === null ? null : SHOW);
-        expect(html.match(/g-beta/g) ?? [], name).toHaveLength(mount === null ? 0 : 1);
-        // The bar's link is the same component in every state: where it is drawn is the card's (ui/Guided.tsx), on
-        // the detour, when no hook fits, and on the pick-side card, as before.
-        expect(button(bar(state, s.controller), 'g-old-mount-link'), name).toEqual(BAR);
-      }
-      setGuidedFlags({ fixing: false });
-    }
-    // A part with no listed side: the marking card does not open there, so neither the sentence nor a link is drawn.
-    const s = setup(hangs());
-    await exampled(s);
-    const state = scanned(s.store.get(), find('sure'));
-    const back = state.back as NonNullable<AppState['back']>;
-    const unlisted: AppState = { ...state, back: { ...back, candidates: [] } };
-    for (const fixing of [false, true]) {
-      setGuidedFlags({ fixing });
-      const html = note(unlisted, s.controller);
-      expect(said(html)).toEqual({ text: '', live: false });
-      expect(html).not.toContain('g-found-show');
-      expect(html).not.toContain('g-beta');
-      expect(bar(unlisted, s.controller)).toBe('');
-    }
-    setGuidedFlags({ fixing: false });
-    // After a removal that left connectors the one sentence has its link in the three states too.
-    const cut = setup(hangs({ model: { ...model('Main'), removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } } }));
-    await exampled(cut, false);
-    const still = note(scanned(cut.store.get(), find('maybe')), cut.controller);
-    expect(said(still).text).toBe('This part may still have connectors.');
-    expect(button(still, 'g-found-show')).toEqual(SHOW);
-  });
-
-  it('the bar’s link opens the card on the found surface too once an answer stands, and on the first row before', async () => {
+  it('the button opens the card on the found surface once an answer stands, and on the first row before; the card it opens asks nothing', async () => {
     const off: MarkedSurface = { plane: { n: [1, 0, 0], d: 50 }, area: 1800, depth: 10 };
     for (const answered of [true, false]) {
       const s = setup(hangs());
-      await exampled(s);
-      if (answered) s.store.set({ found: { model: s.store.get().model as ModelData, mount: { ...find('sure'), surface: off } } });
-      (OldMountLink({ state: s.store.get(), controller: s.controller }) as { props: { onClick: () => void } }).props.onClick();
+      // The find was kept ("Keep them"): the seat card is on screen, with its button.
+      if (answered) s.store.set({ found: foundState(s.store.get().model as ModelData, both({ ...find('sure'), surface: off }), true) });
+      pressIn(h(OldMountButton, { state: s.store.get(), controller: s.controller }), 'g-old-mount-link')?.();
+      // Written at once, as the button's card always was, and without `asked`: its own title, no "Keep them".
+      expect(s.removal()).toMatchObject({ working: 'list', surfaces: null });
+      expect('asked' in s.removal()).toBe(false);
       await flush();
       s.client.last('analyze.surfaces').resolve([A, B]);
       await flush();
@@ -1111,33 +1164,483 @@ describe('ui/steps/OldMount: the seat card’s line about connectors skadify fou
         expect(s.removal()).toMatchObject({ selected: 'picked', plane: off.plane });
         expect(s.removal().picked).toBe(off);
       } else expect(s.removal()).toMatchObject({ selected: 0, plane: A.plane, picked: null });
+      expect('asked' in s.removal()).toBe(false);
+      const html = renderToString(h(OldMountCard, { removal: s.removal(), found: s.store.get().found?.lead, controller: s.controller }));
+      expect(/<h2[^>]*id="g-title"[^>]*>([^<]*)<\/h2>/.exec(html)?.[1]).toBe(COPY.OLD_MOUNT_TITLE);
+      expect(html).not.toContain('g-found-keep');
     }
   });
+});
 
-  it('“Checking…” is said only once the scan has been out for 300 ms, and goes with the answer', async () => {
+describe('ui/steps/OldMount: the wait for the scan, and the card that asks (§8.4)', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  const WALL: MarkedSurface = surface(10);
+  const find = (tier: FoundMount['tier']): FoundMount => ({ surface: WALL, tier, confidence: tier === 'sure' ? 0.9 : 0.6, matched: tier === 'sure' ? 4 : 2, others: 0, down: null });
+  const hangs = (over: Partial<AppState> = {}): AppState => analysed({ flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null }, ...over });
+  const NO_LAYOUT: SuggestResult = { connectorId: 'skadis.hook', attach: 'fused', suggestions: [], failure: null };
+  /** The seat card's example answered, with no layout: nothing to preview, and the scan may be asked. */
+  async function exampled({ client, controller }: Pick<ReturnType<typeof setup>, 'client' | 'controller'>): Promise<void> {
+    void controller.exampleFor();
+    await flush();
+    client.last('place.suggest').resolve(NO_LAYOUT);
+    await flush();
+  }
+  const button = (html: string, testId: string): { text: string; disabled: boolean } | null => {
+    const found = new RegExp(`<button([^>]*data-testid="${testId}"[^>]*)>(?:<svg.*?</svg>)?([^<]*)</button>`).exec(html);
+    return found ? { text: found[2] ?? '', disabled: /\sdisabled(\s|=|$)/.test(found[1] ?? '') } : null;
+  };
+  const CHECKING = 'Checking for connectors the part already has…';
+  const SPINNER = '<span class="g-spinner" aria-hidden="true"></span>';
+
+  it('the wait for the scan: a live line that is empty and the spinner until 300 ms, then the sentence and the bar; the bar has no value before the first fraction', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const s = setup(hangs());
     await exampled(s);
     const scans = foundMountOf(s.controller);
-    const line = (): { text: string; live: boolean } => said(note(s.store.get(), s.controller));
+    const wait = (): string => renderToString(h(ScanWait, { state: s.store.get(), controller: s.controller }));
+    const EMPTY = `<p class="g-status g-scan" role="status" data-testid="g-scan"></p>${SPINNER}`;
+    // Before the scan is asked, and for its first 300 ms: the live line is on the card, empty, with the spinner.
+    expect(wait()).toBe(EMPTY);
     scans.want();
-    expect(s.client.count('analyze.mounts')).toBe(1);
+    expect(s.client.count('analyze.existing')).toBe(1);
     vi.advanceTimersByTime(CHECKING_AFTER_MS - 1);
-    expect(line()).toEqual({ text: '', live: true });
+    expect(wait()).toBe(EMPTY);
+    // A fraction that arrives within the 300 ms shows nothing either.
+    const say = (frac: number | null): void => s.client.last('analyze.existing').options.onProgress?.({ stage: 'detect', frac });
+    say(null);
+    expect(wait()).toBe(EMPTY);
+
+    // Out for 300 ms: the sentence in the same line, and the bar in the spinner's place, named by the sentence. No
+    // value before the worker's first fraction: the browser draws that as a bar that says only "under way".
     vi.advanceTimersByTime(1);
-    expect(line()).toEqual({ text: 'Checking for connectors the part already has…', live: true });
-    // No Beta mark and no link while it checks: there is nothing to act on yet.
-    expect(note(s.store.get(), s.controller)).not.toMatch(/g-beta|g-found-show/);
-    expect(attr(note(s.store.get(), s.controller), 'data-found')).toBeNull();
-    s.client.last('analyze.mounts').resolve(find('maybe'));
+    const checking = renderToString(h(ScanShown, { checking: true, said: true, value: scans.progress() }));
+    expect(checking).toMatch(new RegExp(`^<p class="g-status g-scan" role="status" data-testid="g-scan">${CHECKING}</p><progress[^>]*></progress>$`));
+    const bar = (html: string): string => /<progress([^>]*)>/.exec(html)?.[1] ?? '';
+    expect(bar(checking)).toContain('class="g-scan-bar"');
+    expect(bar(checking)).toContain('data-testid="g-scan-bar"');
+    expect(bar(checking)).toContain('max="1"');
+    expect(bar(checking)).toContain(`aria-label="${CHECKING}"`);
+    expect(bar(checking)).not.toMatch(/\svalue=/);
+    expect(checking).not.toContain('g-spinner');
+    // A mount that finds the sentence already due (the card come back to) leaves the line empty in its first commit,
+    // with the same bar: the line is on the card before its text.
+    expect(wait()).toBe(checking.replace(`>${CHECKING}</p>`, '></p>'));
+
+    // The fractions: the bar's value, which only rises.
+    say(0);
+    expect(bar(wait())).toMatch(/\svalue="0"/);
+    say(0.25);
+    expect(bar(wait())).toMatch(/\svalue="0.25"/);
+    say(0.1);
+    expect(bar(wait())).toMatch(/\svalue="0.25"/);
+    say(0.75);
+    expect(bar(wait())).toMatch(/\svalue="0.75"/);
+    // The scan sets no `busy`, so the card it is on has no Cancel.
+    expect(s.store.get().busy).toBeNull();
+
+    // The answer, with a find: the wait goes on for the card that shows it in red. The sentence and the bar stay, and
+    // the bar has no value again: the list and the cut report no fraction.
+    s.client.last('analyze.existing').resolve(both(find('sure')));
     await flush();
-    expect(line().text).toBe('This part may already have connectors.');
+    expect(s.store.get().found).toEqual(foundState(s.store.get().model as ModelData, both(find('sure'))));
+    expect(guidedScreen(s.store.get(), flowView(s.store.get()), { fixing: false, manual: false })).toBe('wait');
+    expect(scans.checking()).toBe(true);
+    expect(wait()).toBe(checking.replace(`>${CHECKING}</p>`, '></p>'));
+    expect(bar(wait())).not.toMatch(/\svalue=/);
+    // The card in the store: the sentence and the bar go (the card takes the wait card's place).
+    s.store.set({ removal: { surfaces: [A], picked: null, selected: 0, plane: A.plane, preview: previewOf(A.plane), notFlat: false, marks: 0, working: null, failed: null, asked: true } });
     expect(scans.checking()).toBe(false);
+    s.store.set({ removal: null });
+    expect(wait()).toBe(EMPTY);
+
+    // With nothing found the answer ends the wait by itself.
+    const none = setup(hangs());
+    await exampled(none);
+    const plain = foundMountOf(none.controller);
+    plain.want();
+    vi.advanceTimersByTime(CHECKING_AFTER_MS);
+    expect(plain.checking()).toBe(true);
+    none.client.last('analyze.existing').resolve(both(null));
+    await flush();
+    expect(plain.checking()).toBe(false);
+    expect(renderToString(h(ScanWait, { state: none.store.get(), controller: none.controller }))).toBe(EMPTY);
+  });
+
+  it('the card that asks: its words, the Beta mark, Keep them keeps and closes', async () => {
+    const off: MarkedSurface = { plane: { n: [1, 0, 0], d: 50 }, area: 1800, depth: 10 };
+    const sure: FoundMount = { ...find('sure'), surface: off };
+    const s = setup(hangs());
+    await exampled(s);
+    const part = s.store.get().model as ModelData;
+    s.store.set({ found: foundState(part, both(sure)) });
+    const lead = s.store.get().found?.lead;
+    const screen = (): string => guidedScreen(s.store.get(), flowView(s.store.get()), { fixing: false, manual: false });
+    // Held behind the wait until the card is whole.
+    expect(screen()).toBe('wait');
+    s.card.start(lead?.surface, true);
+    await flush();
+    s.client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    expect(screen()).toBe('wait');
+    expect((s.client.last('build.removal').args as { plane: Plane }).plane).toBe(off.plane);
+    s.client.last('build.removal').resolve(previewOf(off.plane));
+    await flush();
+    expect(screen()).toBe('old-mount');
+    expect(s.removal()).toMatchObject({ asked: true, selected: 'picked', plane: off.plane, working: null, failed: null });
+    expect(s.removal().picked).toBe(off);
+
+    const card = (over: Partial<RemovalState> = {}): string => renderToString(h(OldMountCard, { removal: { ...s.removal(), ...over }, found: lead, controller: s.controller }));
+    const html = card();
+    // The marking card itself, with the question as its title and why as the first sentence of its help.
+    expect(html).toMatch(/^<section class="g-card" data-testid="g-old-mount"/);
+    expect(html).not.toMatch(/data-found|g-found-card|g-found-go|g-found-show/);
+    expect(/<h2[^>]*id="g-title"[^>]*>([^<]*)<\/h2>/.exec(html)?.[1]).toBe('Remove the old connectors first?');
+    expect(/<p class="g-help">([^<]*)<\/p>/.exec(html)?.[1]).toBe(`The side that goes on the board is easier to find without them. ${oldMountHelp('Click')}`);
+    expect(/<p class="g-help">([^<]*)<\/p>/.exec(html)?.[1]).toBe('The side that goes on the board is easier to find without them. Click the flat surface they stand on.');
+    // The Beta mark, once: in the heading's part that minimizing folds away, after the help.
+    expect(BOARD_BETA).toBe('Beta');
+    expect(html.match(/<span class="g-beta">Beta<\/span>/g)).toHaveLength(1);
+    const more = html.slice(html.indexOf('id="g-head-more"'), html.indexOf('class="g-bar"'));
+    expect(more.indexOf('class="g-help"')).toBeGreaterThan(0);
+    expect(more.indexOf('class="g-beta"')).toBeGreaterThan(more.indexOf('class="g-help"'));
+    expect(html).toContain('data-testid="g-min"');
+    // What it found is the chip that is checked, by skadify's name for it; the sentence says what would come off.
+    expect([...html.matchAll(/<button[^>]*role="radio"[^>]*aria-checked="(true|false)"[^>]*>(?:<span[^>]*>[^<]*<\/span>)?\s*([^<]*)<\/button>/g)].map((m) => [(m[2] ?? '').trim(), m[1]])).toEqual([
+      ['Surface A', 'false'],
+      ['Surface B', 'false'],
+      ['The surface skadify found', 'true'],
+    ]);
+    expect(html).toContain('>This removes 4 pieces that stick out up to 10.6 mm.</p>');
+    // The two answers, as one pair in the bar's right-hand slot: "Keep them" first, a plain button; "Remove them" the
+    // primary, without the check mark (it cuts).
+    expect(html).toMatch(/<div class="g-bar-right"><div class="g-pair"><button type="button" class="button" data-testid="g-found-keep">Keep them<\/button><button type="button" class="g-go" data-testid="g-old-mount-go">Remove them<\/button><\/div><\/div>/);
+    expect(button(html, 'g-found-keep')).toEqual({ text: 'Keep them', disabled: false });
+    expect(html).toContain('data-testid="g-back"');
+    // "Keep them" is an answer while a preview is asked for, and whatever the preview says; not while it removes.
+    expect(button(card({ working: 'preview', preview: null }), 'g-found-keep')?.disabled).toBe(false);
+    expect(button(card({ preview: previewOf(off.plane, 0, 'nothing') }), 'g-found-keep')?.disabled).toBe(false);
+    expect(button(card({ working: 'remove' }), 'g-found-keep')?.disabled).toBe(true);
+    // Without `asked` (the button's card) the same state draws no "Keep them" and the card's own title.
+    const plain = renderToString(h(OldMountCard, { removal: { ...s.removal(), asked: undefined } as RemovalState, found: lead, controller: s.controller }));
+    expect(plain).not.toContain('g-found-keep');
+    expect(/<h2[^>]*id="g-title"[^>]*>([^<]*)<\/h2>/.exec(plain)?.[1]).toBe(COPY.OLD_MOUNT_TITLE);
+    expect(/<p class="g-help">([^<]*)<\/p>/.exec(plain)?.[1]).toBe(oldMountHelp('Click'));
+
+    // Through the chunk's cards, as the first load hands the screen over.
+    const later = { GuidedLater, OldMountButton, ScanWait, RemovedNote } as unknown as Later;
+    const page = (): string => renderToString(h(Guided, { state: s.store.get(), view: flowView(s.store.get()), controller: s.controller, later, laterFailed: false, onFile: () => {} }));
+    expect(page()).toMatch(/^<div class="guided" data-screen="old-mount" data-testid="guided"><section class="g-card" data-testid="g-old-mount"/);
+    expect(page()).toContain('data-testid="g-found-keep"');
+    expect(page()).not.toContain('data-testid="g-seat"');
+
+    // Back from the card is the file, as the seat card's.
+    const asked = (): ComponentChild => h(OldMountCard, { removal: s.removal(), found: lead, controller: s.controller });
+    const before = s.store.get().flow;
+    pressIn(asked(), 'g-back')?.();
+    expect(flowView(s.store.get()).shown).toBe('model');
+    s.store.set({ flow: before });
+    expect(screen()).toBe('old-mount');
+
+    // "Keep them": the flag, for this part, and the card closed; the seat card, with the button. Nothing was removed.
+    pressIn(asked(), 'g-found-keep')?.();
+    expect(s.store.get().found).toEqual(foundState(part, both(sure), true));
+    expect(s.store.get().removal).toBeNull();
+    expect(screen()).toBe('seat');
+    const seat = page();
+    expect(seat).toContain('data-testid="g-seat"');
+    expect(seat).not.toMatch(/g-found|data-found/);
+    // The seat card's buttons stand where the answers stood: held for the time a double click takes.
+    expect(entry(seat)).toEqual({ ...ENTRY, disabled: true });
+    await new Promise((resolve) => setTimeout(resolve, DOUBLE_PRESS_MS + 20));
+    expect(entry(page())).toEqual(ENTRY);
+    expect(s.client.count('session.removeMount')).toBe(0);
+    expect(s.store.get().model).toBe(part);
+    // No scan was asked by any of it, and the kept part is not asked again.
+    expect(s.client.count('analyze.existing')).toBe(0);
+    expect(asksFirst(s.store.get(), { fixing: false, manual: false })).toBe(false);
+    // The seat card's button opens the card on the same surface, without the question.
+    pressIn(h(OldMountButton, { state: s.store.get(), controller: s.controller }), 'g-old-mount-link')?.();
+    await flush();
+    s.client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    expect(s.removal()).toMatchObject({ selected: 'picked', plane: off.plane });
+    expect('asked' in s.removal()).toBe(false);
+  });
+
+  it('Put them back keeps them: the part that comes back is not asked again', async () => {
+    const s = await removedOnce(hangs());
+    const { store, client, controller, card } = s;
+    const original = s.before.model as ModelData;
+    const scans = foundMountOf(controller);
+    const screen = (): string => guidedScreen(store.get(), flowView(store.get()), { fixing: false, manual: false });
+    // The cleaned part's own scan, as its wait asks it: something is still found, and a cut part is not asked again.
+    /** The new part's Model answered and its side picked, as `analysed()` has it: Hangs is shown. */
+    const toHangs = (): void => {
+      controller.autoAnswerModel();
+      store.set({ back: { ...(store.get().back as BackState), chosen: 'picked', picked: SIDE } });
+      controller.confirmSide();
+      expect(flowView(store.get()).shown).toBe('hangs');
+    };
+    toHangs();
+    await exampled(s);
+    scans.want();
+    expect(client.count('analyze.existing')).toBe(1);
+    client.last('analyze.existing').resolve(both(find('sure')));
+    await flush();
+    expect(store.get().found).toEqual(foundState(s.result, both(find('sure'))));
+    expect(screen()).toBe('seat');
+
+    // "Put them back": the very object from before the removal.
+    const back = card.putBack();
+    await flush();
+    client.last('session.load').resolve(structuredClone(original));
+    await back;
+    expect(store.get().model).toBe(original);
+    expect(store.get().found).toBeNull();
+    await analysedAgain(client);
+    toHangs();
+    // It is scanned again, as any part; until its answer the wait card stays.
+    expect(screen()).toBe('wait');
+    await exampled(s);
+    scans.want();
+    expect(client.count('analyze.existing')).toBe(2);
+    // The same sure find that brought the card that asks before the removal: now written kept, so the seat card comes,
+    // with its button. The user asked for these connectors a moment ago.
+    client.last('analyze.existing').resolve(both(find('sure')));
+    await flush();
+    expect(store.get().found).toEqual(foundState(original, both(find('sure')), true));
+    expect(asksFirst(store.get(), { fixing: false, manual: false })).toBe(false);
+    expect(foundMountOf(controller).checking()).toBe(false);
+    expect(screen()).toBe('seat');
+    const later = { GuidedLater, OldMountButton, ScanWait, RemovedNote } as unknown as Later;
+    const page = renderToString(h(Guided, { state: store.get(), view: flowView(store.get()), controller, later, laterFailed: false, onFile: () => {} }));
+    expect(page).toContain('data-testid="g-seat"');
+    expect(page).toContain('data-testid="g-old-mount-link"');
+    expect(page).not.toMatch(/g-found|g-old-mount"/);
+
+    // A put-back that is cancelled marks a part that is not on screen: the cleaned part's answer is as it was.
+    const stopped = await removedOnce(hangs());
+    stopped.store.set({ found: foundState(stopped.result, both(find('maybe'))) });
+    const second = stopped.card.putBack();
+    await flush();
+    stopped.controller.cancel();
+    stopped.client.last('session.load').reject(failure('cancelled'));
+    await second;
+    expect(stopped.store.get().model).toBe(stopped.result);
+    expect(stopped.store.get().found).toEqual(foundState(stopped.result, both(find('maybe'))));
   });
 });
 
-describe('ui/Guided: “Looks good!” waits for the scan of the part shown (§8.4)', () => {
-  const later = { OldMountLink, SeatNote } as unknown as Later;
+describe('a slotted plate leads: the cards read the find that is said (§8.4)', () => {
+  afterEach(() => void setGuidedFlags({ fixing: false }));
+
+  /** The hook wall (row B of the lists below) and the surface the plate stands on, each as the scan answers it. */
+  const WALL: MarkedSurface = { ...B, plane: { ...B.plane } };
+  const BACK: MarkedSurface = { plane: { n: [0, 1, 0], d: 30 }, area: 4042.9, depth: 6.5 };
+  const hooks = (down: Vec3 | null = null): FoundMount => ({ surface: WALL, tier: 'sure', confidence: 0.9, matched: 4, others: 0, down });
+  const SLOTS: FoundRecess = { kind: 'slot', surface: { plane: { n: [0, 1, 0], d: 36.5 }, area: 1900, depth: 0 }, tier: 'sure', confidence: 0.9, slots: [], pitch: null, others: 0, standsOn: null };
+  const PLATE: FoundRecess = { ...SLOTS, standsOn: BACK };
+  const hangs = (over: Partial<AppState> = {}): AppState => analysed({ flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null }, ...over });
+  const screen = (s: AppState): string => guidedScreen(s, flowView(s), { fixing: false, manual: false });
+  /** The seat card's example answered with no layout: the scan may be asked. */
+  async function exampled({ client, controller }: Pick<ReturnType<typeof setup>, 'client' | 'controller'>): Promise<void> {
+    void controller.exampleFor();
+    await flush();
+    client.last('place.suggest').resolve({ connectorId: 'skadis.hook', attach: 'fused', suggestions: [], failure: null });
+    await flush();
+  }
+  /** The surface the marking card was opened on by `press`, with the list answered as `[A, B]`. */
+  const opensOn = async (s: ReturnType<typeof setup>, press: (() => void) | null): Promise<RemovalState> => {
+    if (!press) throw new Error('no such button');
+    press();
+    await flush();
+    s.client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    const removal = s.removal();
+    // The card's calls go one behind another: the preview is answered before the card is left.
+    s.client.last('build.removal').resolve(previewOf(removal.plane as Plane, 1));
+    await flush();
+    s.card.end();
+    return removal;
+  };
+  /** The scan's card worked out behind the wait, as the wait asks for it: the list `[A, B]`, one piece previewed. */
+  const askedOn = async (s: ReturnType<typeof setup>): Promise<RemovalState> => {
+    const lead = s.store.get().found?.lead;
+    s.card.start(lead?.surface, true);
+    await flush();
+    s.client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    s.client.last('build.removal').resolve(previewOf((s.client.last('build.removal').args as { plane: Plane }).plane, 1));
+    await flush();
+    return s.removal();
+  };
+  const chipsOf = (html: string): string[] => [...html.matchAll(/<button[^>]*role="radio"[^>]*>(?:<span[^>]*>[^<]*<\/span>)?\s*([^<]*)<\/button>/g)].map((m) => (m[1] ?? '').trim());
+  const button = (s: ReturnType<typeof setup>): (() => void) | null => pressIn(h(OldMountButton, { state: s.store.get(), controller: s.controller }), 'g-old-mount-link');
+
+  it('a slotted plate leads: the card that asks and the chip in their existing words', async () => {
+    const s = setup(hangs());
+    await exampled(s);
+    const part = s.store.get().model as ModelData;
+    s.store.set({ found: foundState(part, both(null, PLATE)) });
+    // Asked, as any find that leads: the wait, then the card on the plate's back, in the words of every such card.
+    expect(asksFirst(s.store.get(), { fixing: false, manual: false })).toBe(true);
+    expect(screen(s.store.get())).toBe('wait');
+    const first = await askedOn(s);
+    expect(screen(s.store.get())).toBe('old-mount');
+    expect(first).toMatchObject({ asked: true, selected: 'picked', plane: BACK.plane, working: null });
+    expect(first.picked).toBe(PLATE.standsOn);
+    const card = renderToString(h(OldMountCard, { removal: first, found: s.store.get().found?.lead, controller: s.controller }));
+    expect(/<h2[^>]*id="g-title"[^>]*>([^<]*)<\/h2>/.exec(card)?.[1]).toBe(COPY.FOUND_TITLE);
+    expect(/<p class="g-help">([^<]*)<\/p>/.exec(card)?.[1]).toBe(`${COPY.FOUND_WHY} ${oldMountHelp('Click')}`);
+    expect(card.match(/<span class="g-beta">Beta<\/span>/g)).toHaveLength(1);
+    expect(chipsOf(card)).toEqual(['Surface A', 'Surface B', COPY.OLD_MOUNT_FOUND]);
+    expect(card).toContain(`>${COPY.FOUND_KEEP}</button>`);
+
+    // "Keep them": the seat card; its button opens the card on the same surface, without the question.
+    s.card.keep();
+    expect(s.store.get().found).toEqual(foundState(part, both(null, PLATE), true));
+    expect(screen(s.store.get())).toBe('seat');
+    const again = await opensOn(s, button(s));
+    expect(again.picked).toBe(PLATE.standsOn);
+    expect('asked' in again).toBe(false);
+
+    // After a removal that left a plate (the hooks came off first): the seat card, and nothing asked.
+    const cutPart = cut(part);
+    const after = { ...s.store.get(), model: cutPart, found: foundState(cutPart, both(null, PLATE)) };
+    expect(asksFirst(after, { fixing: false, manual: false })).toBe(false);
+    expect(screen(after)).toBe('seat');
+
+    // Slots with nothing the cut can take off: nothing leads, nothing is asked, and the button opens on the first row.
+    const slots = setup(hangs());
+    slots.store.set({ found: foundState(slots.store.get().model as ModelData, both(null, SLOTS)) });
+    expect(asksFirst(slots.store.get(), { fixing: false, manual: false })).toBe(false);
+    expect(screen(slots.store.get())).toBe('seat');
+    expect(await opensOn(slots, button(slots))).toMatchObject({ selected: 0, picked: null });
+  });
+
+  it('sure hooks and a plate on one part: every way in opens on the hook wall, none on the plate’s back', async () => {
+    const s = setup(hangs());
+    await exampled(s);
+    const part = s.store.get().model as ModelData;
+    const mount = hooks();
+    s.store.set({ found: foundState(part, both(mount, PLATE)) });
+    expect(s.store.get().found?.lead).toMatchObject({ kind: 'mount', tier: 'sure' });
+    // The card the scan opens: the hook wall is the list's second row, its chip at the row's own plane.
+    const asked = await askedOn(s);
+    expect(asked).toMatchObject({ asked: true, selected: 1, picked: null });
+    expect(asked.plane).toBe(B.plane);
+    // And the seat card's button, once they are kept.
+    s.card.keep();
+    const removal = await opensOn(s, button(s));
+    expect(removal).toMatchObject({ selected: 1, picked: null });
+    expect(removal.plane).toBe(B.plane);
+    // The chip: an extra one is the find's only while it is the lead's surface, here the hook wall's, not the plate's.
+    const chips = (found: AppState['found'], picked: MarkedSurface): string[] => {
+      const removal: RemovalState = { surfaces: [A], picked, selected: 'picked', plane: picked.plane, preview: null, notFlat: false, marks: 0, working: null, failed: null };
+      return chipsOf(renderToString(h(OldMountCard, { removal, found: found?.lead, controller: s.controller })));
+    };
+    expect(chips(s.store.get().found, BACK)).toEqual(['Surface A', COPY.OLD_MOUNT_PICKED]);
+    expect(chips(s.store.get().found, WALL)).toEqual(['Surface A', COPY.OLD_MOUNT_FOUND]);
+  });
+
+  it('the card opened on a plate’s back the list does not have names the extra chip skadify’s, and the user’s after a click elsewhere', async () => {
+    const s = setup(hangs({ found: null }));
+    const part = s.store.get().model as ModelData;
+    s.store.set({ found: foundState(part, both(null, PLATE)) });
+    const lead = s.store.get().found?.lead;
+    s.card.start(lead?.surface);
+    await flush();
+    s.client.last('analyze.surfaces').resolve([A]);
+    await flush();
+    s.client.last('build.removal').resolve(previewOf(BACK.plane, 1));
+    await flush();
+    expect(s.removal().picked).toBe(PLATE.standsOn);
+    const chips = (): string[] => {
+      const html = renderToString(h(OldMountCard, { removal: s.removal(), found: lead, controller: s.controller }));
+      return [...html.matchAll(/<button[^>]*role="radio"[^>]*>(?:<span[^>]*>[^<]*<\/span>)?\s*([^<]*)<\/button>/g)].map((m) => (m[1] ?? '').trim());
+    };
+    expect(chips()).toEqual(['Surface A', COPY.OLD_MOUNT_FOUND]);
+    // A click on the part, even on that very back, is the user's own surface from then on.
+    await marked(s, { ...BACK, plane: { ...BACK.plane } });
+    expect(s.removal()).toMatchObject({ selected: 'picked' });
+    expect(chips()).toEqual(['Surface A', COPY.OLD_MOUNT_PICKED]);
+  });
+
+  it('Remove them on a plate sends the plane, and the way its slots hung where they say one', async () => {
+    const part = model();
+    /** What "Remove them" sends with `found` in the store and the card opened on `on`; the list is `[A, B]`. */
+    const sent = async (found: AppState['found'], on: MarkedSurface | undefined): Promise<unknown> => {
+      const s = setup(analysed({ model: part, found }));
+      s.card.start(on);
+      await flush();
+      s.client.last('analyze.surfaces').resolve([A, B]);
+      await flush();
+      s.client.last('build.removal').resolve(previewOf(s.removal().plane as Plane, 1));
+      await flush();
+      void s.card.remove();
+      await flush();
+      return s.client.last('session.removeMount').args;
+    };
+    // A plate whose slots say no way leads: the card on its back, and the cut carries no key.
+    const plate = foundState(part, both(null, PLATE));
+    expect(await sent(plate, plate.lead?.surface)).toStrictEqual({ plane: BACK.plane });
+    // A plate whose slots say a way: a cut at its back carries it, a cut elsewhere does not.
+    const slot = { at: [0, 30, 0], axis: [0, 0, 1], up: true, scale: 1, length: 30, open: true } satisfies FoundRecess['slots'][number];
+    const hung = foundState(part, both(null, { ...PLATE, slots: [slot, { ...slot, at: [25, 30, 0] }] }));
+    expect(hung.lead).toMatchObject({ kind: 'recess', down: [0, 0, -1] });
+    expect(await sent(hung, hung.lead?.surface)).toStrictEqual({ plane: BACK.plane, down: [0, 0, -1] });
+    expect(await sent(hung, B)).toStrictEqual({ plane: B.plane });
+    // Hedged hooks under a plate: a set on the lattice has no way down to lose, and hooks by themselves (§8.1 step 7b)
+    // have one, which a cut at the plate's back does not carry: their lips did not stand there.
+    const hedged = foundState(part, both({ ...hooks(), tier: 'maybe', confidence: 0.6 }, PLATE));
+    expect(hedged.lead?.kind).toBe('recess');
+    expect(await sent(hedged, hedged.lead?.surface)).toStrictEqual({ plane: BACK.plane });
+    const alone = foundState(part, both({ ...hooks([0, 0, -1]), tier: 'maybe', confidence: 0.7, matched: 1 }, PLATE));
+    expect(alone.lead).toMatchObject({ kind: 'recess', down: null });
+    expect(await sent(alone, alone.lead?.surface)).toStrictEqual({ plane: BACK.plane });
+    // Sure hooks with lips lead: a cut at their wall carries the lips, a cut at the plate's back on another plane none.
+    const both_ = foundState(part, both(hooks([0, 0, -1]), PLATE));
+    expect(both_.lead).toMatchObject({ kind: 'mount', down: [0, 0, -1] });
+    expect(await sent(both_, both_.lead?.surface)).toStrictEqual({ plane: B.plane, down: [0, 0, -1] });
+    expect(await sent(both_, BACK)).toStrictEqual({ plane: BACK.plane });
+  });
+
+  it('Put them back after a plate was removed: the part that comes back is kept, with the plate’s lead', async () => {
+    const s = await removedOnce(hangs());
+    const { store, client, controller, card } = s;
+    const original = s.before.model as ModelData;
+    const scans = foundMountOf(controller);
+    const toHangs = (): void => {
+      controller.autoAnswerModel();
+      store.set({ back: { ...(store.get().back as BackState), chosen: 'picked', picked: SIDE } });
+      controller.confirmSide();
+      expect(flowView(store.get()).shown).toBe('hangs');
+    };
+    const back = card.putBack();
+    await flush();
+    client.last('session.load').resolve(structuredClone(original));
+    await back;
+    expect(store.get().model).toBe(original);
+    await analysedAgain(client);
+    toHangs();
+    expect(screen(store.get())).toBe('wait');
+    await exampled(s);
+    scans.want();
+    client.last('analyze.existing').resolve(both(null, PLATE));
+    await flush();
+    expect(store.get().found).toEqual({ model: original, mount: null, recess: PLATE, lead: { kind: 'recess', surface: BACK, tier: 'sure', down: null }, kept: true });
+    expect(store.get().found?.lead?.surface).toBe(PLATE.standsOn);
+    // Kept: the seat card, with nothing asked, and the button on the plate's back.
+    expect(asksFirst(store.get(), { fixing: false, manual: false })).toBe(false);
+    expect(screen(store.get())).toBe('seat');
+    expect((await opensOn(s, button(s))).picked).toBe(PLATE.standsOn);
+  });
+});
+
+describe('ui/Guided: the seat card waits for the scan of the part shown (§8.4)', () => {
+  afterEach(() => void setGuidedFlags({ fixing: false, unscanned: false }));
+  const later = { GuidedLater, OldMountButton, ScanWait, RemovedNote } as unknown as Later;
   const SUGGESTION = { id: 'top', key: 'top', label: 'top', style: 'top', placement: { t: [0, 0], items: [] } } as unknown as Suggestion;
   const button = (html: string, testId: string): { disabled: boolean } | null => {
     const found = new RegExp(`<button([^>]*data-testid="${testId}"[^>]*)>`).exec(html);
@@ -1158,67 +1661,197 @@ describe('ui/Guided: “Looks good!” waits for the scan of the part shown (§8
     };
     return { ...s, page, part: s.store.get().model as ModelData };
   }
-  const SURE: FoundMount = { surface: surface(10), tier: 'sure', confidence: 0.9, matched: 4, others: 0 };
+  const SURE: FoundMount = { surface: surface(10), tier: 'sure', confidence: 0.9, matched: 4, others: 0, down: null };
 
-  it('disabled while the scan of the part on screen has not ended; enabled once it has, whatever its end', async () => {
+  const SPINNER = '<span class="g-spinner" aria-hidden="true"></span>';
+  /** The wait card that holds the seat card: "Working…", the chunk's wait in its bar, no Cancel and no Back. */
+  const held = (html: string): boolean =>
+    html.startsWith('<div class="guided" data-screen="wait" data-testid="guided"><section class="g-card" data-testid="g-wait"') &&
+    html.includes('>Working…</h2>') &&
+    html.includes(`<div class="g-bar-mid"><p class="g-status g-scan" role="status" data-testid="g-scan"></p>${SPINNER}</div>`) &&
+    !/g-seat|g-found|g-cancel|g-back|g-min/.test(html);
+
+  it('the wait card stays while the scan of the part on screen has not ended; then the seat card with “Looks good!” enabled, whatever the scan’s end', async () => {
     const { controller, page, part } = await seat();
     expect(controller.canConfirmHangs()).toBe(true);
-    expect(page()).toContain('data-testid="g-seat"');
-    expect(button(page(), 'g-seat-good')).toEqual({ disabled: true });
+    expect(held(page())).toBe(true);
     // The answer of another part does not count.
-    expect(button(page({ found: { model: model('Other'), mount: SURE } }), 'g-seat-good')).toEqual({ disabled: true });
-    expect(button(page({ found: null }), 'g-seat-good')).toEqual({ disabled: true });
-    // Something found, nothing found, or a scan that failed twice (written as nothing to say): the wait is over.
-    expect(button(page({ found: { model: part, mount: SURE } }), 'g-seat-good')).toEqual({ disabled: false });
-    expect(button(page({ found: { model: part, mount: null } }), 'g-seat-good')).toEqual({ disabled: false });
-    // What else it waited for still holds.
-    expect(button(page({ found: { model: part, mount: null }, busy: { stage: 'frame', frac: null } }), 'g-seat-good')).toEqual({ disabled: true });
+    expect(held(page({ found: foundState(model('Other'), both(SURE)) }))).toBe(true);
+    expect(held(page({ found: null }))).toBe(true);
+    // While something is under way on the held card (the example), Cancel is there, as on any wait.
+    const busy = page({ busy: { stage: 'frame', frac: null } });
+    expect(busy).toContain('data-testid="g-cancel"');
+    expect(busy).toContain('data-testid="g-scan"');
+    // Nothing found, or a scan that failed twice (written as nothing to say): the seat card, and the button.
+    const none = page({ found: foundState(part, both(null)) });
+    expect(none).toContain('data-screen="seat"');
+    expect(none).toContain('data-testid="g-seat"');
+    expect(none).not.toContain('g-wait');
+    expect(button(none, 'g-seat-good')).toEqual({ disabled: false });
+    // A find, whatever its tier: the wait goes on, for the card that asks; with the card in the store, that card and
+    // not the seat card. Kept, the seat card with the button.
+    for (const tier of ['sure', 'maybe'] as const) {
+      const found = foundState(part, both({ ...SURE, tier }));
+      expect(held(page({ found })), tier).toBe(true);
+      const asks = page({ found, removal: { surfaces: [A], picked: null, selected: 0, plane: A.plane, preview: previewOf(A.plane), notFlat: false, marks: 0, working: null, failed: null, asked: true } });
+      expect(asks, tier).toMatch(/^<div class="guided" data-screen="old-mount" data-testid="guided"><section class="g-card" data-testid="g-old-mount"/);
+      expect(asks, tier).toContain('data-testid="g-found-keep"');
+      expect(asks, tier).not.toMatch(/data-testid="g-seat"|g-wait/);
+      const kept = page({ found: foundState(part, both({ ...SURE, tier }), true) });
+      expect(kept, tier).toContain('data-screen="seat"');
+      expect(button(kept, 'g-seat-good'), tier).toEqual({ disabled: false });
+      expect(kept, tier).not.toMatch(/g-found|data-found/);
+    }
+    // What else the button waited for still holds.
+    expect(button(page({ found: foundState(part, both(null)), busy: { stage: 'frame', frac: null } }), 'g-seat-good')).toEqual({ disabled: true });
+    // Only in the ready phase: under an error the seat card shows, unheld, with the button disabled.
+    const failed = page({ phase: 'error' });
+    expect(failed).toContain('data-testid="g-seat"');
+    expect(button(failed, 'g-seat-good')).toEqual({ disabled: true });
+  });
+
+  it('a wait that is not the scan’s is plain: on Model, and while the analysis runs', async () => {
+    const { page } = await seat();
+    // The analysis under way (no side yet): the spinner and Cancel, and nothing of the chunk.
+    const analysing = page({ back: null, up: null, mount: null, busy: { stage: 'candidates', frac: null }, flow: { answered: { board: true, model: true }, open: null, returnTo: null } });
+    expect(analysing).toContain('data-screen="wait"');
+    expect(analysing).toContain(`<div class="g-bar-mid">${SPINNER}</div>`);
+    expect(analysing).toContain('data-testid="g-cancel"');
+    expect(analysing).not.toContain('g-scan');
+    const onModel = page({ flow: { answered: { board: true }, open: null, returnTo: null } });
+    expect(onModel).toContain('data-screen="wait"');
+    expect(onModel).not.toContain('g-scan');
   });
 
   it('a scan that fails twice ends the wait: the chunk writes it as nothing to say', async () => {
     const { store, client, controller, page } = await seat();
     const scans = foundMountOf(controller);
     scans.want();
-    expect(button(page(), 'g-seat-good')).toEqual({ disabled: true });
-    client.last('analyze.mounts').reject(failure('cancelled'));
+    expect(held(page())).toBe(true);
+    client.last('analyze.existing').reject(failure('cancelled'));
     await flush();
-    expect(button(page(), 'g-seat-good')).toEqual({ disabled: true });
-    client.last('analyze.mounts').reject(failure('cancelled'));
+    expect(held(page())).toBe(true);
+    client.last('analyze.existing').reject(failure('cancelled'));
     await flush();
-    expect(store.get().found).toEqual({ model: store.get().model, mount: null });
+    expect(store.get().found).toEqual(foundState(store.get().model as ModelData, both(null)));
     expect(button(page(), 'g-seat-good')).toEqual({ disabled: false });
-    expect(page()).toContain('data-found="none"');
+    expect(page()).toContain('data-screen="seat"');
+    expect(page()).not.toMatch(/g-found|data-found/);
   });
 
-  it('before the chunk has arrived the button waits for it; a chunk that failed is not waited for', async () => {
+  it('before the chunk has arrived the wait is plain; a chunk that failed is not waited for', async () => {
     const { page, part } = await seat();
-    expect(button(page({}, null), 'g-seat-good')).toEqual({ disabled: true });
-    expect(page({}, null)).not.toContain('g-found');
-    // Even an answer in the store does not count without the chunk that draws its line.
-    expect(button(page({ found: { model: part, mount: SURE } }, null), 'g-seat-good')).toEqual({ disabled: true });
-    expect(button(page({}, null, true), 'g-seat-good')).toEqual({ disabled: false });
+    // On its way: the wait card with the spinner alone (the scan's clock and words are the chunk's).
+    const plain = page({}, null);
+    expect(plain).toContain('data-screen="wait"');
+    expect(plain).toContain(`<div class="g-bar-mid">${SPINNER}</div>`);
+    expect(plain).not.toMatch(/g-seat|g-scan|g-found/);
+    // An answer in the store without the chunk that writes it does not happen; the page would wait for the chunk.
+    const early = page({ found: foundState(part, both(SURE)) }, null);
+    expect(early).toContain('data-testid="g-wait"');
+    expect(early).not.toContain('g-seat');
+    // Failed: the flag is written with the chunk's status (ui/LaterSteps.tsx). No scan will come, so the seat card
+    // is there at once, without a line, and its button waits for nothing more.
+    setGuidedFlags({ unscanned: true });
+    const without = page({}, null, true);
+    expect(without).toContain('data-screen="seat"');
+    expect(without).not.toContain('g-found');
+    expect(without).not.toContain('g-old-mount-link');
+    expect(button(without, 'g-seat-good')).toEqual({ disabled: false });
+    // A chunk asked again that then arrives: the wait and the scan are back.
+    setGuidedFlags({ unscanned: false });
+    expect(held(page())).toBe(true);
   });
 
-  it('the card draws the note in its heading, with the link, and the bar has no second link', async () => {
+  it('the seat card has the button in its bar on every state', async () => {
     const { page, part } = await seat();
-    const html = page({ found: { model: part, mount: SURE } });
-    expect(html).toContain('skadify found connectors this part already has.');
-    expect(html.match(/data-testid="g-found-show"/g)).toHaveLength(1);
-    expect(html).not.toContain('g-old-mount-link');
-    // The note is in the heading's part that minimizing hides, before the key.
-    const head = html.slice(html.indexOf('id="g-head-more"'), html.indexOf('class="g-bar"'));
-    expect(head.indexOf('data-testid="g-found"')).toBeGreaterThan(0);
-    expect(head.indexOf('data-testid="g-found"')).toBeLessThan(head.indexOf('data-testid="g-key"'));
+    /** The bar's middle, as drawn: the test ids of its children, in order. */
+    const middle = (html: string): string[] => {
+      const bar = html.slice(html.indexOf('class="g-bar-mid"'), html.indexOf('class="g-bar-right"'));
+      return [...bar.matchAll(/data-testid="([^"]*)"/g)].map((m) => m[1] ?? '').filter((id) => !/^g-rotate-|^g-flip$/.test(id));
+    };
+    /** What the bar holds: one button to the card, last in its middle; one Beta mark; and "Looks good!" the one `.g-go`. */
+    const barOf = (html: string, name: string): string => {
+      const bar = html.slice(html.indexOf('class="g-bar"'));
+      expect(html.match(/data-testid="g-old-mount-link"/g), name).toHaveLength(1);
+      expect(entry(bar), name).toEqual(ENTRY);
+      expect(bar.match(/g-beta/g), name).toHaveLength(1);
+      expect(bar.match(/class="[^"]*\bg-go\b[^"]*"[^>]*data-testid="([^"]*)"/g)?.map((m) => /data-testid="([^"]*)"/.exec(m)?.[1]), name).toEqual(['g-seat-good']);
+      return bar;
+    };
+    // The plain card, nothing found: "No, this isn't right", then the button.
+    const plain = page({ found: foundState(part, both(null)) });
+    expect(plain).toContain('data-screen="seat"');
+    expect(middle(barOf(plain, 'plain'))).toEqual(['g-seat-no', 'g-old-mount-link']);
+    // "No, this isn't right" carries no mark.
+    expect(plain).toMatch(/data-testid="g-seat-no"[^>]*>[^<]*<\/button>/);
+    expect(button(plain, 'g-seat-no')).toEqual({ disabled: false });
+    // No removal was made: no removed line, whatever the chunk.
+    expect(plain).not.toContain('g-removed');
+    // The plain card with a find that was kept: the same card, to the letter. Nothing in its heading says the find
+    // (no line, no link, no mark of a tier, no live region); the button is in the bar.
+    const kept = page({ found: foundState(part, both(SURE), true) });
+    expect(kept).toBe(page({ found: foundState(part, both(null), true) }));
+    expect(kept).not.toMatch(/g-found|data-found|skadify found|may already have|g-removed|g-put-back/);
+    expect(middle(barOf(kept, 'a kept find'))).toEqual(['g-seat-no', 'g-old-mount-link']);
+    const head = kept.slice(kept.indexOf('id="g-head-more"'), kept.indexOf('class="g-bar"'));
+    expect(head).toContain('data-testid="g-key"');
+    expect(head).not.toMatch(/g-old-mount-link|role="status"|g-beta/);
+    // After a removal: the removed line is in the heading, before the key, and the button in the bar as before. What
+    // is still found on the cut part says nothing and asks nothing.
+    const removed = { ...part, removed: { bodies: [0], plane: { n: [0, -1, 0], d: 10 } } } as ModelData;
+    const after = page({ model: removed, found: foundState(removed, both(null)) });
+    expect(after).toContain('skadify removed the old connectors.');
+    expect(after.match(/data-testid="g-removed"/g)).toHaveLength(1);
+    expect(middle(barOf(after, 'after a removal'))).toEqual(['g-seat-no', 'g-old-mount-link']);
+    const afterHead = after.slice(after.indexOf('id="g-head-more"'), after.indexOf('class="g-bar"'));
+    expect(afterHead.indexOf('data-testid="g-removed"')).toBeGreaterThan(0);
+    expect(afterHead.indexOf('data-testid="g-removed"')).toBeLessThan(afterHead.indexOf('data-testid="g-key"'));
+    const still = page({ model: removed, found: foundState(removed, both(SURE)) });
+    expect(still).toBe(after);
+    // While something is in flight the button is disabled, as the rest of the bar.
+    expect(entry(page({ found: foundState(part, both(null)), busy: { stage: 'candidates', frac: null } }))).toEqual({ ...ENTRY, disabled: true });
+    // Under an error banner (a put-back that failed, say) the card is there with "Looks good!" disabled, and the button
+    // with it: a press that does nothing is not offered.
+    const failed = page({ found: foundState(part, both(null)), phase: 'error' });
+    expect(failed).toContain('data-screen="seat"');
+    expect(button(failed, 'g-seat-good')).toEqual({ disabled: true });
+    expect(entry(failed)).toEqual({ ...ENTRY, disabled: true });
+    // And "No, this isn't right" with them: under the banner a find of this part has not been asked about yet (the
+    // wait and its card come when the banner is dismissed), and the detour's "Looks good!" would lead past the question.
+    expect(button(failed, 'g-seat-no')).toEqual({ disabled: true });
+    expect(button(page({ found: foundState(part, both(SURE)), phase: 'error' }), 'g-seat-no')).toEqual({ disabled: true });
+    // The detour: the turns, the list's link, then the button.
+    setGuidedFlags({ fixing: true });
+    try {
+      const detour = page({ found: foundState(part, both(null)) });
+      expect(detour).toContain('Click the side that goes on the board');
+      expect(middle(barOf(detour, 'the detour'))).toEqual(['g-rotate', 'g-side-list', 'g-old-mount-link']);
+      expect(detour).not.toContain('g-removed');
+    } finally {
+      setGuidedFlags({ fixing: false });
+    }
+    // No hook fits: the card that asks for another side has it too.
+    const none = await seat(false);
+    const asks = none.page({ found: foundState(none.part, both(null)) });
+    expect(asks).toContain('No hooks fit on this side this way up. Click another side, or rotate it.');
+    expect(middle(barOf(asks, 'no hook fits')).at(-1)).toBe('g-old-mount-link');
+    // Not without a listed side, and not before the chunk is there (the button is the chunk's).
+    const back = none.store.get().back as NonNullable<AppState['back']>;
+    expect(page({ found: foundState(part, both(null)), back: { ...back, candidates: [] } })).not.toContain('g-old-mount-link');
+    setGuidedFlags({ unscanned: true });
+    expect(page({}, null, true)).toContain('data-screen="seat"');
+    expect(page({}, null, true)).not.toContain('g-old-mount-link');
   });
 
-  it('when no hook fits, the line has its link and the bar keeps its own', async () => {
+  it('when no hook fits, a find is asked all the same, and kept the card has no line: the button', async () => {
     const { page, part } = await seat(false);
-    const html = page({ found: { model: part, mount: SURE } });
-    expect(html).toContain('skadify found connectors this part already has.');
-    expect(html.match(/data-testid="g-found-show"/g)).toHaveLength(1);
+    // Until "Keep them" the wait holds the card for the one that asks, whatever fits.
+    expect(held(page({ found: foundState(part, both(SURE)) }))).toBe(true);
+    const html = page({ found: foundState(part, both(SURE), true) });
+    expect(html).not.toMatch(/g-found|data-found|skadify found/);
     expect(html.match(/data-testid="g-old-mount-link"/g)).toHaveLength(1);
-    // The line is in the heading's part that minimizing hides; the bar's link is in the bar, which stays.
-    expect(html.indexOf('data-testid="g-found-show"')).toBeLessThan(html.indexOf('class="g-bar"'));
+    // The button is in the bar, which stays when the heading is minimized.
     expect(html.indexOf('data-testid="g-old-mount-link"')).toBeGreaterThan(html.indexOf('class="g-bar"'));
     // The card asks for another side, by its title and its help.
     expect(html).toContain('Click the side that goes on the board');
@@ -1228,7 +1861,10 @@ describe('ui/Guided: “Looks good!” waits for the scan of the part shown (§8
   });
 
   it('the help of a side old connectors were cut off: it claims the side while the seat is skadify’s own, and no way up (§6.6)', async () => {
-    const { page, store } = await seat();
+    const drawn = await seat();
+    const { store } = drawn;
+    // The seat card as it comes: with the scan of its part ended, nothing found.
+    const page = (over: Partial<AppState> = {}): string => drawn.page({ found: foundState(drawn.part, both(null)), ...over });
     const up = store.get().up as NonNullable<AppState['up']>;
     const CUT_HELP = 'skadify picked this side: it is where the old connectors were.';
     const CHOSEN = 'This is the side and the way up you chose.';
@@ -1257,24 +1893,421 @@ describe('ui/Guided: “Looks good!” waits for the scan of the part shown (§8
     }
     // And when no hook fits the cut side (a board changed afterwards), the card says that.
     const none = await seat(false);
-    expect(help(none.page({ back: cutFirst() }))).toBe('No hooks fit on this side this way up. Click another side, or rotate it.');
+    expect(help(none.page({ back: cutFirst(), found: foundState(none.part, both(null)) }))).toBe('No hooks fit on this side this way up. Click another side, or rotate it.');
   });
 
-  it('on the detour, the line has its link and the bar keeps its own too', async () => {
+  it('on the detour nothing asks and there is no line: the seat card with the button, a find or none', async () => {
     const { page, part } = await seat();
     setGuidedFlags({ fixing: true });
     try {
-      const html = page({ found: { model: part, mount: SURE } });
-      expect(html).toContain('skadify found connectors this part already has.');
-      expect(html.match(/data-testid="g-found-show"/g)).toHaveLength(1);
+      // A find not yet answered: on the detour the seat card shows, unheld, and says nothing of it.
+      const html = page({ found: foundState(part, both(SURE)) });
+      expect(html).toContain('data-screen="seat"');
+      expect(html).not.toMatch(/g-found|data-found|skadify found/);
       expect(html.match(/data-testid="g-old-mount-link"/g)).toHaveLength(1);
-      // Nothing found: the bar's link alone, as before.
-      const clean = page({ found: { model: part, mount: null } });
-      expect(clean).not.toContain('g-found-show');
-      expect(clean.match(/data-testid="g-old-mount-link"/g)).toHaveLength(1);
+      // Nothing found: the same card.
+      const clean = page({ found: foundState(part, both(null)) });
+      expect(clean).toBe(html);
     } finally {
       setGuidedFlags({ fixing: false });
     }
+  });
+});
+
+describe('app/oldMount: the card the scan opens', () => {
+  /** The wall the scan found: the plane of row A of the lists below, as the scan's own object. */
+  const WALL: MarkedSurface = surface(10);
+  const SURE: FoundMount = { surface: WALL, tier: 'sure', confidence: 0.9, matched: 4, others: 0, down: null };
+  const hangs = (over: Partial<AppState> = {}): AppState => analysed({ flow: { answered: { board: true, model: true, side: true }, open: null, returnTo: null }, ...over });
+  const FLAGS = { fixing: false, manual: false };
+  /** A part on Hangs whose scan found `SURE`: the wait holds it. `writes`: the store's changes since, in order. */
+  function asking(over: Partial<AppState> = {}) {
+    const s = setup(hangs(over));
+    const part = s.store.get().model as ModelData;
+    s.store.set({ found: foundState(part, both(SURE)) });
+    const writes: { removal: RemovalState | null; kept: boolean; phase: AppState['phase'] }[] = [];
+    s.store.subscribe((now) => void writes.push({ removal: now.removal ?? null, kept: now.found?.kept === true, phase: now.phase }));
+    const screen = (): string => guidedScreen(s.store.get(), flowView(s.store.get()), FLAGS);
+    expect(screen()).toBe('wait');
+    /** The run's two calls answered: the list `[A, B]`, then the preview of the plane asked for. */
+    const answer = async (preview?: RemovalPreview): Promise<void> => {
+      await flush();
+      s.client.last('analyze.surfaces').resolve([A, B]);
+      await flush();
+      s.client.last('build.removal').resolve(preview ?? previewOf(A.plane));
+      await flush();
+    };
+    return { ...s, part, writes, screen, answer };
+  }
+
+  it('(a) `start(found, true)` writes nothing until the preview answers, then one write: the card whole, with `asked`', async () => {
+    const s = asking();
+    s.card.start(WALL, true);
+    expect(s.writes).toEqual([]);
+    await flush();
+    expect(s.client.calls.map((c) => [c.op, c.args])).toEqual([['analyze.surfaces', {}]]);
+    s.client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    // The found wall is the list's first row: previewed at the row's own plane. Still nothing on screen but the wait.
+    expect(s.client.calls.map((c) => [c.op, c.args])).toEqual([['analyze.surfaces', {}], ['build.removal', { plane: A.plane }]]);
+    expect((s.client.last('build.removal').args as { plane: Plane }).plane).toBe(A.plane);
+    expect([s.writes, s.screen()]).toEqual([[], 'wait']);
+    const preview = previewOf(A.plane);
+    s.client.last('build.removal').resolve(preview);
+    // Across the whole of the answer's task, and what follows it: the store is written exactly once.
+    await flush();
+    await flush();
+    expect(s.writes).toHaveLength(1);
+    expect(s.removal()).toEqual({ surfaces: [A, B], picked: null, selected: 0, plane: A.plane, preview, notFlat: false, marks: 0, working: null, failed: null, asked: true });
+    expect(s.removal().preview).toBe(preview);
+    expect(s.writes[0]?.removal).toBe(s.removal());
+    expect(s.screen()).toBe('old-mount');
+    // The wait leaves the screen because the card came (`ScanWait`'s unmount calls `leave()`): the card stays, and
+    // nothing more is written.
+    const open = s.removal();
+    s.card.leave();
+    await flush();
+    expect(s.writes).toHaveLength(1);
+    expect(s.store.get().removal).toBe(open);
+    // Nothing of it carries a signal, and nothing took `busy`.
+    expect(s.client.calls.every((c) => c.options.signal === undefined)).toBe(true);
+    expect(s.store.get().busy).toBeNull();
+    // From here it is the card: a chip, a click and "Remove them" work as on the button's.
+    s.card.select(1);
+    expect(s.removal()).toMatchObject({ asked: true, selected: 1, working: 'preview' });
+    await flush();
+    s.client.last('build.removal').resolve(previewOf(B.plane, 2));
+    await flush();
+    expect(s.removal()).toMatchObject({ asked: true, selected: 1, preview: { pieces: 2 }, working: null });
+
+    // A found surface the list does not have: the extra chip, in the same one write.
+    const off: MarkedSurface = { plane: { n: [1, 0, 0], d: 50 }, area: 1800, depth: 10 };
+    const other = asking();
+    other.card.start(off, true);
+    await other.answer(previewOf(off.plane, 3));
+    expect(other.writes).toHaveLength(1);
+    expect(other.removal()).toMatchObject({ asked: true, selected: 'picked', plane: off.plane, preview: { pieces: 3 }, working: null });
+    expect(other.removal().picked).toBe(off);
+  });
+
+  it('(a) on Side with a side selected (the step not answered yet): the card is written there too; with a step open it is not', async () => {
+    const side = { answered: { board: true, model: true }, open: null, returnTo: null } as const;
+    const s = asking({ flow: side });
+    expect(flowView(s.store.get()).shown).toBe('side');
+    s.card.start(WALL, true);
+    await s.answer();
+    expect(s.writes).toHaveLength(1);
+    expect(s.removal()).toMatchObject({ asked: true, selected: 0, working: null });
+    expect(s.screen()).toBe('old-mount');
+    // The same part with Board opened from the strip while the run was out: dropped.
+    const away = asking({ flow: side });
+    away.card.start(WALL, true);
+    away.store.set({ flow: { ...side, open: 'board' } });
+    away.writes.length = 0;
+    await away.answer();
+    expect(away.writes).toEqual([]);
+    expect(away.store.get().removal ?? null).toBeNull();
+  });
+
+  it('(b) two calls while it is out send one `analyze.surfaces`', async () => {
+    const s = asking();
+    s.card.start(WALL, true);
+    s.card.start(WALL, true);
+    await flush();
+    s.card.start(WALL, true);
+    expect(s.client.count('analyze.surfaces')).toBe(1);
+    s.client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    s.card.start(WALL, true);
+    await flush();
+    expect([s.client.count('analyze.surfaces'), s.client.count('build.removal')]).toEqual([1, 1]);
+    s.client.last('build.removal').resolve(previewOf(A.plane));
+    await flush();
+    expect(s.writes).toHaveLength(1);
+    expect(s.removal()).toMatchObject({ asked: true, selected: 0 });
+    // With the card open a further call does nothing either.
+    s.card.start(WALL, true);
+    await flush();
+    expect(s.client.count('analyze.surfaces')).toBe(1);
+  });
+
+  it('(c) a list or a preview that fails: nothing is shown, the part is kept, and the button still works; an error only a reload helps is the error phase', async () => {
+    for (const failing of ['analyze.surfaces', 'build.removal'] as const) {
+      const s = asking();
+      s.card.start(WALL, true);
+      await flush();
+      if (failing === 'build.removal') {
+        s.client.last('analyze.surfaces').resolve([A, B]);
+        await flush();
+      }
+      s.client.last(failing).reject(failure('internal'));
+      await flush();
+      // No card was ever in the store: the one write is the part kept, and the seat card follows the wait.
+      expect(s.writes.map((w) => w.removal), failing).toEqual([null]);
+      expect(s.store.get().found, failing).toEqual(foundState(s.part, both(SURE), true));
+      expect([s.store.get().phase, s.screen()], failing).toEqual(['ready', 'seat']);
+      // The object is idle: the seat card's button opens the card, which lists again.
+      const before = s.client.count('analyze.surfaces');
+      s.card.start(WALL);
+      expect(s.removal(), failing).toMatchObject({ working: 'list' });
+      expect('asked' in s.removal()).toBe(false);
+      await flush();
+      expect(s.client.count('analyze.surfaces'), failing).toBe(before + 1);
+    }
+    // After repeated crashes only a reload helps: the error phase, no card, and the part not marked kept.
+    const gone = asking();
+    gone.card.start(WALL, true);
+    await flush();
+    gone.client.last('analyze.surfaces').reject(failure('out-of-memory', true));
+    await flush();
+    expect(gone.store.get()).toMatchObject({ phase: 'error', error: { code: 'out-of-memory' } });
+    expect(gone.store.get().removal ?? null).toBeNull();
+    expect(gone.store.get().found?.kept).toBeUndefined();
+    expect(gone.writes.every((w) => w.removal === null)).toBe(true);
+  });
+
+  it('(d) another part meanwhile: nothing is written for the first, and the next part’s call starts its own', async () => {
+    const s = asking();
+    s.card.start(WALL, true);
+    await flush();
+    const next = model('Next');
+    s.store.set({ model: next, found: foundState(next, both(SURE)) });
+    // The new part's Model and Side answered, as the page's own effects do: its wait is on screen.
+    s.controller.autoAnswerModel();
+    s.controller.confirmSide();
+    expect([flowView(s.store.get()).shown, s.screen()]).toEqual(['hangs', 'wait']);
+    s.writes.length = 0;
+    // The next part's wait asks at once: its list goes behind the call in flight.
+    s.card.start(WALL, true);
+    await flush();
+    expect(s.client.count('analyze.surfaces')).toBe(1);
+    s.client.last('analyze.surfaces').resolve([B]);
+    await flush();
+    // The first part's answer is nobody's: no preview of it, nothing written; the next part's list is sent.
+    expect(s.client.count('build.removal')).toBe(0);
+    expect(s.client.count('analyze.surfaces')).toBe(2);
+    expect(s.writes).toEqual([]);
+    await s.answer();
+    expect(s.writes).toHaveLength(1);
+    expect(s.removal()).toMatchObject({ asked: true, surfaces: [A, B], selected: 0, working: null });
+    expect(s.store.get().model).toBe(next);
+  });
+
+  it('(e) Model opened from the strip meanwhile: nothing is written, the late answers are dropped, and the wait drawn again starts afresh', async () => {
+    for (const left of [true, false]) {
+      const s = asking();
+      const flow = s.store.get().flow;
+      s.card.start(WALL, true);
+      await flush();
+      s.store.set({ flow: { ...flow, open: 'model' } });
+      expect(flowView(s.store.get()).shown).toBe('model');
+      // The wait's unmount, as its component calls it. (Without it, the second case: the run ends under Model's card
+      // and must not write there either.)
+      if (left) s.card.leave();
+      s.writes.length = 0;
+      s.client.last('analyze.surfaces').resolve([A, B]);
+      await flush();
+      if (left) expect(s.client.count('build.removal')).toBe(0);
+      else {
+        s.client.last('build.removal').resolve(previewOf(A.plane));
+        await flush();
+      }
+      expect(s.writes, String(left)).toEqual([]);
+      expect(s.store.get().removal ?? null).toBeNull();
+      expect(s.store.get().found?.kept).toBeUndefined();
+      // Model closed again: the wait is back, and its call sends a fresh list and writes the card.
+      s.store.set({ flow });
+      expect(s.screen()).toBe('wait');
+      s.writes.length = 0;
+      const before = s.client.count('analyze.surfaces');
+      s.card.start(WALL, true);
+      await flush();
+      expect(s.client.count('analyze.surfaces'), String(left)).toBe(before + 1);
+      await s.answer();
+      expect(s.writes).toHaveLength(1);
+      expect(s.removal()).toMatchObject({ asked: true, selected: 0, working: null });
+      expect(s.screen()).toBe('old-mount');
+    }
+  });
+
+  it('(f) something in flight when the run ends: nothing is written, and the wait asks again once it is over', async () => {
+    const s = asking();
+    s.card.start(WALL, true);
+    await flush();
+    s.client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    s.store.set({ busy: { stage: 'frame', frac: null } });
+    s.writes.length = 0;
+    s.client.last('build.removal').resolve(previewOf(A.plane));
+    await flush();
+    expect(s.writes).toEqual([]);
+    expect(s.store.get().removal ?? null).toBeNull();
+    expect(s.store.get().found?.kept).toBeUndefined();
+    // While it is in flight a call does nothing; after it, the run starts again.
+    s.card.start(WALL, true);
+    await flush();
+    expect(s.client.count('analyze.surfaces')).toBe(1);
+    s.store.set({ busy: null });
+    s.writes.length = 0;
+    s.card.start(WALL, true);
+    await s.answer();
+    expect(s.client.count('analyze.surfaces')).toBe(2);
+    expect(s.writes).toHaveLength(1);
+    expect(s.removal()).toMatchObject({ asked: true, working: null });
+  });
+
+  it('(g) the preview refused: a part with gaps is not asked and is kept; every other refusal is said on the card, with Keep them', async () => {
+    // Not solid: no cut can be made on this part at all, so nothing is asked.
+    const gaps = asking();
+    gaps.card.start(WALL, true);
+    await gaps.answer(previewOf(A.plane, 0, 'not-solid'));
+    expect(gaps.writes.map((w) => w.removal)).toEqual([null]);
+    expect(gaps.store.get().found).toEqual(foundState(gaps.part, both(SURE), true));
+    expect(gaps.screen()).toBe('seat');
+    // The seat card's button still opens the card, which says why nothing can be removed.
+    gaps.card.start(WALL);
+    await gaps.answer(previewOf(A.plane, 0, 'not-solid'));
+    expect(gaps.removal()).toMatchObject({ preview: { blocked: 'not-solid' }, working: null });
+    expect('asked' in gaps.removal()).toBe(false);
+
+    const sentences = new Set<string>();
+    for (const blocked of ['nothing', 'too-much', 'splits', 'removes-body'] as const) {
+      const s = asking();
+      s.card.start(WALL, true);
+      await s.answer(previewOf(A.plane, 0, blocked));
+      expect(s.writes, blocked).toHaveLength(1);
+      expect(s.removal(), blocked).toMatchObject({ asked: true, selected: 0, preview: { blocked }, working: null, failed: null });
+      expect(s.store.get().found?.kept, blocked).toBeUndefined();
+      expect(s.screen(), blocked).toBe('old-mount');
+      // The card says it in the refusal's own sentence; "Remove them" is disabled and "Keep them" is the answer.
+      const html = renderToString(h(OldMountCard, { removal: s.removal(), found: s.store.get().found?.lead, controller: s.controller }));
+      const said = statusText(s.removal(), 'Click');
+      sentences.add(said);
+      expect(/data-testid="g-old-mount-status"[^>]*>([^<]*)</.exec(html)?.[1], blocked).toBe(said);
+      expect(/<button([^>]*data-testid="g-old-mount-go"[^>]*)>/.exec(html)?.[1], blocked).toMatch(/\sdisabled/);
+      expect(/<button([^>]*data-testid="g-found-keep"[^>]*)>/.exec(html)?.[1], blocked).not.toMatch(/\sdisabled/);
+    }
+    expect(sentences.size).toBe(4);
+    for (const said of sentences) expect(said).not.toMatch(/^This removes/);
+  });
+
+  it('(h) `keep()` writes `kept` before it closes the card: the store’s writes in order', async () => {
+    const s = asking();
+    s.card.start(WALL, true);
+    await s.answer();
+    expect(s.screen()).toBe('old-mount');
+    s.writes.length = 0;
+    const screens: string[] = [];
+    s.store.subscribe(() => void screens.push(s.screen()));
+    s.card.keep();
+    expect(s.writes.map((w) => [w.kept, w.removal !== null])).toEqual([
+      [true, true],
+      [true, false],
+    ]);
+    // So no state in between is the wait again (a card closed on a find not yet kept would be asked once more).
+    expect(screens).toEqual(['old-mount', 'seat']);
+    expect(s.store.get().found).toEqual(foundState(s.part, both(SURE), true));
+    expect(asksFirst(s.store.get(), FLAGS)).toBe(false);
+    // Nothing was sent for it, and the part is as it was.
+    expect(s.client.count('session.removeMount')).toBe(0);
+    expect(s.store.get().model).toBe(s.part);
+  });
+
+  it('(i) the button’s `start()` during the quiet run of the same part does nothing', async () => {
+    const s = asking();
+    s.card.start(WALL, true);
+    await flush();
+    s.card.start(WALL);
+    s.card.start();
+    await flush();
+    expect(s.writes).toEqual([]);
+    expect(s.client.count('analyze.surfaces')).toBe(1);
+    await s.answer();
+    expect(s.writes).toHaveLength(1);
+    expect(s.removal()).toMatchObject({ asked: true, working: null });
+  });
+
+  it('(j) a read started and cancelled during the quiet run: nothing is written by it, its `cancelled` answer is not sent again, and the next call starts afresh', async () => {
+    const s = asking();
+    s.card.start(WALL, true);
+    await flush();
+    // A file is being read: the drop card covers the wait, whose unmount leaves the run.
+    s.store.set({ phase: 'loading' });
+    s.card.leave();
+    // Cancelled: the same model object is back, and the wait with it.
+    s.store.set({ phase: 'ready' });
+    expect(s.store.get().model).toBe(s.part);
+    expect(s.screen()).toBe('wait');
+    s.writes.length = 0;
+    // The first run's call comes back `cancelled` (the read's respawn): for nobody, so it is not asked again.
+    s.client.last('analyze.surfaces').reject(failure('cancelled'));
+    await flush();
+    expect(s.client.count('analyze.surfaces')).toBe(1);
+    expect(s.writes).toEqual([]);
+    expect(s.store.get().found?.kept).toBeUndefined();
+    // The wait, drawn again, asks: a fresh list, and the card.
+    s.card.start(WALL, true);
+    await flush();
+    expect(s.client.count('analyze.surfaces')).toBe(2);
+    await s.answer();
+    expect(s.writes).toHaveLength(1);
+    expect(s.removal()).toMatchObject({ asked: true, selected: 0, working: null });
+
+    // Asked again at once, with the first call still out: the new run waits behind it and is the one that writes.
+    const quick = asking();
+    quick.card.start(WALL, true);
+    await flush();
+    quick.store.set({ phase: 'loading' });
+    quick.card.leave();
+    quick.store.set({ phase: 'ready' });
+    quick.writes.length = 0;
+    quick.card.start(WALL, true);
+    await flush();
+    expect(quick.client.count('analyze.surfaces')).toBe(1);
+    quick.client.last('analyze.surfaces').resolve([B]);
+    await flush();
+    expect([quick.client.count('analyze.surfaces'), quick.client.count('build.removal'), quick.writes.length]).toEqual([2, 0, 0]);
+    await quick.answer();
+    expect(quick.writes).toHaveLength(1);
+    expect(quick.removal()).toMatchObject({ asked: true, surfaces: [A, B], selected: 0 });
+  });
+
+  it('(k) the find kept, the part removed or the detour taken while the run is out: nothing is written', async () => {
+    // Kept (no button does that behind the wait; "Put them back" writes it for the part it brings back).
+    const kept = asking();
+    kept.card.start(WALL, true);
+    await flush();
+    foundMountOf(kept.controller).keep(kept.part);
+    kept.writes.length = 0;
+    await kept.answer();
+    expect(kept.writes).toEqual([]);
+    expect(kept.store.get().removal ?? null).toBeNull();
+    expect(kept.screen()).toBe('seat');
+    // The side confirmed meanwhile: the part is past the question.
+    const confirmed = asking();
+    confirmed.card.start(WALL, true);
+    await flush();
+    confirmed.store.set({ back: { ...(confirmed.store.get().back as BackState), confirmed: true } });
+    confirmed.writes.length = 0;
+    await confirmed.answer();
+    expect(confirmed.writes).toEqual([]);
+    expect(confirmed.store.get().removal ?? null).toBeNull();
+    expect(confirmed.store.get().found?.kept).toBeUndefined();
+    // A cut part in its place (another model object): the first part's run is nobody's.
+    const removed = asking();
+    removed.card.start(WALL, true);
+    await flush();
+    const after = cut(removed.part);
+    removed.store.set({ model: after, found: foundState(after, both(SURE)) });
+    removed.writes.length = 0;
+    removed.client.last('analyze.surfaces').resolve([A, B]);
+    await flush();
+    await flush();
+    expect(removed.writes).toEqual([]);
+    expect(removed.client.count('build.removal')).toBe(0);
+    expect(removed.store.get().removal ?? null).toBeNull();
+    // And on a cut part the wait asks for no card at all: `asksFirst` is false there.
+    expect(asksFirst(removed.store.get(), FLAGS)).toBe(false);
   });
 });
 
@@ -1283,8 +2316,10 @@ describe('app/oldMount: the card’s words', () => {
   const text = (over: Partial<RemovalState>, verb: 'Click' | 'Tap' = 'Click'): string => statusText(state(over), verb);
 
   it('says each state to the letter (§8.2)', () => {
-    expect(oldMountHelp('Click')).toBe('Click the flat surface they stand on, or pick one from the list.');
-    expect(oldMountHelp('Tap')).toBe('Tap the flat surface they stand on, or pick one from the list.');
+    expect(oldMountHelp('Click')).toBe('Click the flat surface they stand on.');
+    expect(oldMountHelp('Tap')).toBe('Tap the flat surface they stand on.');
+    // The help names no list: the red on the part says which surface is chosen (owner, 2027-01-01).
+    for (const verb of ['Click', 'Tap'] as const) expect(oldMountHelp(verb)).not.toMatch(/list/);
     expect(text({ surfaces: null, selected: null, plane: null, working: 'list' })).toBe('Looking for surfaces…');
     expect(text({ working: 'preview' })).toBe('Working out what comes off…');
     expect(text({ preview: previewOf(A.plane), working: 'remove' })).toBe('Removing…');

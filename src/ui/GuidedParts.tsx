@@ -108,16 +108,18 @@ export const DOUBLE_PRESS_MS = 500;
 let cutAt = Number.NEGATIVE_INFINITY;
 
 /**
- * A press that cuts the part was made now ("Remove them", DESIGN §8.2). On a small part the removal is over before the
- * second press of a double click, and the card that follows has its own button where this one was.
+ * A press that cuts the part was made now ("Remove them", DESIGN §8.2), or "Keep them" was pressed on the card that
+ * asks (§8.4). On a small part the removal is over before the second press of a double click, and "Keep them" brings
+ * the seat card at once: the card that follows has its own buttons where this one was.
  */
 export function cutPressed(): void {
   cutAt = performance.now();
 }
 
 /**
- * True while a press could still be the second of a double click on the button that cut: the card that follows keeps
- * the button in that place disabled until then, as the marking card does while it removes. Draws again when it ends.
+ * True while a press could still be the second of a double click on the button that cut or kept: the card that follows
+ * keeps the buttons in that place disabled until then, as the marking card does while it removes. Draws again when it
+ * ends.
  */
 export function useSecondPress(): boolean {
   const [tick, setTick] = useState(0);
@@ -180,8 +182,8 @@ export function Stopped({ onRetry }: { onRetry: () => void }) {
 }
 
 /** The button in the middle of a card that declines what skadify chose ("No, this isn't right"). */
-export const Decline = ({ label, onClick, testId }: { label: string; onClick: () => void; testId: string }) => (
-  <button type="button" class="button g-decline" data-testid={testId} onClick={onClick}>
+export const Decline = ({ label, onClick, testId, disabled }: { label: string; onClick: () => void; testId: string; disabled?: boolean }) => (
+  <button type="button" class="button g-decline" data-testid={testId} disabled={disabled ?? false} onClick={onClick}>
     {label}
   </button>
 );

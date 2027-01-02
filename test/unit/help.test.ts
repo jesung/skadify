@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { FIT_ADJUST, FIT_HELP, FIT_TEST_FIRST } from '../../src/app/copy/fitPanel';
 import { fitTestWhat } from '../../src/app/copy/fitTestPieces';
 import { G_NOT_RIGHT, G_STEPS } from '../../src/app/copy/guided';
-import { FOUND_SHOW, OLD_MOUNT_GO, OLD_MOUNT_LINK } from '../../src/app/copy/oldMountNames';
+import { FOUND_KEEP, OLD_MOUNT_GO, OLD_MOUNT_LINK } from '../../src/app/copy/oldMountNames';
 import { SIDE_REASON_LARGEST, SIDE_REASON_OPENING } from '../../src/app/copy/side';
 import { HelpPage } from '../../src/pages/help';
 
@@ -53,11 +53,14 @@ describe('the help page', () => {
     // The five items and their order are as before.
     expect(items.map((li) => (textOf(li).split(/[:(]/)[0] ?? '').trim())).toEqual([G_STEPS.board, G_STEPS.part, G_STEPS.use, G_STEPS.hooks, G_STEPS.download]);
     const part = textOf(items[1] as Node).replace(/\s+/g, ' ');
-    const said = part.slice(part.indexOf('If your part already has'));
+    const said = part.slice(part.indexOf('skadify notices the'));
     expect(said).toBe(
-      `If your part already has SKÅDIS-style connectors, skadify says so when it shows how the part hangs: press “${FOUND_SHOW}”. For any other connectors you don’t want, press “${G_NOT_RIGHT}”, then “${OLD_MOUNT_LINK}”, and click the surface they stand on. skadify shows in red what it will take off and removes nothing until you press “${OLD_MOUNT_GO}”. The side they stood on then goes on the board, if new connectors fit there. Both are marked Beta.`,
+      `skadify notices the SKÅDIS-style connectors a part already has: it shows them in red and asks whether to take them off first. Nothing is removed until you press “${OLD_MOUNT_GO}”; “${FOUND_KEEP}” leaves the part as it is. If the red is on the wrong surface, click the right one. For connectors skadify did not notice, press “${OLD_MOUNT_LINK}” where it shows how the part hangs, and click the surface they stand on: they are shown in red the same way. The side they stood on then goes on the board, if new connectors fit there. Both are marked Beta.`,
     );
-    expect([FOUND_SHOW, OLD_MOUNT_LINK, OLD_MOUNT_GO, G_NOT_RIGHT]).toEqual(['Show what would come off', 'Remove connectors the part already has', 'Remove them', 'No, this isn’t right']);
+    expect(said.endsWith('Both are marked Beta.')).toBe(true);
+    expect([FOUND_KEEP, OLD_MOUNT_LINK, OLD_MOUNT_GO]).toEqual(['Keep them', 'Remove connectors the part already has', 'Remove them']);
+    // The way in is the seat card's own button: the detour is no longer part of it.
+    expect(said).not.toContain(G_NOT_RIGHT);
     // Slot boards read it too: connectors, never hooks.
     expect(said).not.toMatch(/hooks/i);
   });

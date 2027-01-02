@@ -33,4 +33,11 @@ describe('the guided card’s minimize button', () => {
     const plain = card({ help: 'A line.', legend: h('ul', null) });
     expect(plain.indexOf('A line.')).toBeGreaterThan(plain.indexOf('class="g-head-more"'));
   });
+
+  it('a wait card with a line that is still empty in its bar has nothing to fold: a title only', () => {
+    // The held wait (§8.4): the status line and the spinner are in the bar, not in the heading.
+    const html = card({ children: [h('p', { role: 'status' }), h('span', { class: 'g-spinner' })] });
+    expect(html).not.toContain('g-min');
+    expect(html).toContain('<div class="g-bar-mid"><p role="status"></p><span class="g-spinner"></span></div>');
+  });
 });

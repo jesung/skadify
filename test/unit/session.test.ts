@@ -13,9 +13,11 @@ import type { Points } from '../../src/systems/lattice';
 import { SKADIS } from '../../src/systems/skadis';
 import { builtSites } from '../../src/systems/spacing';
 import { createSession } from '../../src/workers/session';
+import { leadOf } from '../../src/app/foundMount';
 import { withoutCut } from '../../src/app/side';
 import { liveHandles } from '../../src/geom/manifoldBridge';
 import { natural, posed, POSES } from '../fixtures/zoo';
+import { hooksAcrossPlate, hooksBesidePlate, hooksOnTwoWalls, loneHookAcrossPlate, plateAsBody, plated, plateOnSmallSlab, withMulticonnectBacker, withMulticonnectSlots, withSkadisHook, withSkadisHookAndTab } from './mountFixtures';
 import { placed, tidy, turned } from './openingFixtures';
 import { rot } from './rigid';
 import { intersect } from '../../src/geom/bvh';
@@ -24,6 +26,7 @@ import {
   asSoup,
   binaryStl,
   binOnPlate,
+  box,
   bufferProblems,
   cup,
   garbage,
@@ -32,6 +35,7 @@ import {
   hooksNoSeat,
   hooksOnSmallSide,
   hooksOnThinSide,
+  hooksRisen,
   inches,
   join,
   meshOf,
@@ -48,15 +52,20 @@ import {
 } from '../fixtures/gen';
 
 /** An op context whose check() throws `cancelled` from its `cancelFrom`-th call on (1-based). */
-function context(cancelFrom = Infinity): OpContext & { stages: StageName[]; checks: () => number; checksIn: (stage: StageName) => number } {
+function context(cancelFrom = Infinity): OpContext & { stages: StageName[]; fracs: (number | null)[]; checks: () => number; checksIn: (stage: StageName) => number } {
   let checks = 0;
   const stages: StageName[] = [];
+  const fracs: (number | null)[] = []; // the fraction of each report, by its place in `stages`
   const during = new Map<StageName | undefined, number>(); // checks by the stage last reported
   return {
     stages,
+    fracs,
     checks: () => checks,
     checksIn: (stage) => during.get(stage) ?? 0,
-    progress: (stage) => stages.push(stage),
+    progress: (stage, frac) => {
+      stages.push(stage);
+      fracs.push(frac);
+    },
     yield: async () => {},
     check: () => {
       during.set(stages.at(-1), (during.get(stages.at(-1)) ?? 0) + 1);
@@ -897,24 +906,43 @@ describe('workers/session: the removal ops (§8.3)', () => {
   });
 
   it('the removal ops stop at any of their checks', async () => {
-    const { session } = await hooked(paced);
-    const before = session.state();
-    const ops: [string, (ctx: OpContext) => Promise<unknown>][] = [
-      ['surfaces', async (ctx) => session.surfaces({}, ctx)],
-      ['surfaceAt', async (ctx) => session.surfaceAt({ tri: 0 }, ctx)],
-      ['removal', async (ctx) => session.removal({ plane: BACK }, ctx)],
+    type S = ReturnType<typeof createSession>;
+    const ops: [string, (session: S, ctx: OpContext) => Promise<unknown>][] = [
+      ['surfaces', async (session, ctx) => session.surfaces({}, ctx)],
+      ['surfaceAt', async (session, ctx) => session.surfaceAt({ tri: 0 }, ctx)],
+      ['removal', async (session, ctx) => session.removal({ plane: BACK }, ctx)],
     ];
     for (const [name, op] of ops) {
+      // The checks of the op as it is first asked: asked again, the session reads what it kept (R1e1), with fewer.
       const counting = context();
-      const answer = await op(counting);
+      const answer = await op((await hooked(paced)).session, counting);
       expect(counting.checks(), name).toBeGreaterThan(2);
       for (let k = 1; k <= counting.checks(); k++) {
-        await expect(op(context(k)), `${name}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+        // A session of its own for each check, so every one of them is met; stopped there, it answers as one never stopped.
+        const { session } = await hooked(paced);
+        const before = session.state();
+        await expect(op(session, context(k)), `${name}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
         expect(liveHandles(), `${name}, check ${k}`).toBe(0);
+        expect(await op(session, context()), `${name}, after check ${k}`).toEqual(answer);
+        expect(session.state(), `${name}, check ${k}`).toBe(before);
       }
-      expect(await op(context()), name).toEqual(answer);
+      // The same op on a session that answered it once: it reads what the session kept, and stops at each check it still has.
+      const warm = context();
+      const { session: once } = await hooked(paced);
+      await op(once, context());
+      await op(once, warm);
+      expect(warm.checks(), `${name}, warm`).toBeGreaterThan(0);
+      expect(warm.checks(), `${name}, warm`).toBeLessThanOrEqual(counting.checks());
+      for (let k = 1; k <= warm.checks(); k++) {
+        const { session } = await hooked(paced);
+        await op(session, context());
+        const before = session.state();
+        await expect(op(session, context(k)), `${name}, warm, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+        expect(liveHandles(), `${name}, warm, check ${k}`).toBe(0);
+        expect(await op(session, context()), `${name}, warm, after check ${k}`).toEqual(answer);
+        expect(session.state(), `${name}, warm, check ${k}`).toBe(before);
+      }
     }
-    expect(session.state()).toBe(before);
   });
 
   it('12. removeMount replaces the model', async () => {
@@ -1159,12 +1187,45 @@ describe('workers/session: the removal ops (§8.3)', () => {
     expect(gappy.state()).toBe(held);
     expect(liveHandles()).toBe(0);
   });
+  it('20. a cut that carries no lips leaves none; a down that cannot be used is ignored', async () => {
+    // Test 12's two cuts: the slab's with lips, then the cube's without. The second cut's plane has no lips of its own.
+    const pegged = await meshOf(({ Manifold }, keep) =>
+      keep(keep(keep(Manifold.cube([20, 20, 20], true)).add(keep(keep(Manifold.cube([4, 6.6, 4], true)).translate([0, 12.7, 0])))).translate([90, 0, 0])),
+    );
+    const { session } = await withSecond(pegged);
+    expect((await session.removeMount({ plane: BACK, down: [0, 0, -1] }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, -1] });
+    const front = { n: [0, 1, 0] as Vec3, d: 10 };
+    const twice = await session.removeMount({ plane: front }, context());
+    expect(twice.removed).toStrictEqual({ bodies: [0, 1], plane: front });
+    expect('down' in (twice.removed ?? {})).toBe(false);
+
+    // Not a unit direction, not finite, along the plane's normal, or none: the cut is made, and carries no lips.
+    for (const down of [[0, 0, 2], [NaN, 0, 0], [0, -1, 0], null] as (Vec3 | null)[]) {
+      const { session: each } = await hooked();
+      const cleaned = await each.removeMount({ plane: BACK, down }, context());
+      expect(cleaned.removed, String(down)).toStrictEqual({ bodies: [0], plane: BACK });
+      expect(cleaned.mesh.indices.length / 3, String(down)).toBe(12);
+      expect((await each.up({ plane: BACK }, context())).candidates.map((c) => tidy(c.u)), String(down)).toEqual([[0, 0, 1], [1, 0, 0], [-1, 0, 0], [0, 0, -1]]);
+    }
+    // A direction that leans out of the plane is kept as its part in the plane.
+    const { session: leaning } = await hooked();
+    expect((await leaning.removeMount({ plane: BACK, down: [0, 0.8, 0.6] }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect((await leaning.up({ plane: BACK }, context())).candidates.map((c) => tidy(c.u))).toEqual([[0, 0, -1], [0, 0, 1], [1, 0, 0], [-1, 0, 0]]);
+  });
 });
 
 // Finding the connectors a part already has (DESIGN §8.1): the session op over analysis/detectMount.ts. The number in
 // the name is the R1b1 plan's acceptance item.
 describe('workers/session: analyze.mounts (§8.1)', () => {
   const BACK = { n: [0, -1, 0] as Vec3, d: 10 };
+  /** How many layouts place.suggest has on a side, at the first way up the analysis gives it. */
+  const layoutsOn = async (session: ReturnType<typeof createSession>, plane: { n: Vec3; d: number }): Promise<number> => {
+    const upM = (await session.up({ plane }, context())).candidates[0]?.u as Vec3;
+    const { frame } = await session.setFrame({ plane, upM, pad: null }, context());
+    const asked = await session.suggest({ systemId: 'skadis', connectorId: 'auto', attach: 'auto', params: {}, frame: { plane: frame.planeM, upM: frame.upM } }, context());
+    return asked.suggestions.length;
+  };
+  const side = (c: { plane: { n: Vec3; d: number } } | undefined): unknown => c && [c.plane.n.map((x) => Math.round(x) + 0), Math.round(1e3 * c.plane.d) / 1e3];
 
   it('16. analyze.mounts finds the hooked wall, changes nothing, stops at any check, and finds nothing once they are off', async () => {
     await expect(settled(() => createSession().mounts({}, context()))).rejects.toMatchObject({ code: 'internal', message: 'No model is loaded.' });
@@ -1175,7 +1236,15 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
     const before = session.state();
     const counting = context();
     const found = await session.mounts({}, counting);
-    expect(counting.stages).toEqual(['detect']);
+    // The stage is said first, with no fraction; then how far the scan is, at each tick of the pace (every pace point
+    // here), which never goes back and is under 1 to the end.
+    expect(new Set(counting.stages)).toEqual(new Set(['detect']));
+    expect(counting.fracs[0]).toBeNull();
+    const fracs = counting.fracs.slice(1) as number[];
+    expect(fracs.length).toBeGreaterThan(30);
+    expect(fracs.every((frac, k) => typeof frac === 'number' && frac >= (fracs[k - 1] ?? 0) && frac < 1)).toBe(true);
+    expect(fracs[0]).toBe(0);
+    expect(fracs.at(-1)).toBeGreaterThan(0.5);
     expect(found).toMatchObject({ tier: 'sure', confidence: 0.9, matched: 4, others: 0 });
     // The surface is the one a click on the hooked wall marks (−Y, d 10).
     const wall = await session.ray({ originM: [0, -100, 0], dirM: [0, 1, 0] }, context());
@@ -1212,14 +1281,6 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
       expect(cleaned.removed).toEqual({ bodies: [0], plane: BACK });
       return { session, before, back: await session.back({}, context()) };
     }
-    /** How many layouts place.suggest has on a side, at the first way up the analysis gives it. */
-    const layoutsOn = async (session: ReturnType<typeof createSession>, plane: { n: Vec3; d: number }): Promise<number> => {
-      const upM = (await session.up({ plane }, context())).candidates[0]?.u as Vec3;
-      const { frame } = await session.setFrame({ plane, upM, pad: null }, context());
-      const asked = await session.suggest({ systemId: 'skadis', connectorId: 'auto', attach: 'auto', params: {}, frame: { plane: frame.planeM, upM: frame.upM } }, context());
-      return asked.suggestions.length;
-    };
-    const side = (c: { plane: { n: Vec3; d: number } } | undefined): unknown => c && [c.plane.n.map((x) => Math.round(x) + 0), Math.round(1e3 * c.plane.d) / 1e3];
 
     // A shelf whose hooked wall (100 × 40) is not its largest side: the analysis alone puts a 100 × 80 face first.
     const small = await cutOff(hooksOnSmallSide());
@@ -1262,6 +1323,67 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
     await fresh.load({ file: fileOf(binaryStl(hooksNoSeat())), name: 'part.stl' }, context());
     expect(await layoutsOn(fresh, peg.before.candidates[0]?.plane as { n: Vec3; d: number })).toBe(0);
     expect(await layoutsOn(fresh, (end as NonNullable<typeof end>).plane)).toBe(3);
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('19. a cut that carries the lips: their top is the first way up on the cut side, and nowhere else', async () => {
+    /** The first ways up on `plane`, in the analysis's order. */
+    const ups = async (session: ReturnType<typeof createSession>, plane: { n: Vec3; d: number }): Promise<number[][]> => (await session.up({ plane }, context())).candidates.map((c) => tidy(c.u));
+    const [UP, DOWN, RIGHT, LEFT] = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]];
+    /** The part loaded and its find. */
+    async function hung(mesh: ModelData['mesh']) {
+      const session = createSession();
+      await session.load({ file: fileOf(binaryStl(mesh)), name: 'part.stl' }, context());
+      const found = await session.mounts({}, context());
+      expect(found).toMatchObject({ tier: 'sure', matched: 2, surface: { plane: BACK } });
+      return { session, found: found as NonNullable<typeof found> };
+    }
+
+    // A shelf hooked upside down against its file: the lips stand above their stems, so down on the board is +Z.
+    const { session, found } = await hung(hooksRisen());
+    expect(found.down).toEqual([0, 0, 1]);
+    expect(await ups(session, BACK)).toEqual([UP, RIGHT, LEFT, DOWN]);
+    const cleaned = await session.removeMount({ plane: found.surface.plane, down: found.down }, context());
+    expect(cleaned.removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    const back = await session.back({}, context());
+    expect(side(back.candidates[0])).toEqual([[0, -1, 0], 10]);
+    expect(back.candidates[0]).toMatchObject({ cut: 2, fit: 3 });
+    expect(await ups(session, BACK)).toEqual([DOWN, UP, RIGHT, LEFT]);
+    expect(await layoutsOn(session, BACK)).toBe(3);
+
+    // The same cut without the lips: the file's up on the cut side, and every other side the same in both.
+    const plain = (await hung(hooksRisen())).session;
+    expect((await plain.removeMount({ plane: found.surface.plane }, context())).removed).toStrictEqual({ bodies: [0], plane: BACK });
+    expect(await plain.back({}, context())).toEqual(back);
+    expect(await ups(plain, BACK)).toEqual([UP, RIGHT, LEFT, DOWN]);
+    expect(back.candidates).toHaveLength(4);
+    for (const { plane } of back.candidates.slice(1)) expect(await session.up({ plane }, context())).toEqual(await plain.up({ plane }, context()));
+    // The lips' result is the plain one reordered: the same four, the same confidence.
+    const [lipped, own] = [await session.up({ plane: BACK }, context()), await plain.up({ plane: BACK }, context())];
+    expect(lipped).toEqual({ candidates: [own.candidates[3], own.candidates[0], own.candidates[1], own.candidates[2]], confidence: own.confidence });
+
+    // The lips are a direction: a unit change leaves them, a body toggle keeps them, and a replay carries them.
+    expect((await session.setUnit({ unit: 'cm' }, context())).removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 100 }, down: [0, 0, 1] });
+    expect(await ups(session, { n: [0, -1, 0], d: 100 })).toEqual([DOWN, UP, RIGHT, LEFT]);
+    expect((await session.setUnit({ unit: 'mm' }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect(await ups(session, BACK)).toEqual([DOWN, UP, RIGHT, LEFT]);
+    await session.setBodies({ included: [true] }, context());
+    const toggled = session.current() as ModelData;
+    expect(toggled.removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect(await ups(session, BACK)).toEqual([DOWN, UP, RIGHT, LEFT]);
+    const replayed = createSession();
+    expect((await replayed.load({ model: structuredClone(toggled) }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect(await ups(replayed, BACK)).toEqual([DOWN, UP, RIGHT, LEFT]);
+
+    // Lips that hang as the file stands change nothing: the sides and every way up are those of a cut without them.
+    const [withLips, without] = [await hung(hooksOnSmallSide()), await hung(hooksOnSmallSide())];
+    expect(withLips.found.down).toEqual([0, 0, -1]);
+    expect((await withLips.session.removeMount({ plane: BACK, down: withLips.found.down }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, -1] });
+    await without.session.removeMount({ plane: BACK }, context());
+    const sides = await withLips.session.back({}, context());
+    expect(sides).toEqual(await without.session.back({}, context()));
+    for (const { plane } of sides.candidates) expect(await withLips.session.up({ plane }, context())).toEqual(await without.session.up({ plane }, context()));
+    expect(await ups(withLips.session, BACK)).toEqual([UP, RIGHT, LEFT, DOWN]);
     expect(liveHandles()).toBe(0);
   });
 
@@ -1324,6 +1446,33 @@ describe('workers/session: analyze.mounts (§8.1)', () => {
     }
     expect(liveHandles()).toBe(0);
   });
+
+  it('the lips go with the cut side: with the body that was cut left out, another body’s side on that plane keeps its own way up', async () => {
+    const tops = async (session: ReturnType<typeof createSession>): Promise<number[][]> => (await session.up({ plane: BACK }, context())).candidates.map((c) => c.u.map((x) => Math.round(x) + 0));
+    // The Box alone, never cut: its own ways up on the plane the Slab will be cut at.
+    const alone = await slabAndBox();
+    await alone.setBodies({ included: [false, true] }, context());
+    const own = await alone.up({ plane: BACK }, context());
+    expect(own.candidates[0]?.u.map((x) => Math.round(x) + 0)).toEqual([0, 0, 1]);
+
+    // The Slab cut with lips that hung the other way up: on the cut side their top is first.
+    const session = await slabAndBox();
+    expect((await session.removeMount({ plane: BACK, down: [0, 0, 1] }, context())).removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect((await tops(session))[0]).toEqual([0, 0, -1]);
+
+    // The Slab left out: `removed` keeps the lips, and the Box's side on that plane is not where they hung.
+    await session.setBodies({ included: [false, true] }, context());
+    expect(session.current()?.removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, 1] });
+    expect((await session.back({}, context())).candidates.some((c) => c.cut !== undefined)).toBe(false);
+    expect(await session.up({ plane: BACK }, context())).toEqual(own);
+
+    // The Slab back in, with the Box or without it: the lips' top is first again.
+    for (const included of [[true, true], [true, false]]) {
+      await session.setBodies({ included }, context());
+      expect((await tops(session))[0], String(included)).toEqual([0, 0, -1]);
+    }
+    expect(liveHandles()).toBe(0);
+  });
 });
 
 async function createSessionWithSlab() {
@@ -1331,3 +1480,891 @@ async function createSessionWithSlab() {
   await session.load({ file: fileOf(binaryStl(await slab())), name: 'slab.stl' }, context());
   return session;
 }
+
+// Finding the slots cut into a part (DESIGN §8.1): the session op over analysis/recess.ts. The number in the name is
+// the R1c1 plan's acceptance item.
+describe('workers/session: analyze.recesses (§8.1)', () => {
+  it('13. analyze.recesses finds the slotted wall, changes nothing and stops at any check', async () => {
+    await expect(settled(() => createSession().recesses({}, context()))).rejects.toMatchObject({ code: 'internal', message: 'No model is loaded.' });
+
+    // `slab` with two exit slots cut by slotCut into its back, seated at (±12.5, 10) [own].
+    const session = createSession({ pacer: (tick) => tick });
+    await session.load({ file: fileOf(binaryStl(await withMulticonnectSlots([[-12.5, 10], [12.5, 10]], { below: 41 }))), name: 'slotted.stl' }, context());
+    await session.setFrame({ plane: { n: [0, -1, 0], d: 10 }, upM: [0, 0, 1], pad: null }, context());
+    const before = session.state();
+    const counting = context();
+    const found = await session.recesses({}, counting);
+    // The stage is said once, with no fraction.
+    expect(counting.stages).toEqual(['detect']);
+    expect(counting.fracs).toEqual([null]);
+    expect(found).toMatchObject({ kind: 'slot', tier: 'sure', confidence: 0.9, pitch: 25, others: 0 });
+    const slots = [...(found?.slots ?? [])].sort((p, q) => p.at[0] - q.at[0]);
+    expect(slots).toHaveLength(2);
+    for (const [k, slot] of slots.entries()) {
+      expectClose(slot.at, [k === 0 ? -12.5 : 12.5, -10, 10], 2);
+      expectClose(slot.axis, [0, 0, 1], 4);
+      expect(slot).toMatchObject({ up: true, open: true });
+      expect(slot.scale).toBeCloseTo(1, 3);
+    }
+    // The surface is the one a click on the slotted wall marks (−Y, d 10).
+    const wall = await session.ray({ originM: [40, -100, 0], dirM: [0, 1, 0] }, context());
+    expect(found?.surface).toEqual(await session.surfaceAt({ tri: wall?.tri ?? -1 }, context()));
+    expect(found?.surface.plane).toEqual({ n: [0, -1, 0], d: 10 });
+    // The slots are in the slab itself: there is no level behind them, and no surface a cut would take them off at.
+    expect(found?.standsOn).toBeNull();
+
+    // Every pace point is a check here: the op stops at each of them, as the other reading ops do, and holds no handle.
+    expect(counting.checks()).toBeGreaterThan(30);
+    for (let k = 1; k <= counting.checks(); k++) {
+      await expect(session.recesses({}, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(liveHandles(), `check ${k}`).toBe(0);
+    }
+    expect(await session.recesses({}, context())).toEqual(found);
+    // None of it changed the session: the same state object, its mount kept.
+    expect(session.state()).toBe(before);
+    expect(session.state()?.mount).not.toBeNull();
+    // The scan for what stands out has nothing to say of this part.
+    expect(await session.mounts({}, context())).toBeNull();
+  });
+});
+
+// Both finds in one call (DESIGN §8.1): the session op over analysis/existing.ts. The number in the name is the R1c2a
+// plan's acceptance item.
+describe('workers/session: analyze.existing (§8.1)', () => {
+  it('18. analyze.existing answers both finds, changes nothing and stops at any check', async () => {
+    await expect(settled(() => createSession().existing({}, context()))).rejects.toMatchObject({ code: 'internal', message: 'No model is loaded.' });
+
+    const parts: [name: string, mesh: ModelData['mesh'], mount: boolean, recess: boolean][] = [
+      ['hooked', await withOldHooks(), true, false],
+      ['slotted', await withMulticonnectSlots([[-12.5, 10], [12.5, 10]], { below: 41 }), false, true],
+      ['a backer', await withMulticonnectBacker('multiboard', 'slab'), false, true],
+      ['plain', await slab(), false, false],
+      ['a hook alone', await withSkadisHook(), true, false],
+    ];
+    for (const [name, mesh, mount, recess] of parts) {
+      const framed = async (): Promise<ReturnType<typeof createSession>> => {
+        const made = createSession({ pacer: (tick) => tick });
+        await made.load({ file: fileOf(binaryStl(mesh)), name: `${name}.stl` }, context());
+        await made.setFrame({ plane: { n: [0, 0, 1], d: 30 }, upM: [0, 1, 0], pad: null }, context());
+        return made;
+      };
+      const session = await framed();
+      const before = session.state();
+      const counting = context();
+      const found = await session.existing({}, counting);
+      expect(found, name).toEqual({ mount: await session.mounts({}, context()), recess: await session.recesses({}, context()) });
+      expect([found.mount !== null, found.recess !== null], name).toEqual([mount, recess]);
+      // The backer's plate stands on the slab's back, 6.5 thick; slots in the slab itself stand on nothing.
+      if (name === 'a backer') expect(found.recess?.standsOn).toMatchObject({ plane: { n: [0, -1, 0], d: 10 }, depth: 6.5 });
+      else if (recess) expect(found.recess?.standsOn, name).toBeNull();
+      // The stage is said first, with no fraction; then how far the finds are, at each tick of the pace (every pace
+      // point here), from 0, never back and under 1 to the end.
+      expect(new Set(counting.stages), name).toEqual(new Set(['detect']));
+      expect(counting.fracs[0], name).toBeNull();
+      const fracs = counting.fracs.slice(1) as number[];
+      expect(fracs.length, name).toBeGreaterThan(10);
+      expect(fracs.every((frac, k) => typeof frac === 'number' && frac >= (fracs[k - 1] ?? 0) && frac < 1), name).toBe(true);
+      expect(fracs[0], name).toBe(0);
+
+      // Every pace point is a check here: the op stops at each of them, as the other reading ops do, and holds no handle.
+      expect(counting.checks(), name).toBeGreaterThan(10);
+      // A session of its own for each check: asked again, a session reads the fits it kept (R1e1), with fewer checks.
+      for (let k = 1; k <= counting.checks(); k++) {
+        const fresh = await framed();
+        const kept = fresh.state();
+        await expect(fresh.existing({}, context(k)), `${name}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+        expect(liveHandles(), `${name}, check ${k}`).toBe(0);
+        expect(fresh.state(), `${name}, check ${k}`).toBe(kept);
+        expect(await fresh.existing({}, context()), `${name}, after check ${k}`).toEqual(found);
+        expect(fresh.state(), `${name}, after check ${k}`).toBe(kept);
+      }
+      // The scan asked again reads the fits the session kept: it stops at each check it still has, and at each check of
+      // the list asked after it, which reads the scan's basis and levels.
+      const warm = context();
+      await session.existing({}, warm);
+      expect(warm.checks(), `${name}, warm`).toBeGreaterThan(0);
+      const listed = context();
+      const list = await (await framed().then(async (s) => (await s.existing({}, context()), s))).surfaces({}, listed);
+      for (const [what, checks] of [['scan', warm.checks()], ['list', listed.checks()]] as const) {
+        for (let k = 1; k <= checks; k++) {
+          const again = await framed();
+          await again.existing({}, context());
+          const held = again.state();
+          const op = async (ctx: OpContext): Promise<unknown> => (what === 'scan' ? again.existing({}, ctx) : again.surfaces({}, ctx));
+          await expect(op(context(k)), `${name}, warm ${what}, check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+          expect(liveHandles(), `${name}, warm ${what}, check ${k}`).toBe(0);
+          expect(await op(context()), `${name}, warm ${what}, after check ${k}`).toEqual(what === 'scan' ? found : list);
+          expect(again.state(), `${name}, warm ${what}, check ${k}`).toBe(held);
+        }
+      }
+      expect(await session.existing({}, context()), name).toEqual(found);
+      // None of it changed the session: the same state object, its mount kept.
+      expect(session.state(), name).toBe(before);
+      expect(session.state()?.mount, name).not.toBeNull();
+    }
+  });
+
+  const BACK = { n: [0, -1, 0] as Vec3, d: 10 };
+  const loadedStl = async (mesh: ModelData['mesh']): Promise<ReturnType<typeof createSession>> => {
+    const session = createSession();
+    await session.load({ file: fileOf(binaryStl(mesh)), name: 'part.stl' }, context());
+    return session;
+  };
+
+  it('21. the plate comes off at the surface it stands on, and nothing is found after', async () => {
+    const session = await loadedStl(await withMulticonnectBacker('multiboard', 'slab'));
+    const { mount, recess } = await session.existing({}, context());
+    expect(mount).toBeNull();
+    const plane = recess?.standsOn?.plane as typeof BACK;
+    expect(plane).toEqual(BACK);
+    expect(await session.removal({ plane }, context())).toMatchObject({ blocked: null, pieces: 1, depth: 6.5 });
+    const cleaned = await session.removeMount({ plane }, context());
+    // This cut is sent without a way down, so it carries none.
+    expect(cleaned.removed).toStrictEqual({ bodies: [0], plane });
+    expect(cleaned.mesh.indices.length / 3).toBe(12);
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('22. hooks, then the plate on the other face', async () => {
+    const FRONT = { n: [0, 1, 0] as Vec3, d: 10 };
+    const session = await loadedStl(await hooksAcrossPlate());
+    const first = await session.existing({}, context());
+    expect(first.mount).toMatchObject({ tier: 'sure', surface: { plane: BACK } });
+    expect(first.recess?.standsOn?.plane).toEqual(FRONT);
+    // The hooks first, with a way down given here (`withOldHooks` has no lips): the plate is still found, and comes
+    // off in one piece at its own back.
+    const hooksOff = await session.removeMount({ plane: BACK, down: [0, 0, -1] }, context());
+    expect(hooksOff.removed).toEqual({ bodies: [0], plane: BACK, down: [0, 0, -1] });
+    const second = await session.existing({}, context());
+    expect(second.mount).toBeNull();
+    expect(second.recess?.standsOn?.plane).toEqual(FRONT);
+    expect(await session.removal({ plane: FRONT }, context())).toMatchObject({ blocked: null, pieces: 1, depth: 6.5 });
+    // The last cut decides. It is sent bare here on purpose: its plane, and no way down (test 20's rule); the page sends
+    // a plate's slots' way with it (`foundMount.test`, `oldMount.test`).
+    const plateOff = await session.removeMount({ plane: FRONT }, context());
+    expect(plateOff.removed).toStrictEqual({ bodies: [0], plane: FRONT });
+    expect(plateOff.mesh.indices.length / 3).toBe(32);
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+
+    // Hooks and a plate standing on one plane: the one cut at the hooks' wall takes both.
+    const beside = await loadedStl(await hooksBesidePlate());
+    const both = await beside.existing({}, context());
+    expect(both.mount).toMatchObject({ tier: 'sure', surface: { plane: BACK } });
+    expect(both.recess?.standsOn?.plane).toEqual(BACK);
+    expect(await beside.removal({ plane: BACK }, context())).toMatchObject({ blocked: null, pieces: 5 });
+    expect((await beside.removeMount({ plane: BACK }, context())).mesh.indices.length / 3).toBe(32);
+    expect(await beside.existing({}, context())).toEqual({ mount: null, recess: null });
+
+    // A plate that is a body of its own is not offered; with that body left out there are no slots to find.
+    const { mesh, bodies } = await plateAsBody();
+    const apart = createSession();
+    await apart.load({ file: fileOf(objFile(mesh, bodies)), name: 'part.obj' }, context());
+    const whole = await apart.existing({}, context());
+    expect(whole.recess).not.toBeNull();
+    expect(whole.recess?.standsOn).toBeNull();
+    await apart.setBodies({ included: [true, false] }, context());
+    expect((await apart.existing({}, context())).recess).toBeNull();
+  });
+
+  /** What hooks by themselves say (§8.1 step 7b). */
+  const HOOK = { tier: 'maybe', confidence: 0.7, matched: 1, others: 0 };
+  const round4 = (v: readonly number[] | null | undefined): number[] => (v ?? [NaN]).map((x) => Math.round(x * 1e4) / 1e4 + 0);
+
+  it('23. one hook of skadify’s own comes off with its way down, and nothing is found after', async () => {
+    const session = await loadedStl(await withSkadisHook());
+    const { mount, recess } = await session.existing({}, context());
+    expect(mount).toMatchObject(HOOK);
+    expect(recess).toBeNull();
+    if (!mount?.down) throw new Error('no way down');
+    expect(leadOf(mount, recess)).toEqual({ kind: 'mount', surface: mount.surface, tier: 'maybe', down: mount.down });
+    expect(leadOf(mount, recess)?.surface).toBe(mount.surface);
+    const { plane } = mount.surface;
+    const preview = await session.removal({ plane }, context());
+    expect([preview.blocked, preview.pieces, Math.round(preview.depth * 100) / 100]).toEqual([null, 1, 9.8]);
+    const cleaned = await session.removeMount({ plane, down: mount.down }, context());
+    expect(cleaned.mesh.indices.length / 3).toBe(12);
+    expect(cleaned.volume).toBeCloseTo(36_000, 3);
+    expect(cleaned.removed?.bodies).toEqual([0]);
+    expect(round4(cleaned.removed?.down)).toEqual([0, 0, -1]);
+    // The cut side is the first side, and the lips' top the first way up on it.
+    const back = (await session.back({}, context())).candidates[0];
+    if (!back) throw new Error('no side');
+    expect(round4(back.plane.n)).toEqual([0, -1, 0]);
+    expect(back.plane.d).toBeCloseTo(10, 6);
+    expect(round4((await session.up({ plane: back.plane }, context())).candidates[0]?.u)).toEqual([0, 0, 1]);
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('24. the whole way round: a part with one own hook is re-made for Multiboard, and that plate is found and comes off, written on its side too', async () => {
+    const session = await loadedStl(await withSkadisHook());
+    const first = await session.existing({}, context());
+    const lead = leadOf(first.mount, first.recess);
+    expect([lead?.kind, lead?.tier]).toEqual(['mount', 'maybe']);
+    if (!lead?.down) throw new Error('no way down');
+    await session.removeMount({ plane: lead.surface.plane, down: lead.down }, context());
+    const back = (await session.back({}, context())).candidates[0];
+    if (!back) throw new Error('no side');
+    const up = (await session.up({ plane: back.plane }, context())).candidates[0];
+    if (!up) throw new Error('no way up');
+    const mount = await session.setFrame({ plane: back.plane, upM: up.u, pad: null }, context());
+    const frame = { plane: mount.frame.planeM, upM: mount.frame.upM };
+    const { suggestions } = await session.suggest({ frame, systemId: 'multiboard', connectorId: 'auto', attach: 'auto', params: {} }, context());
+    const card = suggestions[0];
+    if (!card) throw new Error('no card');
+    expect([card.patternId, card.placement.items.length]).toEqual(['one', 1]);
+    const file = await session.encode({ frame, build: { placement: card.placement, removal: null, pad: null, margin: 0, orientation: 'original' }, format: 'stl', orientation: 'original', baseName: 'p.stl' }, context());
+
+    // The file skadify wrote, dropped again: the plate is found, leads, and comes off at the surface it stands on.
+    const again = createSession();
+    const plated = await again.load({ file: fileOf(file.bytes), name: file.fileName }, context());
+    expect(plated.mesh.indices.length / 3).toBe(436);
+    expect(plated.volume).toBeCloseTo(38658.958, 2);
+    const second = await again.existing({}, context());
+    expect(second.mount).toBeNull();
+    expect(second.recess).toMatchObject({ tier: 'sure', standsOn: { plane: { n: [0, -1, 0], d: 10 } } });
+    expect(second.recess?.slots).toHaveLength(1);
+    const plate = leadOf(second.mount, second.recess);
+    expect(plate).toMatchObject({ kind: 'recess', tier: 'sure', down: [0, 0, -1] });
+    expect(plate?.surface).toBe(second.recess?.standsOn);
+    if (!plate?.down) throw new Error('no lead with a way down');
+    // What the page sends: the plane, and the way the plate's slots hung.
+    const bare = await again.removeMount({ plane: plate.surface.plane, down: plate.down }, context());
+    expect(bare.removed).toEqual({ bodies: [0], plane: { n: [0, -1, 0], d: 10 }, down: [0, 0, -1] });
+    expect(bare.mesh.indices.length / 3).toBe(12);
+    expect(bare.volume).toBeCloseTo(36_000, 1);
+    expect(await again.existing({}, context())).toEqual({ mount: null, recess: null });
+
+    // The same build written on its side, dropped again: the file's +Z is not the part's top, and the slots say so.
+    const laid = await session.encode({ frame, build: { placement: card.placement, removal: null, pad: null, margin: 0, orientation: 'on-side' }, format: 'stl', orientation: 'on-side', baseName: 'p.stl' }, context());
+    const side = createSession();
+    expect((await side.load({ file: fileOf(laid.bytes), name: laid.fileName }, context())).mesh.indices.length / 3).toBe(436);
+    const third = await side.existing({}, context());
+    expect(third.mount).toBeNull();
+    expect(third.recess?.slots).toHaveLength(1);
+    expect(round4(third.recess?.standsOn?.plane.n)).toEqual([0, 1, 0]);
+    expect(third.recess?.standsOn?.plane.d).toBeCloseTo(0, 4);
+    const onSide = leadOf(third.mount, third.recess);
+    expect(onSide).toMatchObject({ kind: 'recess', tier: 'sure' });
+    expect(round4(onSide?.down)).toEqual([-1, 0, 0]);
+    if (!onSide?.down) throw new Error('no lead with a way down');
+    const cut = await side.removeMount({ plane: onSide.surface.plane, down: onSide.down }, context());
+    expect(cut.mesh.indices.length / 3).toBe(12);
+    expect(round4(cut.removed?.down)).toEqual([-1, 0, 0]);
+    const cutSide = (await side.back({}, context())).candidates[0];
+    if (!cutSide) throw new Error('no side');
+    expect(round4(cutSide.plane.n)).toEqual(round4(onSide.surface.plane.n));
+    expect(cutSide.plane.d).toBeCloseTo(onSide.surface.plane.d, 4);
+    expect(round4((await side.up({ plane: cutSide.plane }, context())).candidates[0]?.u)).toEqual([1, 0, 0]);
+    // The same bytes cut with no way down: the file's +Z, which is not the part's top. The reason for the slots' way.
+    const fourth = createSession();
+    await fourth.load({ file: fileOf(laid.bytes), name: laid.fileName }, context());
+    await fourth.removeMount({ plane: onSide.surface.plane }, context());
+    const bareSide = (await fourth.back({}, context())).candidates[0];
+    if (!bareSide) throw new Error('no side');
+    expect(round4((await fourth.up({ plane: bareSide.plane }, context())).candidates[0]?.u)).toEqual([0, 0, 1]);
+  });
+
+  it('25. hooks alone never come before a plate, and hooks alone on two walls are not answered', async () => {
+    for (const sys of ['multiboard', 'opengrid'] as const) {
+      const session = await loadedStl(await loneHookAcrossPlate(sys));
+      const { mount, recess } = await session.existing({}, context());
+      expect(mount, sys).toMatchObject(HOOK);
+      expect(round4(mount?.surface.plane.n), sys).toEqual([0, -1, 0]);
+      expect(recess?.standsOn ?? null, sys).not.toBeNull();
+      const lead = leadOf(mount, recess);
+      expect(lead, sys).toMatchObject({ kind: 'recess', tier: 'sure', down: [0, 0, -1] });
+      expect(lead?.surface, sys).toBe(recess?.standsOn);
+      expect(round4(lead?.surface.plane.n), sys).toEqual([0, 1, 0]);
+      if (!lead) throw new Error('no lead');
+      // With the plate off, the hook on the other face is what is left to say, hedged.
+      await session.removeMount({ plane: lead.surface.plane }, context());
+      const after = await session.existing({}, context());
+      expect(after.mount, sys).toMatchObject(HOOK);
+      expect(after.recess, sys).toBeNull();
+    }
+    const both = await loadedStl(await hooksOnTwoWalls());
+    expect(await both.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('26. the plate’s slots say the way up: skadify’s own plate in every pose of its file', async () => {
+    const dot3 = (a: readonly number[], b: readonly number[]): number => (a[0] ?? 0) * (b[0] ?? 0) + (a[1] ?? 0) * (b[1] ?? 0) + (a[2] ?? 0) * (b[2] ?? 0);
+    const degOff = (a: readonly number[], b: readonly number[]): number => (Math.acos(Math.max(-1, Math.min(1, dot3(a, b)))) * 180) / Math.PI;
+    /** The part's top in the file: R·(0, 0, 1). */
+    const topOf = (R: readonly (readonly number[])[]): Vec3 => [R[0]?.[2] ?? 0, R[1]?.[2] ?? 0, R[2]?.[2] ?? 0];
+    const near = (got: readonly number[] | null | undefined, want: readonly number[], eps: number, label: string): void => {
+      if (!got) throw new Error(`${label}: nothing`);
+      for (let k = 0; k < 3; k++) expect(Math.abs((got[k] ?? NaN) - (want[k] ?? NaN)), label).toBeLessThan(eps);
+    };
+    /** The file loaded, scanned and cut at its lead, with the lead's way down or bare; then the cut side's ways up. */
+    const cutOf = async (mesh: ModelData['mesh'], withDown: boolean) => {
+      const session = await loadedStl(mesh);
+      const { mount, recess } = await session.existing({}, context());
+      const lead = leadOf(mount, recess);
+      if (!lead?.down) throw new Error('no lead with a way down');
+      const { plane } = lead.surface;
+      const cleaned = await session.removeMount(withDown ? { plane, down: lead.down } : { plane }, context());
+      const back = await session.back({}, context());
+      const first = back.candidates[0];
+      if (!first) throw new Error('no side');
+      const ups = [];
+      for (const { plane: side } of back.candidates) ups.push(await session.up({ plane: side }, context()));
+      const up = ups[0];
+      if (!up) throw new Error('no way up');
+      return { lead, plane, cleaned, back, first, ups, up };
+    };
+    for (const sys of ['multiboard', 'opengrid'] as const) {
+      const base = await withMulticonnectBacker(sys, 'slab');
+      for (const { name, R, t } of POSES) {
+        const label = `${sys} ${name}`;
+        const top = topOf(R);
+        const mesh = posed(base, R, t);
+        const { lead, plane, cleaned, first, up } = await cutOf(mesh, true);
+        expect(lead, label).toMatchObject({ kind: 'recess', tier: 'sure' });
+        near(lead.down, top.map((x) => -x), 1e-6, label);
+        // The cut keeps it, in its plane.
+        near(cleaned.removed?.down, top.map((x) => -x), 1e-6, label);
+        expect(Math.abs(dot3(cleaned.removed?.down ?? [NaN], plane.n)), label).toBeLessThan(1e-9);
+        // The cut side is the first side.
+        near(first.plane.n, plane.n, 1e-6, label);
+        expect(first.plane.d, label).toBeCloseTo(plane.d, 4);
+        const offs = up.candidates.map(({ u }) => degOff(u, top));
+        if (name === 'arbitrary') {
+          // Choose, not build (§6.7): the file's four candidates are the file's, and the slots pick the nearest.
+          expect(offs[0], label).toBeLessThan(12.2);
+          for (const other of offs.slice(1)) expect(other, label).toBeGreaterThan(offs[0] ?? NaN);
+        } else {
+          near(up.candidates[0]?.u, top, 1e-6, label);
+        }
+        // The same file cut with no way down: the file's own first, which is the part's top only as hung.
+        const bare = await cutOf(mesh, false);
+        expect('down' in (bare.cleaned.removed ?? {}), label).toBe(false);
+        const bareOff = degOff(bare.up.candidates[0]?.u ?? [NaN], top);
+        if (name === 'natural' || name === 'onBack(up+Y)') near(bare.up.candidates[0]?.u, top, 1e-6, label);
+        else if (name === 'onBack(up-Y)' || name === 'upsideDown') expect(bareOff, label).toBeCloseTo(180, 3);
+        else if (name === 'onSide(up+X)') expect(bareOff, label).toBeCloseTo(90, 3);
+        else expect(bareOff, label).toBeGreaterThan(90);
+      }
+    }
+
+    // The limit: a file turned about the back's normal. Where the slots' top is more than 30° from every one of the
+    // file's four candidates nothing moves, object for object; where one is within 30° it goes first.
+    const base = await withMulticonnectBacker('multiboard', 'slab');
+    const about = (deg: number): [Vec3, Vec3, Vec3] => {
+      const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+      return [[c, 0, s], [0, 1, 0], [-s, 0, c]];
+    };
+    const at40 = posed(base, about(40), [0, 0, 0]);
+    const [with40, bare40] = [await cutOf(at40, true), await cutOf(at40, false)];
+    near(with40.lead.down, topOf(about(40)).map((x) => -x), 1e-6, '40°');
+    expect(with40.cleaned.removed?.down).toBeDefined();
+    expect(with40.back).toEqual(bare40.back);
+    expect(with40.ups).toEqual(bare40.ups);
+    expect(round4(with40.up.candidates[0]?.u)).toEqual([0, 0, 1]);
+    // 50°: the file's first is no longer the nearest (another is 40° off), and still nothing moves.
+    // 220° (upside down and 40° more): the first is 140° off, the nearest 40°, and nothing moves either.
+    for (const deg of [50, 220]) {
+      const mesh = posed(base, about(deg), [0, 0, 0]);
+      const [slots, bare] = [await cutOf(mesh, true), await cutOf(mesh, false)];
+      near(slots.cleaned.removed?.down, topOf(about(deg)).map((x) => -x), 1e-6, `${deg}°`);
+      expect(slots.back, `${deg}°`).toEqual(bare.back);
+      expect(slots.ups, `${deg}°`).toEqual(bare.ups);
+      expect(round4(slots.up.candidates[0]?.u), `${deg}°`).toEqual([0, 0, 1]);
+      const offs = slots.up.candidates.map(({ u }) => degOff(u, topOf(about(deg))));
+      expect(offs[0], `${deg}°`).toBeCloseTo(deg === 50 ? 50 : 140, 3);
+      expect(Math.min(...offs), `${deg}°`).toBeCloseTo(40, 3);
+    }
+    const at80 = posed(base, about(80), [0, 0, 0]);
+    expect(round4((await cutOf(at80, true)).up.candidates[0]?.u)).toEqual([1, 0, 0]);
+    expect(round4((await cutOf(at80, false)).up.candidates[0]?.u)).toEqual([0, 0, 1]);
+  });
+
+  it('27. slots before an opening: a plate built against the bin’s opening', async () => {
+    const mesh = await plated(await binOnPlate(), { systemId: 'multiboard', plane: { n: [0, -1, 0], d: 4 }, upM: [0, 0, -1], slots: 2 });
+    const cutSideUp = async (withDown: boolean) => {
+      const session = await loadedStl(mesh);
+      const { mount, recess } = await session.existing({}, context());
+      const lead = leadOf(mount, recess);
+      expect(lead).toMatchObject({ kind: 'recess', tier: 'sure' });
+      expect(round4(lead?.down)).toEqual([0, 0, 1]);
+      if (!lead?.down) throw new Error('no lead with a way down');
+      const { plane } = lead.surface;
+      await session.removeMount(withDown ? { plane, down: lead.down } : { plane }, context());
+      const side = (await session.back({}, context())).candidates[0];
+      if (!side) throw new Error('no side');
+      expect(round4(side.plane.n)).toEqual(round4(plane.n));
+      expect(side.plane.d).toBeCloseTo(plane.d, 4);
+      return session.up({ plane: side.plane }, context());
+    };
+    // The plate's way wins over the opening's, as lips do: the opening is no longer what the first way up keeps up.
+    const slots = await cutSideUp(true);
+    expect(round4(slots.candidates[0]?.u)).toEqual([0, 0, -1]);
+    expect('opening' in slots).toBe(false);
+    // Without it the opening says the way up, as before.
+    const bare = await cutSideUp(false);
+    expect(round4(bare.candidates[0]?.u)).toEqual([0, 0, 1]);
+    expect(bare.opening).toBe(true);
+  });
+
+  it('28. a hook and its tab of skadify’s own, built on its side at the loosest fit: asked first, both come off, nothing after', async () => {
+    const session = await loadedStl(await withSkadisHookAndTab(0.1, 0.4));
+    const { mount, recess } = await session.existing({}, context());
+    expect(mount).toMatchObject({ tier: 'sure', confidence: 0.75, matched: 2, others: 0 });
+    expect(recess).toBeNull();
+    const lead = leadOf(mount, recess);
+    expect(lead).toEqual({ kind: 'mount', surface: mount?.surface, tier: 'sure', down: mount?.down });
+    if (!lead) throw new Error('no lead');
+    const pre = await session.removal({ plane: lead.surface.plane }, context());
+    expect([pre.pieces, Math.round(pre.depth * 10) / 10, pre.blocked]).toEqual([2, 9.8, null]);
+    const next = await session.removeMount({ plane: lead.surface.plane, down: lead.down }, context());
+    expect(next.mesh.indices.length / 3).toBe(12);
+    expect(next.volume).toBeCloseTo(36000, 3);
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+});
+
+// R1i (DESIGN §8.3 rule 5): the cut's cap rule is not asked at the back of a plate this session's own find answered
+// for the model object it is asked about; any other plane and any other model keep every rule. The letters are the
+// R1i plan's tests.
+describe('workers/session: the cut at a found plate’s back (§8.3 rule 5)', () => {
+  type S = ReturnType<typeof createSession>;
+  type P = { n: Vec3; d: number };
+  const BACK: P = { n: [0, -1, 0], d: 10 };
+  /** Every pace point is a check, so a context counts them. */
+  const paced = { pacer: (tick: () => Promise<void>) => tick };
+  const stl = (mesh: ModelData['mesh'], name = 'part.stl') => ({ file: fileOf(binaryStl(mesh)), name });
+  /** A session holding `mesh`, not scanned. */
+  async function holding(mesh: ModelData['mesh'], options: Parameters<typeof createSession>[0] = {}): Promise<{ session: S; loaded: ModelData }> {
+    const session = createSession(options);
+    return { session, loaded: await session.load(stl(mesh), context()) };
+  }
+  /** A session that was sent the model and no scan, as a respawned worker is (§4.3). */
+  async function replayed(model: ModelData, options: Parameters<typeof createSession>[0] = {}): Promise<S> {
+    const session = createSession(options);
+    await session.load({ model }, context());
+    return session;
+  }
+  const answer = async (session: S, plane: P): Promise<string> => {
+    const { blocked, pieces, depth } = await session.removal({ plane }, context());
+    return blocked ?? `${pieces} piece, ${depth.toFixed(2)}`;
+  };
+  /** The pace points and checks of `build.removal` at `plane` on a session made with `paced`. */
+  const checksOf = async (session: S, plane: P): Promise<number> => {
+    const counting = context();
+    await session.removal({ plane }, counting);
+    return counting.checks();
+  };
+  /** The +X side face of a peg of `withOldHooks`, as a click marks it: n = +X, 167.2 mm² under a cap of 1 200. */
+  const pegSide = async (session: S): Promise<P> => {
+    const hit = await session.ray({ originM: [100, -15, 20], dirM: [-1, 0, 0] }, context());
+    const marked = await session.surfaceAt({ tri: hit?.tri ?? -1 }, context());
+    expect(marked?.plane.n).toEqual([1, 0, 0]);
+    expect(marked?.area).toBeCloseTo(167.2, 3);
+    return marked?.plane as P;
+  };
+  /** `BACK` tilted by `deg` about X, through the back's centre on a part moved `by` along Z, or with the back's `d`. */
+  const tilted = (deg: number, about: 'centre' | 'd', by: number): P => {
+    const a = (deg * Math.PI) / 180;
+    const n: Vec3 = [0, -Math.cos(a), Math.sin(a)];
+    return { n, d: about === 'd' ? BACK.d : n[1] * -10 + n[2] * by };
+  };
+
+  it('m. plateOnSmallSlab: asked at its back, shown, cut, and nothing is found after', async () => {
+    const { session } = await holding(await plateOnSmallSlab());
+    const { mount, recess } = await session.existing({}, context());
+    expect(mount).toBeNull();
+    const back = recess?.standsOn?.plane as P;
+    expect(back).toEqual(BACK);
+    const shown = context();
+    const preview = await session.removal({ plane: back }, shown);
+    expect(shown.stages).toEqual(['boolean']);
+    expect(preview).toMatchObject({ blocked: null, pieces: 1 });
+    expect(preview.depth).toBeCloseTo(6.5, 5);
+    expect(preview.removed?.indices.length).toBe(3 * 420);
+    const cleaned = await session.removeMount({ plane: back }, context());
+    expect(cleaned.mesh.indices.length / 3).toBe(12);
+    expect(cleaned.volume).toBeCloseTo(25200, 2);
+    expect(cleaned.bodies).toMatchObject([{ solid: true, included: true }]);
+    expect(cleaned.removed).toStrictEqual({ bodies: [0], plane: back });
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+    // The cleaned part is another model: nothing stands past the old back, and a plane through the slab is refused by
+    // the cap rule, as on any part.
+    expect(await answer(session, back)).toBe('nothing');
+    expect(await answer(session, { n: [0, -1, 0], d: 5 })).toBe('too-much');
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('n. a cut that is not the found back keeps the cap rule, wherever the part lies', async () => {
+    for (const by of [150, 500]) {
+      const { session } = await holding(translated(await plateOnSmallSlab(), [0, 0, by]));
+      const back = (await session.existing({}, context())).recess?.standsOn?.plane as P;
+      expect(back, `${by}`).toEqual(BACK);
+      const before = session.state();
+      expect(await answer(session, back), `${by}`).toBe('1 piece, 6.50');
+      // Beside the back: within WALL_DIST it is the back, 0.06 from it another surface.
+      expect(await answer(session, { n: back.n, d: back.d + 0.04 }), `${by}`).toBe('1 piece, 6.46');
+      expect(await answer(session, { n: back.n, d: back.d - 0.04 }), `${by}`).toBe('1 piece, 6.54');
+      for (const off of [0.06, -0.06, 0.1, 2]) expect(await answer(session, { n: back.n, d: back.d + off }), `${by}, d ${off}`).toBe('too-much');
+      // Tilted about the back's own centre: the back while it stays within WALL_DIST of it over the part.
+      for (const deg of [0.01, 0.05, 0.1]) expect(await answer(session, tilted(deg, 'centre', by)), `${by}, ${deg}° about the centre`).toMatch(/^1 piece, 6\.5[0-4]$/);
+      for (const deg of [0.5, 0.9]) expect(await answer(session, tilted(deg, 'centre', by)), `${by}, ${deg}° about the centre`).toBe('too-much');
+      // Tilted with the back's own `d`, which the list's rule would take for the same surface under 1°: away from the
+      // origin it is another plane at the part. (`nothing` where the tilt carries the plane clear of the part.)
+      for (const deg of [0.05, 0.1, 0.5, 0.9, 1.1, -0.5, -0.9, -1.1]) expect(['too-much', 'nothing'], `${by}, ${deg}° with the back’s d`).toContain(await answer(session, tilted(deg, 'd', by)));
+      expect(await answer(session, { n: [1, 0, 0], d: 10 }), `${by}, +X`).toBe('too-much');
+      // The cut itself holds the same line as its preview.
+      await expect(session.removeMount({ plane: { n: back.n, d: back.d + 0.1 } }, context()), `${by}`).rejects.toMatchObject({ code: 'internal', detail: { blocked: 'too-much' } });
+      await expect(session.removeMount({ plane: tilted(0.5, 'centre', by) }, context()), `${by}`).rejects.toMatchObject({ code: 'internal', detail: { blocked: 'too-much' } });
+      expect(session.state(), `${by}`).toBe(before);
+    }
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('o. a replayed session makes the find itself: it cuts at the found back, and stops at any check of the find or the cut', async () => {
+    const { session: scanned, loaded } = await holding(await plateOnSmallSlab(), paced);
+    await scanned.existing({}, context());
+    const scannedCtx = context();
+    const cleaned = await scanned.removeMount({ plane: BACK }, scannedCtx);
+    expect(cleaned.mesh.indices.length / 3).toBe(12);
+
+    // No scan was sent to this one: the preview and the cut answer as the scanned session's.
+    const replay = await replayed(loaded, paced);
+    expect(await answer(replay, BACK)).toBe('1 piece, 6.50');
+    const probe = await replayed(loaded, paced);
+    const counting = context();
+    expect(await probe.removeMount({ plane: BACK }, counting)).toEqual(cleaned);
+    // The find runs under the op's own pace: its pace points are checks of the cut.
+    expect(counting.checks()).toBeGreaterThan(scannedCtx.checks() + 30);
+    for (let k = 1; k <= counting.checks(); k++) {
+      const session = await replayed(loaded, paced);
+      const before = session.state();
+      await expect(session.removeMount({ plane: BACK }, context(k)), `check ${k}`).rejects.toMatchObject({ code: 'cancelled' });
+      expect(session.state(), `check ${k}`).toBe(before);
+      expect(liveHandles(), `check ${k}`).toBe(0);
+      if (k % 16 === 1 || k > counting.checks() - 12) expect(await session.removeMount({ plane: BACK }, context()), `after check ${k}`).toEqual(cleaned);
+    }
+  });
+
+  it('p. the scan keeps the find: a cut after analyze.existing or analyze.recesses pays for none, a replayed session for one', async () => {
+    const mesh = await plateOnSmallSlab();
+    const { session: byExisting, loaded } = await holding(mesh, paced);
+    await byExisting.existing({}, context());
+    const { session: byRecesses } = await holding(mesh, paced);
+    expect((await byRecesses.recesses({}, context()))?.standsOn?.plane).toEqual(BACK);
+    // The first asking at the kept back reads once whether the gate answered it only by leaving the cap rule out (one
+    // pass over the part's triangles, here one pace point); after it the cut pays for nothing.
+    const asked = await checksOf(byExisting, BACK);
+    const kept = await checksOf(byExisting, BACK);
+    expect(asked).toBe(kept + 1);
+    expect(await checksOf(byExisting, BACK)).toBe(kept);
+    expect(await checksOf(byRecesses, BACK)).toBe(asked);
+    expect(await checksOf(byRecesses, BACK)).toBe(kept);
+    expect(await answer(byRecesses, BACK)).toBe('1 piece, 6.50');
+    const replay = await replayed(loaded, paced);
+    const first = await checksOf(replay, BACK);
+    expect(first).toBeGreaterThan(asked + 30);
+    // Made once: the second asking reads what the first kept.
+    expect(await checksOf(replay, BACK)).toBe(kept);
+    // A cut the cap rule does not refuse waits for no find: the slot wall (`nothing`), on a session that never scanned.
+    const idle = await replayed(loaded, paced);
+    expect(await answer(idle, { n: [0, -1, 0], d: 16.5 })).toBe('nothing');
+    expect(await checksOf(idle, { n: [0, -1, 0], d: 16.5 })).toBeLessThanOrEqual(kept);
+    expect(await checksOf(idle, BACK)).toBe(first);
+
+    // A scan that found no plate is kept too: a click the cap rule refuses on a scanned part with no slots pays for no
+    // find, by either scan; the unscanned session pays for one (s).
+    const hooks = await withOldHooks();
+    const unscanned = await holding(hooks, paced);
+    const side = await pegSide(unscanned.session);
+    const paid = await checksOf(unscanned.session, side);
+    const bare = await checksOf(unscanned.session, side);
+    expect(paid).toBeGreaterThan(bare + 30);
+    const scans: ((session: S) => Promise<unknown>)[] = [async (session) => session.existing({}, context()), async (session) => session.recesses({}, context())];
+    for (const [k, scan] of scans.entries()) {
+      const { session } = await holding(hooks, paced);
+      await scan(session);
+      expect(await checksOf(session, side), `scan ${k}`).toBe(bare);
+      expect(await answer(session, side), `scan ${k}`).toBe('too-much');
+    }
+  });
+
+  // The invariant is of the scans: each writes after its last check. On a miss the cut's own find is kept inside
+  // `cutAt`, before `build.removal`'s last check, so a cut cancelled at that check has kept it: the find is complete
+  // and of the model object itself, and the next asking reads it (o's last checks answer the same afterwards).
+  it('q. a cancelled scan keeps nothing', async () => {
+    const mesh = await plateOnSmallSlab();
+    const { session: replayLike, loaded } = await holding(mesh, paced);
+    const first = await checksOf(replayLike, BACK);
+    const scans: [string, (session: S, ctx: OpContext) => Promise<unknown>][] = [
+      ['existing', async (session, ctx) => session.existing({}, ctx)],
+      ['recesses', async (session, ctx) => session.recesses({}, ctx)],
+    ];
+    for (const [name, scan] of scans) {
+      const counting = context();
+      const whole = await replayed(loaded, paced);
+      await scan(whole, counting);
+      expect(await checksOf(whole, BACK), name).toBeLessThan(first);
+      // Stopped at its last check, the scan has answered nothing and the session has kept nothing of it: the cut
+      // makes the find itself, as on a session that was never scanned, and answers the same.
+      const session = await replayed(loaded, paced);
+      await expect(scan(session, context(counting.checks())), name).rejects.toMatchObject({ code: 'cancelled' });
+      expect(await checksOf(session, BACK), name).toBe(first);
+      expect(await answer(session, BACK), name).toBe('1 piece, 6.50');
+    }
+  });
+
+  it('r. a find that fails on a miss leaves the cap rule standing, throws nothing, and is made again at the next asking', async () => {
+    /** A pacer that throws `fail()` at its `at`-th pace point once armed; it counts from the arming. */
+    const faulty = (fail: () => Error) => {
+      let [n, at] = [0, Infinity];
+      return {
+        options: { pacer: (tick: () => Promise<void>) => async () => {
+          if (++n === at) throw fail();
+          await tick();
+        } }, // prettier-ignore
+        arm: (k: number) => void ([n, at] = [0, k]),
+        paces: () => n,
+      };
+    };
+    const hooked = await holding(await withOldHooks());
+    const side = await pegSide(hooked.session);
+    // [the part, the plane, the answer, the pace points of the one read of the found back (none where no plate is found)]
+    const rows: [name: string, model: ModelData, plane: P, then: string, read: number][] = [
+      ['plateOnSmallSlab at its back', (await holding(await plateOnSmallSlab())).loaded, BACK, '1 piece, 6.50', 1],
+      ['withOldHooks at a peg’s side face', hooked.loaded, side, 'too-much', 0],
+    ];
+    // Any failure of the find answers no, an error of the app's own or any other.
+    const fails: [kind: string, fail: () => Error, shape: object][] = [
+      ['an AppError', () => new AppError('internal', 'A fault in the find.'), { code: 'internal', message: 'A fault in the find.' }],
+      ['a plain Error', () => new Error('A fault in the find.'), { message: 'A fault in the find.' }],
+    ];
+    for (const [kind, fail, shape] of fails) {
+      for (const [part, model, plane, then, read] of rows) {
+        const name = `${part}, ${kind}`;
+        const counter = faulty(fail);
+        const whole = await replayed(model, counter.options);
+        counter.arm(Infinity);
+        expect(await answer(whole, plane), name).toBe(then);
+        const paces = counter.paces();
+        expect(paces, name).toBeGreaterThan(30);
+        // Asked again, everything is kept: the cut's own pace points.
+        counter.arm(Infinity);
+        expect(await answer(whole, plane), name).toBe(then);
+        const cutOnly = counter.paces();
+        let [swallowed, thrown, inRead] = [0, 0, 0];
+        for (let k = 1; k <= paces; k++) {
+          const fault = faulty(fail);
+          const session = await replayed(model, fault.options);
+          const before = session.state();
+          fault.arm(k);
+          const got = await answer(session, plane).catch((e: unknown) => e);
+          if (got instanceof Error) {
+            // One of the cut's own pace points: the fault is the op's, as before R1i.
+            expect(got, `${name}, pace ${k}`).toMatchObject(shape);
+            expect(got instanceof AppError, `${name}, pace ${k}`).toBe(kind === 'an AppError');
+            thrown++;
+          } else {
+            // One of the find's, or of the read of the found back: no found plate is known, so the cap rule answers.
+            expect(got, `${name}, pace ${k}`).toBe('too-much');
+            swallowed++;
+          }
+          expect(session.state(), `${name}, pace ${k}`).toBe(before);
+          expect(liveHandles(), `${name}, pace ${k}`).toBe(0);
+          // Nothing was kept of what failed: asked again, with no scan between, it is made again and answers. A fault
+          // in the find has the whole find made again; a fault in the read of the found back, the read alone.
+          fault.arm(Infinity);
+          expect(await answer(session, plane), `${name}, after pace ${k}`).toBe(then);
+          if (!(got instanceof Error)) {
+            expect([paces, cutOnly + read], `${name}, after pace ${k}`).toContain(fault.paces());
+            if (fault.paces() !== paces) inRead++;
+          }
+        }
+        expect(swallowed, name).toBeGreaterThan(30);
+        expect(thrown, name).toBeGreaterThan(0);
+        expect(swallowed + thrown, name).toBe(paces);
+        expect(inRead, name).toBe(read);
+        expect(thrown, name).toBe(cutOnly);
+      }
+    }
+  });
+
+  it('s. no scan was ever run: a hand-marked plane that is the plate’s back is cut, any other keeps the cap rule', async () => {
+    const replay = await replayed((await holding(await plateOnSmallSlab())).loaded, paced);
+    expect(await answer(replay, { n: [0, -1, 0], d: 10.1 })).toBe('too-much');
+    expect(await answer(replay, { n: [1, 0, 0], d: 10 })).toBe('too-much');
+    expect(await answer(replay, BACK)).toBe('1 piece, 6.50');
+    expect((await replay.removeMount({ plane: BACK }, context())).mesh.indices.length / 3).toBe(12);
+    // A part with hooks and no slots: the find is paid for the click on a peg's side face, finds no slots, and the cap
+    // rule answers as it always did.
+    const hooked = await holding(await withOldHooks(), paced);
+    const side = await pegSide(hooked.session);
+    const paid = await checksOf(hooked.session, side);
+    expect(await answer(hooked.session, side)).toBe('too-much');
+    expect(await checksOf(hooked.session, side)).toBeLessThan(paid - 30);
+    await expect(hooked.session.removeMount({ plane: side }, context())).rejects.toMatchObject({ code: 'internal', detail: { blocked: 'too-much' } });
+    expect(await answer(hooked.session, BACK)).toBe('4 piece, 10.60');
+  });
+
+  it('t. the find is the model’s: another part, another unit and other bodies never read it', async () => {
+    const { session } = await holding(await plateOnSmallSlab());
+    expect((await session.existing({}, context())).recess?.standsOn?.plane).toEqual(BACK);
+    expect(await answer(session, BACK)).toBe('1 piece, 6.50');
+    // The same session is given a part with no slots and the same planes: the 30 × 20 × 42 slab with a plain box
+    // 60 × 6.5 × 50 on its back. Its cap (3 000) is over its wall (1 260), and no plate was found on it.
+    const plain = join(await box(30, 20, 42), translated(await box(60, 6.5, 50), [0, -13.25, 0]));
+    await session.load(stl(plain), context());
+    expect(await answer(session, BACK)).toBe('too-much');
+    expect(await session.existing({}, context())).toEqual({ mount: null, recess: null });
+    expect(await answer(session, BACK)).toBe('too-much');
+
+    // Another unit is another model. As inches the part is 25.4 times the size and its slots are no Multiconnect
+    // slots: the old plane is a plane through the slab (over half the part past it), the scaled one has the cap over
+    // the wall and no found plate. Back in mm, with no scan, the session makes the find and cuts.
+    const unit = (await holding(await plateOnSmallSlab())).session;
+    expect((await unit.existing({}, context())).recess?.standsOn?.plane).toEqual(BACK);
+    await unit.setUnit({ unit: 'inch' }, context());
+    expect(await answer(unit, BACK)).toBe('too-much');
+    expect(await answer(unit, { n: BACK.n, d: 254 })).toBe('too-much');
+    expect((await unit.existing({}, context())).recess).toBeNull();
+    expect(await answer(unit, { n: BACK.n, d: 254 })).toBe('too-much');
+    await unit.setUnit({ unit: 'mm' }, context());
+    expect(await answer(unit, BACK)).toBe('1 piece, 6.50');
+
+    // Two bodies: the plated slab as Part and a box beside it, behind the back's plane, as Other. With Part left out
+    // nothing stands past the old plane (a lone body that does not cross it: `nothing`, not `too-much`); with Other
+    // left out, and no scan of that model, the plate comes off.
+    const plateTris = (await plateOnSmallSlab()).indices.length / 3;
+    const two = createSession();
+    const both = await two.load({ file: fileOf(objFile(join(await plateOnSmallSlab(), translated(await box(10, 10, 10), [40, 0, 0])), [{ name: 'Part', triStart: 0 }, { name: 'Other', triStart: plateTris }])), name: 'two.obj' }, context());
+    expect(both.bodies.map(({ solid, included }) => [solid, included])).toEqual([[true, true], [true, true]]);
+    expect((await two.existing({}, context())).recess?.standsOn?.plane).toEqual(BACK);
+    expect(await answer(two, BACK)).toBe('1 piece, 6.50');
+    await two.setBodies({ included: [false, true] }, context());
+    expect(await answer(two, BACK)).toBe('nothing');
+    await two.setBodies({ included: [true, false] }, context());
+    expect(await answer(two, BACK)).toBe('1 piece, 6.50');
+
+    // A body put back in after the scan: Other is a box 40 × 40 × 40 that crosses the back's plane by 6. Scanned with
+    // it left out, the plate's back is found and cut; with it put back in, and no scan, the find of that model is
+    // made for the asking and answers none (the box passes through the level), so the cap rule stands.
+    const crossing = createSession();
+    await crossing.load({ file: fileOf(objFile(join(await plateOnSmallSlab(), translated(await box(40, 40, 40), [80, 4, 0])), [{ name: 'Part', triStart: 0 }, { name: 'Other', triStart: plateTris }])), name: 'two.obj' }, context());
+    await crossing.setBodies({ included: [true, false] }, context());
+    expect((await crossing.existing({}, context())).recess?.standsOn?.plane).toEqual(BACK);
+    expect(await answer(crossing, BACK)).toBe('1 piece, 6.50');
+    await crossing.setBodies({ included: [true, true] }, context());
+    expect(await answer(crossing, BACK)).toBe('too-much');
+    expect((await crossing.existing({}, context())).recess?.standsOn).toBeNull();
+    expect(await answer(crossing, BACK)).toBe('too-much');
+
+    // The slots of a body that is left out are not read, by the scan or by the cut's own find: the plated slab as
+    // Plate, left out, and beside it as Part the slab with a plain box on its back (cap 3 000 over wall 1 260), on the
+    // same plane. Replayed with no scan, the cut at that plane keeps the cap rule.
+    const beside = translated(plain, [100, 0, 0]);
+    const out = createSession();
+    const apart = await out.load({ file: fileOf(objFile(join(await plateOnSmallSlab(), beside), [{ name: 'Plate', triStart: 0 }, { name: 'Part', triStart: plateTris }])), name: 'two.obj' }, context());
+    expect(apart.bodies.map(({ solid, included }) => [solid, included])).toEqual([[true, true], [true, true]]);
+    await out.setBodies({ included: [false, true] }, context());
+    const unscanned = await replayed(out.current() as ModelData);
+    expect(await answer(unscanned, BACK)).toBe('too-much');
+    expect(await unscanned.existing({}, context())).toEqual({ mount: null, recess: null });
+    expect(await answer(unscanned, BACK)).toBe('too-much');
+
+    // Another unit, with a back that is the same plane in both: the part moved 10 along Y, its back at d = 0. Scanned
+    // and cut in mm; as inches, with no scan, the plane is no found plate's back.
+    const zero: P = { n: [0, -1, 0], d: 0 };
+    const scaled = (await holding(translated(await plateOnSmallSlab(), [0, 10, 0]))).session;
+    const at = (await scaled.existing({}, context())).recess?.standsOn?.plane as P;
+    expect(at.n).toEqual([0, -1, 0]);
+    expect(at.d).toBeCloseTo(0, 6);
+    expect(await answer(scaled, zero)).toBe('1 piece, 6.50');
+    await scaled.setUnit({ unit: 'inch' }, context());
+    expect(await answer(scaled, zero)).toBe('too-much');
+    expect(liveHandles()).toBe(0);
+  });
+
+  it('u. Put them back, and plates on opposite faces', async () => {
+    const { session, loaded } = await holding(await plateOnSmallSlab());
+    const back = (await session.existing({}, context())).recess?.standsOn?.plane as P;
+    const cleaned = await session.removeMount({ plane: back }, context());
+    // "Put them back" loads the model the page kept from before the cut (§8.4), and the page does not scan again.
+    await session.load({ model: loaded }, context());
+    expect(await answer(session, back)).toBe('1 piece, 6.50');
+    expect(await session.removeMount({ plane: back }, context())).toEqual(cleaned);
+
+    // A second plate on the opposite face: the first comes off, the scan then answers the second, and it comes off.
+    const twice = await holding(await plated(await plateOnSmallSlab(), { systemId: 'multiboard', plane: { n: [0, 1, 0], d: 10 }, upM: [0, 0, 1], slots: 1 }));
+    const seen: P[] = [];
+    for (let round = 0; round < 3; round++) {
+      const plane = (await twice.session.existing({}, context())).recess?.standsOn?.plane;
+      if (!plane) break;
+      seen.push(plane);
+      expect(await answer(twice.session, plane), `round ${round}`).toBe('1 piece, 6.50');
+      await twice.session.removeMount({ plane }, context());
+    }
+    expect(seen.map(({ n, d }) => [n[1], d]).sort()).toEqual([[-1, 10], [1, 10]]);
+    expect(twice.session.current()?.mesh.indices.length).toBe(3 * 12);
+    expect(twice.session.current()?.volume).toBeCloseTo(25200, 2);
+    expect(await twice.session.existing({}, context())).toEqual({ mount: null, recess: null });
+  });
+
+  it('v. sure hooks and a capped plate on one part: the hooks lead, and the plate’s back is still the found back', async () => {
+    // `withOldHooks` and, 100 beside it and 5 forward, `plateOnSmallSlab` turned half round: its plate faces +Y.
+    const mesh = join(await withOldHooks(), translated(posed(await plateOnSmallSlab(), [[-1, 0, 0], [0, -1, 0], [0, 0, 1]], [0, 0, 0]), [100, 5, 0]));
+    const { session } = await holding(mesh);
+    const found = await session.existing({}, context());
+    expect(found.mount?.tier).toBe('sure');
+    expect(leadOf(found.mount, found.recess)).toMatchObject({ kind: 'mount', tier: 'sure' });
+    const back = found.recess?.standsOn?.plane as P;
+    expect(back).toEqual({ n: [0, 1, 0], d: 15 });
+    expect(await answer(session, back)).toBe('1 piece, 6.50');
+    expect(await answer(session, { n: [0, -1, 0], d: 10 })).toBe('4 piece, 10.60');
+    expect(await answer(session, await pegSide(session))).toBe('too-much');
+    expect(await answer(session, { n: [0, 1, 0], d: 15.1 })).toBe('too-much');
+  });
+
+  // The cap rule is left out only at a back the gate answered by leaving it out. A back the cap rule lets through
+  // (skadify's own plate on a slab: the wall is larger than the cap) is cut as before R1i, and a plane beside it keeps
+  // the cap rule as before R1i too: 0.04 deeper no wall lies in the plane, so the cap is over it.
+  it('w. beside a found back that the cap rule lets through, the cap rule stands', async () => {
+    const backer = await withMulticonnectBacker('multiboard', 'slab');
+    const { session, loaded } = await holding(backer, paced);
+    const back = (await session.existing({}, context())).recess?.standsOn?.plane as P;
+    expect(back).toEqual(BACK);
+    const sessions: [string, S][] = [['scanned', session], ['replayed', await replayed(loaded, paced)]];
+    for (const [name, each] of sessions) {
+      expect(await answer(each, back), name).toBe('1 piece, 6.50');
+      // In front of the back the slab's face is still the wall of the cut (within 2 · WALL_DIST under the plane).
+      expect(await answer(each, { n: back.n, d: back.d + 0.04 }), name).toBe('1 piece, 6.46');
+      expect(await answer(each, { n: back.n, d: back.d + 0.06 }), name).toBe('1 piece, 6.44');
+      for (const off of [-0.02, -0.04, -0.06]) expect(await answer(each, { n: back.n, d: back.d + off }), `${name}, d ${off}`).toBe('too-much');
+      await expect(each.removeMount({ plane: { n: back.n, d: back.d - 0.04 } }, context()), name).rejects.toMatchObject({ code: 'internal', detail: { blocked: 'too-much' } });
+    }
+    // Whether the gate left the cap rule out is read once, at the first asking beside the back, and kept.
+    const fresh = await replayed(loaded, paced);
+    await fresh.existing({}, context());
+    const beside: P = { n: back.n, d: back.d - 0.04 };
+    const first = await checksOf(fresh, beside);
+    expect(await checksOf(fresh, beside)).toBe(first - 1);
+    expect(await checksOf(fresh, beside)).toBe(first - 1);
+    expect(liveHandles()).toBe(0);
+  });
+
+  // What the session keeps of a find is its own copy: nothing done to an answer in the same process changes what the
+  // cut trusts.
+  it('x. the kept back is a copy of the answer’s plane', async () => {
+    const scans: ((session: S) => Promise<{ n: Vec3; d: number } | undefined>)[] = [
+      async (session) => (await session.existing({}, context())).recess?.standsOn?.plane,
+      async (session) => (await session.recesses({}, context()))?.standsOn?.plane,
+    ];
+    for (const [k, scan] of scans.entries()) {
+      const { session } = await holding(await plateOnSmallSlab());
+      const plane = await scan(session);
+      expect(plane, `scan ${k}`).toEqual(BACK);
+      if (!plane) continue;
+      plane.d = 5;
+      plane.n[1] = 1;
+      expect(await answer(session, BACK), `scan ${k}`).toBe('1 piece, 6.50');
+      expect(await answer(session, { n: [0, -1, 0], d: 5 }), `scan ${k}`).toBe('too-much');
+    }
+  });
+});

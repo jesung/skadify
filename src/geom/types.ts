@@ -60,8 +60,9 @@ export interface ModelData {
   proxy: Proxy | null;
   /** Set once session.removeMount has cut old connectors off (§8.3): the indices of the bodies that were cut, and
    *  the plane of the last cut, at the positions' unit (session.setUnit scales its `d` with them). It is on the model
-   *  so that a worker replayed from the model gives the same first side (§6.6). */
-  removed?: { bodies: number[]; plane: Plane };
+   *  so that a worker replayed from the model gives the same first side (§6.6). `down`: the way the removed connectors'
+   *  lips hung, unit, in the plane; absent when the cut carried none. A direction: `session.setUnit` leaves it. */
+  removed?: { bodies: number[]; plane: Plane; down?: Vec3 };
 }
 
 /** n unit, outward from the part; points on the plane satisfy n·p = d. */

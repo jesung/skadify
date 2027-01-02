@@ -4,6 +4,7 @@ import { stepName } from '../app/copy/frame';
 import { HOOKS_WAITING } from '../app/copy/hooks';
 import { RELOAD_ACTION } from '../app/errors';
 import type { FlowView } from '../app/flow';
+import { setGuidedFlags } from '../app/guided';
 import type { AppState, StepId } from '../app/store';
 import { Panel } from './Panel';
 // The later steps' styles stay in the first load's stylesheet, where they were: a stylesheet of the chunk's own would be
@@ -29,6 +30,10 @@ let later: Later | null = null;
 const listeners = new Set<() => void>();
 const tell = (next: Status): void => {
   status = next;
+  // With a chunk that failed no scan for old connectors will come, and the seat card waits for none (app/guided.ts's
+  // `scanHeld`). Written at every change: a chunk asked again after a failure may arrive, and then the wait and the
+  // scan are back.
+  setGuidedFlags({ unscanned: next === 'failed' });
   for (const listener of [...listeners]) listener();
 };
 
