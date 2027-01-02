@@ -322,6 +322,8 @@ None of the samples' eleven layouts carries the tag. The two parts the tests sta
 - The Hook width slider: "Instead change the slider scale to 4.4 - 4.7 and mark where the defaults are". It runs 4.4 to 4.7 mm in 0.05 mm steps, the three words marked (owner decision 79).
 - The pill beside "Adjust…" (was question 2): gone with its id, `hookWidth`. The slider offers nothing wider than was printed (owner decision 80).
 
+**Answered by the owner, 2027-01-01** (owner decision 89): questions 5, 6, 7 and 8(a) below are left as built. The Hook width help line and release note under "Fit widths" are approved ("Both sentences are fine, keep going"), and so are the sentences shown for review that decisions 79 to 81 and 87 did not change ("The rest of the sentences are fine as they are").
+
 **Open questions for the owner** (the default is built; say otherwise and it changes):
 
 1. No sentence anywhere in the app says why something is Beta. "Don't be so verbose on the beta tag" was built at its strongest reading: every Beta line went, and the pill and "(Beta)" stay. A user who wants to know what was printed has the release note and this file; the app does not say. Default: no sentences. The other choice: one short line kept somewhere of your choosing (the Help page, or under a tag).

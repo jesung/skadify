@@ -350,3 +350,12 @@ The owner answered a list of seventeen open asks in one reply.
       - R4, not yet answered. **When "point cloud" is not said.** A PLY that gives no triangle and has an unread element with rows that is one of the three names, or has any list property, gets "no usable triangles…" instead. A true point cloud with such an element (`range_grid`, a `material` with a list) loses the truer sentence, and where the faces are in the unread element "it has none" is not true. One of the three names counts whatever it holds, also rows with no property at all. Other choices: the three names only; or a new sentence.
       - R5, not yet answered. **The words for the 3MF.** "no usable triangles…", though none of its causes holds of the file: its placed triangles have a bad corner and an object is not placed. Other choices: keep "Every triangle in this file…" (untrue the other way); or a new sentence that says an object is not placed.
       - R6, not yet answered. **The release note's sentence**, above.
+
+## Answers given while the list was built (2027-01-01, recorded 2027-01-02)
+89. **What the owner approved or left as built, asked one at a time** (owner, 2027-01-01). Nothing is built for this entry; it records answers that close open questions in `TODO.md`.
+    - The sentences shown for review, other than the ones changed by decisions 79 to 81 and 87: "The rest of the sentences are fine as they are".
+    - The line under the Hook width slider after "None of them fit" ("All too tight? Move left, to a narrower hook. All rattle? Move right, to a wider one.") and the Hook width release note: "Both sentences are fine, keep going".
+    - A GLB that names a required extension skadify does not read: "Keep opening it".
+    - More hook settings in the interface: "Expose no more hook settings for now".
+    - Left as built, each asked on its own and answered to leave it: the Skadis hook's unconfirmed points are covered by the weight line on the download card alone, with no tag; the thickness question gets no switch of its own beyond "Don’t ask me again on this device"; the two folds say "(Beta)" in words; a slot board's Beta pill stands on the board card only; Spacing's clearing print stays test piece H at 0 % and at a set Spacing.
+    - What was printed (decision 77): the vase (the wall planter sample) and the tray, both with "Top and bottom hooks", printed upright: "They fit just fine".
