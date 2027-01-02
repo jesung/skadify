@@ -74,6 +74,7 @@ import {
   withOldHooks,
   withOldHooksOpen,
   withOldHooksAndOpen,
+  withHooksOnPad,
   withOldHooksLip,
   withOldHooksRough,
   withOldHooksShells,
@@ -256,6 +257,7 @@ describe('test fixtures (DESIGN §11.1)', () => {
   it.each([
     ['withOldHooks', withOldHooks, 76, { min: [-50, -20.6, -30], max: [50, 10, 30] }, 121538.24, 1538.24],
     ['withOldHooksLip', withOldHooksLip, 84, { min: [-50, -20.6, -30], max: [50, 10, 30] }, 126338.24, 6338.24],
+    ['withHooksOnPad', withHooksOnPad, 60, { min: [-50, -23, -30], max: [50, 10, 30] }, 124704, 4704],
     ['oldHooksBridging', oldHooksBridging, 60, { min: [-50, -16, -30], max: [50, 10, 30] }, 99360, 3360],
     ['withOldHooksRough', async () => withOldHooksRough(), 218, { min: [-50, -20.6, -30], max: [50, 10, 30] }, 121524.38, 1524.38],
     ['withSkadisHooks', withSkadisHooks, 868, { min: [-50, -19.8, -30], max: [50, 10, 30] }, 120969.42, 969.42],

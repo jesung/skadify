@@ -20,7 +20,7 @@ import { AppError, type FoundMount, type GeomOps, type OpArgs, type OpName, type
 import { Guided } from '../../src/ui/Guided';
 import { DOUBLE_PRESS_MS } from '../../src/ui/GuidedParts';
 import type { Later } from '../../src/ui/LaterSteps';
-import { OldMountButton, OldMountCard, RemovedNote, ScanWait } from '../../src/ui/steps/OldMount';
+import { focusAfter, OldMountButton, OldMountCard, RemovedNote, ScanWait } from '../../src/ui/steps/OldMount';
 
 // ── The document ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -92,11 +92,29 @@ class FakeNode {
   removeEventListener(type: string, listener: Listener): void {
     this.listeners.get(type)?.delete(listener);
   }
+  /** Whether anything listens here for `type`. */
+  listens(type: string): boolean {
+    return (this.listeners.get(type)?.size ?? 0) > 0;
+  }
   /** A press as a browser delivers it: not at all on a disabled button, else to the node and up. */
   click(): void {
     if (this.matches(':disabled')) return;
     const event = { type: 'click', target: this, stopPropagation: () => {}, preventDefault: () => {} };
     for (let node: FakeNode | null = this; node; node = node.parentNode) for (const l of [...(node.listeners.get('click') ?? [])]) l.call(node, event);
+  }
+  /**
+   * Any other event, as a browser delivers it: to the node and up, then to the document, each listener with the node
+   * it stands on as `currentTarget`. `init` is the event's own fields (a key, its modifiers).
+   */
+  fire(type: string, init: Record<string, unknown> = {}): void {
+    const event = { type, target: this as FakeNode, currentTarget: this as FakeNode | null, stopPropagation: () => {}, preventDefault: () => {}, ...init };
+    const path: FakeNode[] = [];
+    for (let node: FakeNode | null = this; node; node = node.parentNode) path.push(node);
+    if (this.ownerDocument && !path.includes(this.ownerDocument)) path.push(this.ownerDocument);
+    for (const node of path) {
+      event.currentTarget = node;
+      for (const l of [...(node.listeners.get(type) ?? [])]) l.call(node, event);
+    }
   }
   matches(selector: string): boolean {
     return matchesOne(this, selector);
@@ -141,6 +159,17 @@ class FakeDocument extends FakeNode {
 let root: FakeNode;
 const draw = (what: ComponentChild): void => render(what, root as unknown as Element);
 const byTestId = (id: string): FakeNode | null => root.querySelector(`[data-testid="${id}"]`);
+/**
+ * The marking card listens on the document for keys and pointers from an effect, which Preact runs after the paint, by
+ * a timer. A key fired before that is not seen, so a test that fires one waits for the listener itself: a fixed wait
+ * is too short on a busy machine.
+ */
+async function listening(): Promise<void> {
+  const doc = document as unknown as FakeDocument;
+  for (let i = 0; i < 1000 && !doc.listens('keydown'); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(doc.listens('keydown')).toBe(true);
+  expect(doc.listens('pointerdown')).toBe(true);
+}
 
 beforeEach(() => {
   const document = new FakeDocument();
@@ -235,15 +264,15 @@ function analysed(): AppState {
 const A: MarkedSurface = { plane: { n: [0, -1, 0], d: 10 }, area: 6000, depth: 10.6 };
 const PREVIEW: RemovalPreview = { plane: A.plane, removed: SOLID, pieces: 4, depth: 10.6, blocked: null };
 
-/** The marking card on screen, Surface A previewed: "Remove them" is live. */
-async function opened() {
+/** The marking card on screen, the first of `surfaces` (Surface A) previewed: "Remove them" is live. */
+async function opened(surfaces: readonly MarkedSurface[] = [A]) {
   const store = createStore(analysed(), reconcile);
   const client = new FakeClient();
   const controller = new Controller(store, () => client, () => {});
   const card = oldMountOf(controller);
   card.start();
   await flush();
-  client.last('analyze.surfaces').resolve([A]);
+  client.last('analyze.surfaces').resolve(surfaces);
   await flush();
   client.last('build.removal').resolve(PREVIEW);
   await flush();
@@ -483,12 +512,14 @@ describe('the card that asks: its two answers', () => {
     expect(flowView(plain.store.get()).shown).toBe(shown);
   });
 
-  it('while it removes, Keep them is disabled and Cancel is in the bar’s middle; after a cancel Cancel is gone, a second press on it has nothing to hit, the card is open and the find is not kept; the focus is on the checked chip, not on Keep them', async () => {
+  it('while it removes, Keep them is disabled and Cancel is in the bar’s middle; after a cancel Cancel is gone, a second press on it has nothing to hit, the card is open and the find is not kept; pressed by Enter, the focus is on the checked chip, not on Keep them', async () => {
     const s = await asking();
     const go = byTestId('g-old-mount-go') as FakeNode;
     go.focus();
-    // Let the card's focus listener see where the focus is (an effect, after the paint).
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    // Let the card's effect see where the focus is and add its listeners (after the paint).
+    await listening();
+    // "Remove them" pressed by Enter: the key is seen on the button, in the card, before the press it makes.
+    go.fire('keydown', { key: 'Enter' });
     go.click();
     await flush();
     s.page();
@@ -519,7 +550,8 @@ describe('the card that asks: its two answers', () => {
     expect(byTestId('g-cancel')).toBeNull();
     expect(root.querySelector('.g-bar-mid')?.contains(byTestId('g-found-keep'))).toBe(false);
     expect(s.store.get().found?.kept).toBeUndefined();
-    // The focus is on the checked chip, in the bar's middle: not on "Keep them", where a key press would answer.
+    // The focus is on the checked chip, in the bar's middle: not on "Keep them", where a key press would answer. The
+    // last input was a key pressed in the card, so the chip may take the focus (and the group is drawn for it).
     const chip = root.querySelector('[aria-checked="true"]');
     expect(chip).not.toBeNull();
     expect((document as unknown as FakeDocument).activeElement).toBe(chip);
@@ -527,6 +559,136 @@ describe('the card that asks: its two answers', () => {
     // Both answers are live again.
     expect(byTestId('g-found-keep')?.matches(':disabled')).toBe(false);
     expect(byTestId('g-old-mount-go')?.matches(':disabled')).toBe(false);
+  });
+
+  // The chip takes the focus only from a keyboard user: a chip with the focus draws the group of surfaces, which a
+  // mouse or touch user never sees.
+  for (const [what, input] of [
+    ['a pointer pressed last (after a key in the card)', (go: FakeNode) => (go.fire('keydown', { key: 'Enter' }), go.fire('pointerdown'))],
+    ['no key at all (a press that came without one)', () => {}],
+    ['a key pressed outside the card', (_go: FakeNode, outside: FakeNode) => outside.fire('keydown', { key: 'Tab' })],
+    ['Shift alone, in the card', (go: FakeNode) => go.fire('keydown', { key: 'Shift', shiftKey: true })],
+    ['a shortcut (c with Control), in the card', (go: FakeNode) => go.fire('keydown', { key: 'c', ctrlKey: true })],
+    ['Enter with Alt, in the card', (go: FakeNode) => go.fire('keydown', { key: 'Enter', altKey: true })],
+    ['a key in the card, then one outside it', (go: FakeNode, outside: FakeNode) => (go.fire('keydown', { key: 'Enter' }), outside.fire('keydown', { key: 'Tab' }))],
+  ] as const) {
+    it(`Remove them pressed and cancelled after ${what}: the focus goes to Cancel, then to the card’s title, never to a chip`, async () => {
+      const s = await asking();
+      const outside = root.appendChild((document as unknown as FakeDocument).createElement('button'));
+      const go = byTestId('g-old-mount-go') as FakeNode;
+      go.focus();
+      await listening();
+      input(go, outside);
+      go.click();
+      await flush();
+      s.page();
+      const cancel = byTestId('g-cancel') as FakeNode;
+      expect((document as unknown as FakeDocument).activeElement).toBe(cancel);
+      cancel.click();
+      s.client.last('session.removeMount').reject(new AppError('cancelled', 'cancelled'));
+      await flush();
+      s.page();
+      expect(s.store.get().removal).toMatchObject({ asked: true, working: null, failed: null, selected: 0 });
+      const title = root.querySelector('.g-title');
+      expect(title).not.toBeNull();
+      expect(byTestId('g-old-mount')?.contains(title)).toBe(true);
+      expect((document as unknown as FakeDocument).activeElement).toBe(title);
+      expect((document as unknown as FakeDocument).activeElement?.getAttribute('role')).not.toBe('radio');
+    });
+  }
+
+  it('a modifier or a shortcut pressed after a key in the card leaves the keyboard its chip', async () => {
+    const s = await asking();
+    const go = byTestId('g-old-mount-go') as FakeNode;
+    go.focus();
+    await listening();
+    go.fire('keydown', { key: ' ' });
+    go.fire('keydown', { key: 'Shift', shiftKey: true });
+    go.fire('keydown', { key: 'c', ctrlKey: true });
+    go.click();
+    await flush();
+    s.page();
+    (byTestId('g-cancel') as FakeNode).click();
+    s.client.last('session.removeMount').reject(new AppError('cancelled', 'cancelled'));
+    await flush();
+    s.page();
+    expect((document as unknown as FakeDocument).activeElement).toBe(root.querySelector('[aria-checked="true"]'));
+  });
+
+  it('where the focus goes: after a key Cancel, the checked chip, Back; after a pointer Cancel or the title, and no chip', () => {
+    expect(focusAfter(true)).toEqual(['[data-testid="g-cancel"]', '[aria-checked="true"]', '.g-back']);
+    expect(focusAfter(false)).toEqual(['[data-testid="g-cancel"]', '.g-title']);
+    expect(focusAfter(false).join(' ')).not.toMatch(/aria-checked|radio|g-answer|g-old-mount-row/);
+  });
+});
+
+describe('the surfaces: the keyboard’s group', () => {
+  const B2: MarkedSurface = { plane: { n: [0, -1, 0], d: 18 }, area: 900, depth: 2.6 };
+  const C2: MarkedSurface = { plane: { n: [0, 1, 0], d: 30 }, area: 500, depth: 4 };
+  const radios = (): FakeNode[] => byTestId('g-old-mount-list')?.querySelectorAll('[role="radio"]') ?? [];
+  const stops = (): (string | null)[] => radios().map((r) => r.getAttribute('tabindex') ?? r.getAttribute('tabIndex'));
+  const active = (): FakeNode | null => (document as unknown as FakeDocument).activeElement;
+
+  it('a radio group named for what it lists, marked as the group that is out of sight until focused, with one tab stop: the checked chip, or the first when none is', async () => {
+    const s = await opened([A, B2, C2]);
+    const list = byTestId('g-old-mount-list') as FakeNode;
+    expect((list.getAttribute('class') ?? '').split(' ')).toEqual(['g-answers', 'g-surfaces']);
+    expect(list.getAttribute('role')).toBe('radiogroup');
+    expect(list.getAttribute('aria-label')).toBe('Surfaces with something sticking out');
+    expect(radios().map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+    expect(stops()).toEqual(['0', '-1', '-1']);
+    s.card.select(2);
+    s.page();
+    expect(radios().map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
+    expect(stops()).toEqual(['-1', '-1', '0']);
+    // None checked (a spot clicked that was not flat): the first chip is the stop.
+    draw(h(OldMountCard, { removal: { ...(s.store.get().removal as RemovalState), selected: null, plane: null, preview: null, notFlat: true, working: null }, controller: s.controller }));
+    expect(radios().map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false']);
+    expect(stops()).toEqual(['0', '-1', '-1']);
+  });
+
+  it('an arrow key, Home or End on a chip focuses the chip it lands on and selects it; while it removes, it moves the focus only', async () => {
+    const s = await opened([A, B2, C2]);
+    const selected = (): unknown => s.store.get().removal?.selected;
+    radios()[0]?.focus();
+    for (const [key, to] of [['ArrowRight', 1], ['ArrowDown', 2], ['ArrowRight', 0], ['ArrowLeft', 2], ['ArrowUp', 1], ['Home', 0], ['End', 2]] as const) {
+      const previews = s.client.count('build.removal');
+      let prevented = 0;
+      (active() as FakeNode).fire('keydown', { key, preventDefault: () => void prevented++ });
+      s.page();
+      expect(active(), key).toBe(radios()[to]);
+      expect(selected(), key).toBe(to);
+      expect(prevented, key).toBe(1);
+      expect(s.store.get().removal, key).toMatchObject({ working: 'preview', preview: null });
+      expect(radios().map((r) => r.getAttribute('aria-checked'))[to], key).toBe('true');
+      expect(stops()[to], key).toBe('0');
+      // The card sends one call at a time: the preview of this chip is asked for once the one before it has answered.
+      await flush();
+      s.client.last('build.removal').resolve({ ...PREVIEW, plane: [A, B2, C2][to]?.plane });
+      await flush();
+      expect(s.client.count('build.removal'), key).toBe(previews + 1);
+      s.page();
+    }
+    // Any other key is left alone: nothing moves and nothing is selected.
+    for (const key of ['a', 'Tab', 'Shift', 'Escape']) {
+      let prevented = 0;
+      (active() as FakeNode).fire('keydown', { key, preventDefault: () => void prevented++ });
+      expect([active(), selected(), prevented], key).toEqual([radios()[2], 2, 0]);
+    }
+
+    // While it removes the chips say so (`aria-disabled`) and select nothing; the arrows still move the focus.
+    (byTestId('g-old-mount-go') as FakeNode).click();
+    await flush();
+    s.page();
+    expect(s.store.get().removal).toMatchObject({ working: 'remove', selected: 2 });
+    expect(radios().map((r) => r.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
+    const previews = s.client.count('build.removal');
+    radios()[2]?.focus();
+    (active() as FakeNode).fire('keydown', { key: 'Home' });
+    s.page();
+    expect(active()).toBe(radios()[0]);
+    expect(s.store.get().removal).toMatchObject({ working: 'remove', selected: 2 });
+    expect(s.client.count('build.removal')).toBe(previews);
   });
 });
 

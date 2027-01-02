@@ -123,7 +123,7 @@ reached on Side and Hangs, but only once the `steps` chunk is there, so all of i
   `CHANGE_REMOVED` (`copy/spacing.ts`) for Model's list, which `copy/model.ts`'s `changesOf` builds, and since R1b3
   the two that say the cut side was picked, `G_SEAT_CUT` (`copy/guided.ts`, the seat card's help) and `SIDE_REASON_CUT`
   (`copy/side.ts`, Side's reason), which the first load's own cards read (DESIGN §3.4, §6.6).
-- The chunk: `src/app/oldMount.ts` (`OldMount`, reached with `oldMountOf(controller)`: the list, the click, the
+- The chunk: `src/app/oldMount.ts` (`OldMount`, reached with `oldMountOf(controller)`: the keyboard's list, the click, the
   previews, "Remove them", "Put them back"; `start(found)` opens the card on a found surface, and `start(found, true)` works
   the scan's card out behind the wait and writes it once, whole; `keep()` is "Keep them"), `src/app/foundMount.ts`
   (`FoundMounts`, reached with `foundMountOf(controller)`: the scan asked once per model object, after the seat

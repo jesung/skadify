@@ -11,6 +11,10 @@
 //   the actions waiting only the latest is sent. A click on the part is an action only once it hits: until pick.ray
 //   has answered it has written nothing, so it displaces no list or preview that waits, and one that misses leaves
 //   that one to be sent. A preview is written only while the card's plane is the one it was asked for.
+// - A click on the red changes nothing, unless the flat surface under it is another listed surface. The red is what
+//   the preview shows to come off: everything that stands more than the cut's own margin past the card's plane. Such
+//   a click writes nothing until its surface is known, and ends as a miss does unless that surface is a listed one on
+//   another plane (a raised pad the connectors stand on, inside the red of the wall under it), which is chosen.
 // - Only over its own last write. `removal` is written only while the store's is still the object written last here,
 //   on the model the card was opened on. The controller's `removal: null` and `end()` break that chain; only `start()`
 //   begins a new one. A card that was closed is never written back, whatever arrives later.
@@ -26,7 +30,7 @@
 //   still not aborted at leaving (that would be the same respawn, every time, instead of only on a crash): the client
 //   names the crash in those answers (`detail.cause`), and `describeError` says it in place of a load's words.
 // "Remove them" and "Put them back" replace the model through the controller, as its model updates of kind 'part'.
-import { WALL_DIST } from '../geom/tolerances';
+import { BEHIND_DIST, WALL_DIST } from '../geom/tolerances';
 import type { MarkedSurface, ModelData, Plane, Vec3 } from '../geom/types';
 import { AppError, type AppErrorJSON, type GeomOps, type OpArgs, type OpName, type OpResult } from '../rpc/protocol';
 import type { Controller, GeomClient, ModelHost } from './controller';
@@ -225,6 +229,12 @@ export class OldMount {
    * Only when it writes its choice is the click the action that counts: a preview that waited (a chip chosen before
    * the click) is dropped then, or with the click's failure, which is the card's last word; after a miss, or a hit a
    * later click replaced before its surface was known, it is sent.
+   *
+   * A click on the red (a point more than BEHIND_DIST past the card's plane, while its preview takes something off:
+   * the cut's own rule for what comes off) is a click on what is already chosen. It writes nothing until its surface
+   * is known, and then goes on only when that surface is a listed one on another plane; on anything else (a
+   * connector's own face or side, a spot that is not flat, the card's own surface) it ends as a miss does.
+   * A failure while its surface is asked for is the click's failure, as for any click.
    */
   markAt(originM: Vec3, dirM: Vec3): void {
     const open = this.card();
@@ -234,18 +244,26 @@ export class OldMount {
       try {
         const hit = await this.ask(n, 'pick.ray', { originM, dirM });
         if (!hit || n !== this.seq) return;
-        if (!this.write(n, { marks: (this.last?.marks ?? 0) + 1, working: 'preview' })) return;
+        const at = this.last;
+        const onRed = !!at?.preview?.removed && at.plane !== null && at.plane.n[0] * hit.pointM[0] + at.plane.n[1] * hit.pointM[1] + at.plane.n[2] * hit.pointM[2] - at.plane.d > BEHIND_DIST;
+        if (!onRed && !this.write(n, { marks: (this.last?.marks ?? 0) + 1, working: 'preview' })) return;
         const surface = await this.ask(n, 'analyze.surfaceAt', { tri: hit.tri });
         if (n !== this.seq) return;
+        // A surface the list has selects its chip; any other is the picked one, in the place of the one before it.
+        const listed = surface ? (this.last?.surfaces ?? []).findIndex((s) => samePlane(s.plane, surface.plane)) : -1;
+        const row = this.last?.surfaces?.[listed];
+        // On the red, anything but another listed surface ends as a miss does: nothing written, a preview that waited
+        // is sent.
+        if (onRed && (!row || !at?.plane || samePlane(row.plane, at.plane))) return;
         // Only here does the click choose: a later click that came while the surface was asked for leaves the preview
         // that waits to be sent, should it miss.
         this.waiting = null;
         if (!surface) return this.done(n, { selected: null, plane: null, preview: null, notFlat: true, failed: null });
-        // A surface the list has selects its chip; any other is the picked one, in the place of the one before it.
-        const listed = (this.last?.surfaces ?? []).findIndex((s) => samePlane(s.plane, surface.plane));
-        const marked: MarkedSurface = this.last?.surfaces?.[listed] ?? surface;
-        const patch: Partial<RemovalState> = listed >= 0 ? { selected: listed } : { selected: 'picked', picked: surface };
-        if (this.write(n, { ...patch, plane: marked.plane, preview: null, notFlat: false, failed: null, working: 'preview' })) await this.preview(n, marked.plane);
+        const marked: MarkedSurface = row ?? surface;
+        const patch: Partial<RemovalState> = row ? { selected: listed } : { selected: 'picked', picked: surface };
+        // A click on the red is counted only here: it wrote nothing before its surface was known.
+        const counted = onRed ? { marks: (this.last?.marks ?? 0) + 1 } : {};
+        if (this.write(n, { ...patch, ...counted, plane: marked.plane, preview: null, notFlat: false, failed: null, working: 'preview' })) await this.preview(n, marked.plane);
       } catch (e) {
         if (n === this.seq) this.waiting = null;
         this.fail(n, e, n === this.seq);

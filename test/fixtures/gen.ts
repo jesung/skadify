@@ -291,6 +291,24 @@ export function withOldHooksLip(): Promise<TriMesh> {
 }
 
 /**
+ * `slab` with a raised pad on its back and old connectors on the pad: the pad 40 (X) × 30 (Z), centred, reaching 3 past
+ * the wall (y = −13) and fused 0.6 in; on its top two pegs 4.6 × 12 at (±12, +3) reaching 10 past the pad (y = −23),
+ * each fused 0.6 into it. One solid, bbox (−50, −23, −30)–(50, 10, 30). Past the wall (n = −Y, d = 10) stands the pad
+ * with both pegs as one piece, 40 · 30 · 3 + 2 · 4.6 · 12 · 10 = 4 704 mm³, on a root of 1 200 mm² in a wall of 6 000,
+ * so the cut at the wall is accepted; past the pad's top (d = 13) stand the two pegs. Both surfaces are larger than
+ * the skin of what stands on them, so the card lists both: a click on the pad's top, inside what the wall's cut takes
+ * off, is a click on another listed surface.
+ */
+export function withHooksOnPad(): Promise<TriMesh> {
+  return meshOf((top, keep) =>
+    [boxAt(top, keep, [40, 3.6, 30], [-20, -13, -15]), ...[-12, 12].map((x) => boxAt(top, keep, [4.6, 10.6, 12], [x - 2.3, -23, -3]))].reduce(
+      (a, b) => keep(a.add(b)),
+      keep(top.Manifold.cube([100, 20, 60], true)),
+    ),
+  );
+}
+
+/**
  * Two 40 × 20 × 60 blocks 20 apart (x ∈ [−50, −10] and [10, 50]; their common back n = −Y, d = 10) joined only by a bar
  * standing past that back: a span x ∈ [−30, 30], y ∈ [−16, −11], z ∈ [−5, 5] on two feet (y ∈ [−12, −9.4]) fused 0.6
  * into the blocks. One solid; without what stands past the back it is two.

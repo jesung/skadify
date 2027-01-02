@@ -200,7 +200,7 @@ export async function openHandPlacement(page: Page): Promise<void> {
 /**
  * The card that removes the connectors a part already has (DESIGN §8.2), as a user gets to it: the scan has opened it
  * (the card that asks; nothing to press), or, on the seat card, its button "Remove connectors the part already has",
- * which stands in the bar of every state of that card (no detour first). And the card ready: its list answered and
+ * which stands in the bar of every state of that card (no detour first). And the card ready: its surfaces answered and
  * nothing of it working (each working line of its status ends "…"). Which of the two the page is on is read once it
  * has settled on one: the wait that comes before them is waited out, and the wait holds the seat card of a part that is
  * asked.
@@ -224,8 +224,11 @@ export async function oldMountReady(page: Page, timeout = 30_000): Promise<void>
  * Marks a surface in the view while the marking card is open and ready: clicks, or taps, down the canvas's centre
  * column, from under the heading's bottom edge to above the bar's top, until the card's `data-marks` rises (a click
  * that hit the part); returns the point. `pointOnPart` finds the part by the hover tint, which the card switches off.
- * A miss writes nothing, so a click is read only once its ray has answered: the page counts the worker's answers
- * (`holdableWorker`, installed before the page loaded), and with the card ready nothing else is with the worker.
+ * A miss writes nothing, and neither does a click on the red (what is shown to come off is already chosen), which
+ * asks the worker twice before it is known to change nothing. So a click is read only once its ray has answered and
+ * nothing more is with the worker: the page counts the worker's answers and the calls still out (`holdableWorker`,
+ * installed before the page loaded), and with the card ready nothing else is with the worker. The red is passed over
+ * as a miss is.
  */
 export async function markOnPart(page: Page, tap = false): Promise<[number, number]> {
   const card = page.getByTestId('g-old-mount');
@@ -244,12 +247,20 @@ export async function markOnPart(page: Page, tap = false): Promise<[number, numb
     await (tap ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
     // The ray's answer, a hit or a miss; the card has drawn a hit a frame later.
     await expect.poll(answered, { message: `the ray of the click at ${x}, ${y} has answered`, intervals: [20, 50, 100], timeout: 30_000 }).toBeGreaterThan(before);
+    await workerIdle(page);
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
     if ((await card.getAttribute('data-marks')) === marks) continue; // a miss: the next point down
     await oldMountReady(page);
     return [x, y];
   }
   throw new Error('no point of the canvas’s centre column is over the part');
+}
+
+/** Nothing is with the worker: every call the page has sent it has been answered (`holdableWorker` counts them). */
+export async function workerIdle(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { callsOut: () => number }).callsOut()), { message: 'every call to the worker has answered', intervals: [20, 50, 100], timeout: 30_000 })
+    .toBe(0);
 }
 
 /** Waits until the geometry worker is up and its test cube measured (the sidebar's data-engine; no visible line). */
@@ -330,17 +341,20 @@ export async function cancelLargeLoad(page: Page): Promise<void> {
  * Holds the geometry worker's answers in the page until release(): a slow model, deterministically.
  * Nothing leaves the page; it only delays messages from the app's own workers, including a worker
  * spawned while answers are held. It takes effect at the page's next navigation. The page also counts
- * the answers it has been given, held or not (`seenAnswers`, which `markOnPart` reads).
+ * the answers it has been given, held or not (`seenAnswers`), and the calls that are out with no answer given yet
+ * (`callsOut`; a worker that is terminated takes its own along); `markOnPart` reads both.
  */
 export async function holdableWorker(
   page: Page,
-): Promise<{ hold: () => Promise<void>; release: () => Promise<void>; answers: () => Promise<number>; pass: () => Promise<void>; one: () => Promise<number> }> {
+): Promise<{ hold: () => Promise<void>; release: () => Promise<void>; answers: () => Promise<number>; seen: () => Promise<number>; pass: () => Promise<void>; one: () => Promise<number> }> {
   await page.addInitScript(() => {
     const Native = window.Worker;
     let held: Array<() => void> | null = null;
     let answers = 0;
     let seen = 0;
+    const out = new Map<Worker, Set<number>>();
     Object.assign(window, {
+      callsOut: () => [...out.values()].reduce((sum, ids) => sum + ids.size, 0),
       holdAnswers: () => {
         held = [];
         answers = 0;
@@ -365,7 +379,10 @@ export async function holdableWorker(
             // An answer carries `ok`; a progress report does not.
             const answer = 'ok' in Object(event.data);
             const give = (): void => {
-              if (answer) seen++;
+              if (answer) {
+                seen++;
+                out.get(this)?.delete((event.data as { id: number }).id);
+              }
               handler(event);
             };
             if (!held) return give();
@@ -376,6 +393,18 @@ export async function holdableWorker(
       get onmessage(): ((event: MessageEvent) => void) | null {
         return super.onmessage;
       }
+      postMessage(...args: unknown[]): void {
+        const call = args[0] as { id?: number; op?: string } | null;
+        if (typeof call?.op === 'string' && typeof call.id === 'number') {
+          if (!out.has(this)) out.set(this, new Set());
+          out.get(this)?.add(call.id);
+        }
+        (super.postMessage as (...a: unknown[]) => void)(...args);
+      }
+      terminate(): void {
+        out.delete(this);
+        super.terminate();
+      }
     };
   });
   type Holding = { holdAnswers: () => void; releaseAnswers: () => void; heldAnswers: () => number; giveOne: () => number };
@@ -384,6 +413,8 @@ export async function holdableWorker(
     release: () => page.evaluate(() => (window as unknown as Holding).releaseAnswers()),
     /** How many answers (not progress reports) are held since hold(). */
     answers: () => page.evaluate(() => (window as unknown as Holding).heldAnswers()),
+    /** How many answers the page has been given since it loaded, held first or not. */
+    seen: () => page.evaluate(() => (window as unknown as { seenAnswers: () => number }).seenAnswers()),
     /**
      * Delivers the held answers and holds again in the same task: the call that follows them is sent from
      * microtasks, so its answer is held, not raced. Called once the answer it passes is held.
@@ -474,10 +505,11 @@ export async function stagePixels(page: Page): Promise<{ coverage: number; centr
  */
 /**
  * Where the red of the marking card (what would come off) is drawn, from a screenshot of the canvas with the cards
- * hidden: the top and the foot of the red pixels in page px, and how many there are. A pixel is red when its red
- * channel is more than 40 over both others (the part is grey, the stage near white). `count` 0: no red in sight.
+ * hidden: the top, the foot and the two sides of the red pixels in page px, how many there are, and `at`, a point well
+ * inside the red (the middle of its longest row), for a click on it. A pixel is red when its red channel is more than
+ * 40 over both others (the part is grey, the stage near white). `count` 0: no red in sight.
  */
-export async function redSpan(page: Page): Promise<{ top: number; bottom: number; count: number }> {
+export async function redSpan(page: Page): Promise<{ top: number; bottom: number; left: number; right: number; count: number; at: [number, number] }> {
   const canvas = page.getByTestId('viewer-canvas');
   const overlays = (hide: boolean) =>
     page.evaluate((hide) => {
@@ -494,21 +526,37 @@ export async function redSpan(page: Page): Promise<{ top: number; bottom: number
       if (!context) throw new Error('no 2D context');
       context.drawImage(bitmap, 0, 0);
       const { data } = context.getImageData(0, 0, width, height);
-      let [first, last, count] = [height, -1, 0];
+      let [first, last, left, right, count] = [height, -1, width, -1, 0];
+      // The longest run of red in one row: its length, its row and its first pixel.
+      let [longest, row, from] = [0, 0, 0];
       for (let y = 0; y < height; y++) {
+        let run = 0;
         for (let x = 0; x < width; x++) {
           const i = 4 * (y * width + x);
           const r = data[i] ?? 0;
-          if (r - (data[i + 1] ?? 0) <= 40 || r - (data[i + 2] ?? 0) <= 40) continue;
+          if (r - (data[i + 1] ?? 0) <= 40 || r - (data[i + 2] ?? 0) <= 40) {
+            run = 0;
+            continue;
+          }
           count++;
           first = Math.min(first, y);
           last = Math.max(last, y);
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          if (++run > longest) [longest, row, from] = [run, y, x - run + 1];
         }
       }
-      return { first, last, count, height };
+      return { first, last, left, right, count, height, x: from + longest / 2, y: row + 0.5 };
     }, png.toString('base64'));
     const scale = box.height / red.height;
-    return { top: box.y + red.first * scale, bottom: box.y + (red.last + 1) * scale, count: red.count };
+    return {
+      top: box.y + red.first * scale,
+      bottom: box.y + (red.last + 1) * scale,
+      left: box.x + red.left * scale,
+      right: box.x + (red.right + 1) * scale,
+      count: red.count,
+      at: [Math.round(box.x + red.x * scale), Math.round(box.y + red.y * scale)],
+    };
   } finally {
     await decoder.close();
   }

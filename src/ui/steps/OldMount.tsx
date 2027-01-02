@@ -14,7 +14,11 @@ import type { AppState, FoundLead, RemovalState } from '../../app/store';
 import { Card, cutPressed, Go, Key, useSecondPress } from '../GuidedParts';
 import { usePointerVerb } from '../usePointer';
 
-/** Left, Right, Up, Down, Home and End move the focus among the chips; Space and Enter select, as on any button. */
+/**
+ * Left, Right, Up, Down, Home and End move the focus among the chips and select the chip they land on, as in any radio
+ * group: the red on the part then shows which surface the chip is. Space and Enter select again, as on any button.
+ * While it removes the focus moves alone (`select` does nothing then).
+ */
 function onChipKey(e: KeyboardEvent): void {
   const chips = [...((e.currentTarget as HTMLElement | null)?.querySelectorAll<HTMLElement>('[role="radio"]') ?? [])];
   const at = chips.indexOf(document.activeElement as HTMLElement);
@@ -22,21 +26,38 @@ function onChipKey(e: KeyboardEvent): void {
   const to = step !== 0 ? at + step : e.key === 'Home' ? 0 : e.key === 'End' ? chips.length - 1 : null;
   if (at < 0 || to === null) return;
   e.preventDefault();
-  chips[(to + chips.length) % chips.length]?.focus();
+  const chip = chips[(to + chips.length) % chips.length];
+  chip?.focus();
+  chip?.click();
 }
 
+/** The keys that move the focus or press what has it. With Control, Alt or Meta held they are shortcuts, and do not count. */
+const NAV_KEYS: readonly string[] = ['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', ' '];
+
 /**
- * The marking card: the list of surfaces as chips, the status line, "Remove them", and Cancel while it removes. A click
- * on the part reaches `markAt` through the view (App's service). `found`: the find of this part that leads, which names
- * the extra chip while it is that surface.
+ * Where the card's focus goes when a render takes the focused control away: the first of these that is there. After a
+ * key pressed in the card (`keys`): Cancel, the checked chip, Back. After a pointer, or a press that came with no key:
+ * Cancel or the card's title, never a chip, since a chip with the focus draws the whole group.
+ */
+export const focusAfter = (keys: boolean): readonly string[] =>
+  keys ? ['[data-testid="g-cancel"]', '[aria-checked="true"]', '.g-back'] : ['[data-testid="g-cancel"]', '.g-title'];
+
+/**
+ * The marking card: the status line, "Remove them", and Cancel while it removes. The red on the part says which surface
+ * is chosen, and a click on the part chooses another: it reaches `markAt` through the view (App's service). The
+ * surfaces as chips are the way in without a pointer (owner, 2027-01-01: "We should stick to using visuals"): a radio
+ * group that stays in the tab order and is read out, out of sight until the focus is inside it (styles/guidedLater.css),
+ * where the arrow keys select, so the red follows the focus. `found`: the find of this part that leads, which names the
+ * extra chip while it is that surface.
  *
  * Its two faces, by `removal.asked` (§8.2, §8.4; owner, 2027-01-01). Opened by the scan, after the wait, it comes whole,
  * with the found connectors already red, and asks: the title is the question, the help says first why, "Keep them"
  * stands beside "Remove them", and Back is the file, as from the seat card it stands before. Opened by the button it
  * asks nothing: its own title, no "Keep them", and Back closes it. The two answers are one pair in the bar's right-hand
- * slot, "Keep them" first: the chips have the bar's middle to themselves, so "Keep them" never reads as one of the
- * surfaces. "Keep them" is drawn disabled while it removes (Cancel, in the bar's middle, is what stops that), and its
- * press is noted as a cut's is: the seat card follows at once, with its own buttons where these stood.
+ * slot, "Keep them" first: the chips, while they are drawn, have the bar's middle to themselves, so "Keep them" never
+ * reads as one of the surfaces. "Keep them" is drawn disabled while it removes (Cancel, in the bar's middle, is what
+ * stops that), and its press is noted as a cut's is: the seat card follows at once, with its own buttons where these
+ * stood.
  */
 export function OldMountCard({ removal, found, controller }: { removal: RemovalState; found?: FoundLead | null; controller: Controller }) {
   const mount = oldMountOf(controller);
@@ -54,24 +75,41 @@ export function OldMountCard({ removal, found, controller }: { removal: RemovalS
   const cardOf = (): HTMLElement | null => line.current?.closest<HTMLElement>('.g-card') ?? null;
   /** The focus was last put on something in the card. */
   const inside = useRef(false);
+  /**
+   * The last input was a key pressed in the card, one that moves the focus or presses what has it: only then may the
+   * focus go to a chip, which draws the group. A pointer press anywhere ends it; a key pressed elsewhere too (one
+   * between a click on the part and its answer must not show the group); any other key leaves it as it is.
+   */
+  const keys = useRef(false);
   useEffect(() => {
     inside.current = cardOf()?.contains(document.activeElement) ?? false;
     const onFocus = (e: FocusEvent): void => {
       inside.current = cardOf()?.contains(e.target as Node) ?? false;
     };
+    const onKey = (e: KeyboardEvent): void => {
+      if (NAV_KEYS.includes(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) keys.current = cardOf()?.contains(e.target as Node) ?? false;
+    };
+    const onPointer = (): void => void (keys.current = false);
     document.addEventListener('focusin', onFocus);
-    return () => document.removeEventListener('focusin', onFocus);
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('pointerdown', onPointer, true);
+    };
   }, []);
   // The clicks that hit the part, for the tests (the canvas has its own counts).
   useLayoutEffect(() => cardOf()?.setAttribute('data-marks', String(removal.marks)), [removal.marks]);
-  // Focus stays in the card: it is one screen from the list to the removal's end, so the cards' own rule (to the title
+  // Focus stays in the card: it is one screen from its opening to the removal's end, so the cards' own rule (to the title
   // of a new screen) never fires inside it. When a render disables or removes the control that had the focus, it goes
-  // to Cancel, the checked chip or Back, whichever is there first.
+  // where the last input says (`focusAfter`): for a keyboard user to Cancel, the checked chip or Back; for a pointer
+  // user to Cancel or the title.
   useLayoutEffect(() => {
     const card = cardOf();
     const active = document.activeElement;
     if (!card || !inside.current || (card.contains(active) && !active?.matches(':disabled'))) return;
-    const to = ['[data-testid="g-cancel"]', '[aria-checked="true"]', '.g-back'].map((q) => card.querySelector<HTMLElement>(q)).find((el) => el !== null);
+    const to = focusAfter(keys.current).map((q) => card.querySelector<HTMLElement>(q)).find((el) => el !== null);
     to?.focus({ preventScroll: true });
   }, [working, failed, disabled]);
 
@@ -118,7 +156,7 @@ export function OldMountCard({ removal, found, controller }: { removal: RemovalS
         {C.statusText(removal, verb)}
       </p>
       {ids.length > 0 && (
-        <div class="g-answers" role="radiogroup" aria-label={C.OLD_MOUNT_LIST} data-testid="g-old-mount-list" onKeyDown={onChipKey}>
+        <div class="g-answers g-surfaces" role="radiogroup" aria-label={C.OLD_MOUNT_LIST} data-testid="g-old-mount-list" onKeyDown={onChipKey}>
           {ids.map((id) => (
             <button
               key={id}

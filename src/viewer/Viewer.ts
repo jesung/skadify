@@ -819,17 +819,27 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       holesFitted = true;
     };
     /**
+     * The surface the marking view faces: the chosen one once its preview takes something off; else the view stays. So
+     * the view turns when the preview answers, with the red, not at the click; a surface that is refused, not flat or
+     * still being worked out leaves the camera where it is, an orbit included.
+     */
+    const faced = (state: AppState): Plane | null => (state.removal?.preview?.removed ? state.removal.plane : null);
+    /**
      * Which camera: the size question from in front of the board, nearly square to it (B1); Board and Model before Side
      * is answered from in front, the part on its board; Side looks at the selected side from behind the board, or at the
      * model as the file has it while none is selected; Hangs from in front, as it hangs (B2); every later step from behind unless the toggle says front
      * (§9.2 F). Null without a mount: the view stays, or is the model frame's (`update`). Call after `decorate`, which
-     * sets the selected side. The marking card (§8.2) faces the surface selected on it.
+     * sets the selected side. The marking card (§8.2) faces the surface chosen on it once something comes off there.
      */
     const cameraFor = (state: AppState, step: ViewStep): ViewAxes | null => {
       const { mount } = state;
-      // The marking card faces the selected surface, on a part with no way up too (no mount); with none selected the
-      // camera stays. The axes are the same for the same plane, so a store update that leaves the plane keeps an orbit.
-      if (step === 'mark') return state.removal?.plane ? markView(state.removal.plane) : null;
+      // The marking card faces the surface chosen on it once something comes off there (`faced`), on a part with no way
+      // up too (no mount); else the camera stays. The axes are the same for the same plane, so a store update that
+      // leaves the plane keeps an orbit.
+      if (step === 'mark') {
+        const plane = faced(state);
+        return plane ? markView(plane) : null;
+      }
       if (mount === null) return null;
       if (step === 'size') return sizeView(mount.frame);
       if (step === 'side') return selectedSide >= 0 ? viewOf(mount.frame, true) : MODEL_VIEW;
@@ -861,10 +871,12 @@ export function createViewer(host: HTMLElement, store: Pick<Store, 'get' | 'subs
       decorate(state, step);
       show(model);
       const want = cameraFor(state, step);
-      // The marking card is framed again for another plane, by value: one with the same normal has the same axes.
-      const plane = step === 'mark' ? (state.removal?.plane ?? null) : null;
+      // The marking card is framed again for another plane it faces, by value: one with the same normal has the same
+      // axes. The plane framed last is kept while the card faces none, so a preview asked again for the same surface
+      // is not a new framing.
+      const plane = step === 'mark' ? faced(state) : null;
       const moved = plane !== null && !(plane.d === markPlane?.d && plane.n.every((x, k) => x === markPlane?.n[k]));
-      markPlane = plane;
+      if (plane || step !== 'mark') markPlane = plane;
       const refit = turned || (want !== null && turnTo(want)) || moved;
       if (marks && (refit || opened || fresh)) {
         // The edit view has its own fit: the part plus one hole of margin, or nearer where touch targets need it.

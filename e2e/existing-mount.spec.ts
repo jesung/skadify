@@ -1,17 +1,18 @@
 // Removing the connectors a part already has (DESIGN §8.1 to §8.4, §11.3): the wait for the scan that looks for them,
 // with its sentence and its bar; the one card that follows it for a part on which something was found, with the old
 // connectors already red, the question, "Keep them" and "Remove them"; the button in the seat card's bar for what the
-// scan missed, the marking card with its list, its click on the part and its red preview, what is said after a removal
-// and "Put them back"; the side the connectors were cut off as the seat afterwards (§6.6), and the card that asks for
-// another side, with the button and its click (§8.4). At `/`, the one page visitors get.
+// scan missed, the marking card with its red preview and its click on the part, with no list in sight (its surfaces are
+// the keyboard's group, drawn only while focused), what is said after a removal and "Put them back"; the side the
+// connectors were cut off as the seat afterwards (§6.6), and the card that asks for another side, with the button and
+// its click (§8.4). At `/`, the one page visitors get.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { NO_PACE } from '../src/geom/pace.ts';
 import { LIMITS } from '../src/io/limits.ts';
 import { parse3mf } from '../src/io/threemf/read.ts';
-import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, slotWallThird, solidOf, stlTurned, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withOldHooksOpen, withPegsAt, withProfileSlot, withStackedTabs, withThirdPartyPegs, slotHalf } from '../test/fixtures/gen.ts';
-import { answerUse, askedCard, built, cardReady, dropFile, dropTo, holdableWorker, inDrawer, keepThem, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, redSpan, screens, seated, toDownload, viewerReady } from './helpers.ts';
+import { bigWithPegs, binaryStl, boundsOf, hooksNoSeat, hooksOnSmallSide, hooksOnThinSide, hooksRisen, objFile, scaled, slab, slotWallThird, solidOf, stlTurned, withHooksOnPad, withOldHooks, withOldHooksAndOpen, withOldHooksLip, withOldHooksOpen, withPegsAt, withProfileSlot, withStackedTabs, withThirdPartyPegs, slotHalf } from '../test/fixtures/gen.ts';
+import { answerUse, askedCard, built, cardReady, dropFile, dropTo, holdableWorker, inDrawer, keepThem, looksGood, markOnPart, oldMountReady, openGuided, openHandPlacement, openOldMount, pickBoardCard, redSpan, screens, seated, toDownload, viewerReady, workerIdle } from './helpers.ts';
 
 type File = { name: string; bytes: Uint8Array };
 const hooked = async (): Promise<File> => ({ name: 'hooked.stl', bytes: binaryStl(await withOldHooks()) });
@@ -27,7 +28,7 @@ const CHECKING = 'Checking for connectors the part already has…';
 /** The card's two faces (§8.2): opened by the scan it asks; opened by the seat card's button it only marks. */
 const ASKS_TITLE = 'Remove the old connectors first?';
 const MARK_TITLE = 'Which surface has the old connectors?';
-const MARK_HELP = 'Click the flat surface they stand on, or pick one from the list.';
+const MARK_HELP = 'Click the flat surface they stand on.';
 const ASKS_HELP = `The side that goes on the board is easier to find without them. ${MARK_HELP}`;
 const SEAT_TITLE = 'Here’s how it will hang';
 const OF_HOOKS = 'This removes 4 pieces that stick out up to 10.6 mm.';
@@ -40,6 +41,46 @@ const screen = (page: Page): Locator => page.getByTestId('guided');
 const scanLine = (page: Page): Locator => page.getByTestId('g-scan');
 const scanBar = (page: Page): Locator => page.getByTestId('g-scan-bar');
 const focusOf = (page: Page): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.id ?? document.activeElement?.tagName ?? 'none');
+/** The group of surfaces: the keyboard's way in, clipped to one pixel until the focus is inside it. */
+const list = (page: Page): Locator => page.getByTestId('g-old-mount-list');
+/** The group is out of sight: its box is one pixel at most, and the page is no larger than the screen for it. */
+async function listHidden(page: Page, what: string): Promise<void> {
+  const box = (await list(page).boundingBox())!;
+  expect([box.width <= 1, box.height <= 1], `${what}: the surfaces’ group is out of sight (${box.width} × ${box.height})`).toEqual([true, true]);
+}
+/** The group is drawn: each chip a full target high and inside the screen. */
+async function listDrawn(page: Page, what: string): Promise<void> {
+  const size = page.viewportSize()!;
+  for (const radio of await list(page).getByRole('radio').all()) {
+    const box = (await radio.boundingBox())!;
+    expect(box.height, `${what}: a chip’s height`).toBeGreaterThanOrEqual(44);
+    expect([box.x >= 0, box.y >= 0, box.x + box.width <= size.width, box.y + box.height <= size.height], `${what}: a chip inside the screen`).toEqual([true, true, true, true]);
+  }
+}
+/** A surface chosen as a keyboard user does: the focus on its chip, and Enter. The card is ready again after it. */
+async function choose(page: Page, id: number | 'picked'): Promise<void> {
+  await chip(page, id).focus();
+  await page.keyboard.press('Enter');
+  await expect(chip(page, id)).toHaveAttribute('aria-checked', 'true');
+  await oldMountReady(page);
+}
+/** What a click on the red must leave as it is: the status line, the red, the clicks counted and the camera. */
+async function shown(page: Page) {
+  const canvas = canvasOf(page);
+  return { status: await status(page).textContent(), red: await canvas.getAttribute('data-removal-triangles'), marks: await marking(page).getAttribute('data-marks'), camera: await canvas.getAttribute('data-camera-from'), checked: await page.evaluate(() => document.querySelector('[data-testid="g-old-mount-list"] [aria-checked="true"]')?.getAttribute('data-testid') ?? null) };
+}
+/** A click, or a tap, on the red: both of its questions to the worker answered, and a frame drawn. */
+async function pressRed(page: Page, tap = false): Promise<void> {
+  const red = await redSpan(page);
+  expect(red.count, 'red in sight').toBeGreaterThan(30);
+  const before = await worker.seen();
+  await (tap ? page.touchscreen.tap(...red.at) : page.mouse.click(...red.at));
+  // The ray hit (the red is the part) and the surface under it was asked for: then nothing more is out.
+  await expect.poll(worker.seen, { message: 'the ray of the press on the red has answered', intervals: [20, 50, 100], timeout: 30_000 }).toBeGreaterThan(before);
+  await workerIdle(page);
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
+}
+
 /** How many scans for a part's own connectors the page has sent its worker (`analyze.existing`; counted in the page). */
 const scans = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { scansAsked: number }).scansAsked);
 
@@ -182,25 +223,22 @@ test('connectors skadify misses: the button, a click on the surface, Remove them
   await expect(canvas).toHaveAttribute('data-removal-triangles', '24');
   await expect(go(page)).toBeEnabled();
 
-  // A click on another surface of the part moves the red off; a click back on the pegs' wall brings it back. The
-  // list has this one surface, so the way off it is a click: down the canvas's centre column the first of the part is
-  // the slab's top. The view then turns to the surface picked; the user turns it back by hand (a drag), and the
-  // next clicks down the column reach the wall again.
+  // No list is in sight: the red on the part is what says which surface is chosen.
+  await listHidden(page, 'the button’s card');
+  const faced = await canvas.getAttribute('data-camera-from');
+
+  // A click on another surface of the part moves the red off; a click back on the pegs' wall brings it back. Down
+  // the canvas's centre column the first of the part that is not red is the slab's top. Nothing comes off there, so
+  // the view stays where it is, with the pegs' wall still in sight: the next clicks down the column reach it.
   const [x, y] = await markOnPart(page);
   await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
   await expect(status(page)).toHaveText('Nothing sticks out of this surface.');
   await expect(canvas).toHaveAttribute('data-removal-triangles', '0');
   await expect(go(page)).toBeDisabled();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(canvas).toHaveAttribute('data-camera-from', faced ?? '');
+  await listHidden(page, 'after a click on the part');
   const bar = (await card.locator('.g-bar').boundingBox())!;
-  const box = (await canvas.boundingBox())!;
-  const turned = await canvas.getAttribute('data-camera-from');
-  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5 - 160, { steps: 8 });
-  await page.mouse.up();
-  await expect(canvas).not.toHaveAttribute('data-camera-from', turned ?? '');
-  // The orbit is the user's own view and marks nothing.
-  await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
   let back = false;
   for (let at = y; at < bar.y - 4 && !back; at += 12) {
     await page.mouse.click(x, at);
@@ -211,7 +249,9 @@ test('connectors skadify misses: the button, a click on the surface, Remove them
   expect(back, 'a click on the pegs’ wall').toBe(true);
   await expect(chip(page, 0)).toHaveAttribute('aria-checked', 'true');
   await expect(canvas).toHaveAttribute('data-removal-triangles', '24');
+  await expect(canvas).toHaveAttribute('data-camera-from', faced ?? '');
   await expect(card.locator('#g-title')).toHaveText(MARK_TITLE);
+  await listHidden(page, 'the red back on the pegs’ wall');
 
   // "Remove them": the seat card on the cleaned side, with the line that says so; the bare slab.
   await removed(page);
@@ -237,52 +277,79 @@ test('by keyboard alone', async ({ page }) => {
   });
 
   const [a, b] = [chip(page, 0), chip(page, 1)];
-  // The card opens on the surface skadify found, the back wall, not on the list's first: the lip.
-  const radios = page.getByTestId('g-old-mount-list').getByRole('radio');
+  // The card opens on the surface skadify found, the back wall, not on the first of its surfaces: the lip.
+  const radios = list(page).getByRole('radio');
   await expect(radios).toHaveText(['○ Surface A', '● Surface B']);
   await expect(b).toHaveAttribute('aria-checked', 'true');
-  await expect(status(page)).toHaveText('This removes 3 pieces that stick out up to 10.6 mm.');
-  // Surface A by Home and Enter; the keys are gone through from there.
-  await b.focus();
+  const ofA = 'This removes 2 pieces that stick out up to 2.6 mm.';
+  const ofB = 'This removes 3 pieces that stick out up to 10.6 mm.';
+  await expect(status(page)).toHaveText(ofB);
+  // Before any key the surfaces are out of sight, and the card's focus is on its title.
+  await listHidden(page, 'before any key');
+  await expect(marking(page).locator('#g-title')).toBeFocused();
+  const rowOf = async (): Promise<number[]> => Promise.all([page.getByTestId('g-back'), keep(page), go(page)].map(async (it) => (await it.boundingBox())!.y));
+  const hiddenRow = await rowOf();
+  // A screen reader's own press on a chip, with no key and the focus left where it is: the surface is chosen, the
+  // status line says it, and nothing is drawn for it.
+  for (const [id, said] of [[0, ofA], [1, ofB]] as const) {
+    await page.evaluate((testId) => (document.querySelector(`[data-testid="${testId}"]`) as HTMLElement).click(), `g-old-mount-row-${id}`);
+    await expect(chip(page, id)).toHaveAttribute('aria-checked', 'true');
+    await expect(status(page)).toHaveText(said);
+    await listHidden(page, 'after a press with no key');
+    await expect(marking(page).locator('#g-title')).toBeFocused();
+  }
+  // The group is one tab stop, on the checked chip: Back, the group, then the two answers, "Keep them" first. With
+  // the focus inside it the chips are drawn, each a full target high, and Back and the answers stay where they were.
+  await page.getByTestId('g-back').focus();
+  await listHidden(page, 'the focus on Back');
+  await page.keyboard.press('Tab');
+  await expect(b).toBeFocused();
+  await listDrawn(page, 'Tab from Back');
+  for (const [k, y] of (await rowOf()).entries()) expect(Math.abs(y - (hiddenRow[k] ?? NaN)), 'Back and the answers where they were, the surfaces drawn').toBeLessThanOrEqual(0.5);
+  // Home selects Surface A: the selection follows the focus.
   await page.keyboard.press('Home');
-  await page.keyboard.press('Enter');
+  await expect(a).toBeFocused();
   await expect(radios).toHaveText(['● Surface A', '○ Surface B']);
   await expect(a).toHaveAttribute('aria-checked', 'true');
-  const ofA = 'This removes 2 pieces that stick out up to 2.6 mm.';
   await expect(status(page)).toHaveText(ofA);
-  // The group is one tab stop, on the checked chip: Back, the group, then the two answers, "Keep them" first.
-  await page.getByTestId('g-back').focus();
-  await page.keyboard.press('Tab');
-  await expect(a).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(keep(page)).toBeFocused();
+  // The focus has left the group: out of sight again.
+  await listHidden(page, 'the focus on Keep them');
   await page.keyboard.press('Tab');
   await expect(go(page)).toBeFocused();
   await page.keyboard.press('Shift+Tab');
+  await expect(keep(page)).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(a).toBeFocused();
-  // The arrow keys, Home and End move the focus and select nothing.
-  for (const [key, to] of [['ArrowRight', b], ['ArrowLeft', a], ['End', b], ['Home', a], ['ArrowDown', b], ['ArrowUp', a], ['ArrowLeft', b]] as const) {
+  await listDrawn(page, 'Shift+Tab from Keep them');
+  // The arrow keys, Home and End select: the focused chip is the checked one, and the status line says its surface.
+  for (const [key, to, said] of [['ArrowRight', b, ofB], ['ArrowLeft', a, ofA], ['End', b, ofB], ['Home', a, ofA], ['ArrowDown', b, ofB], ['ArrowUp', a, ofA], ['ArrowLeft', b, ofB]] as const) {
     await page.keyboard.press(key);
-    await expect(to).toBeFocused();
-    await expect(a).toHaveAttribute('aria-checked', 'true');
-    await expect(status(page)).toHaveText(ofA);
+    await expect(to, key).toBeFocused();
+    await expect(to, key).toHaveAttribute('aria-checked', 'true');
+    await expect(list(page).locator('[aria-checked="true"]'), key).toHaveCount(1);
+    await expect(status(page), key).toHaveText(said);
+    await listDrawn(page, key);
   }
-  // Space and Enter select.
-  await page.keyboard.press('Space');
-  await expect(b).toHaveAttribute('aria-checked', 'true');
-  await expect(b).toHaveText('● Surface B');
-  await expect(status(page)).toHaveText('This removes 3 pieces that stick out up to 10.6 mm.');
+  // Space and Enter select again: the surface is worked out once more, and says the same.
+  for (const key of ['Space', 'Enter']) {
+    const before = await worker.seen();
+    await page.keyboard.press(key);
+    await expect.poll(worker.seen, { message: `${key} asks for the preview again` }).toBeGreaterThan(before);
+    await expect(b).toHaveAttribute('aria-checked', 'true');
+    await expect(b).toHaveText('● Surface B');
+    await expect(status(page)).toHaveText(ofB);
+  }
   await page.keyboard.press('Home');
-  await page.keyboard.press('Enter');
   await expect(a).toHaveAttribute('aria-checked', 'true');
   await expect(status(page)).toHaveText(ofA);
   await page.keyboard.press('End');
-  await page.keyboard.press('Space');
-  await expect(status(page)).toHaveText('This removes 3 pieces that stick out up to 10.6 mm.');
+  await expect(status(page)).toHaveText(ofB);
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(go(page)).toBeFocused();
+  await listHidden(page, 'the focus on Remove them');
   // From the first frame after the press, and at every frame until the seat card is back, the focus is on Cancel or on
   // a card's title, never on nothing.
   await page.evaluate(() => {
@@ -313,61 +380,278 @@ test('by keyboard alone', async ({ page }) => {
   expectAsSlab(got, await slabJourney(page));
 });
 
-test('the red is on the wrong surface: a click moves it, on the card that asks', async ({ page }) => {
+test('the red is on the wrong surface: a click moves it, on the card that asks; no list of surfaces is in sight, whatever is clicked', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await dropped(page, await hooked(), 'asked');
   const canvas = canvasOf(page);
   const card = marking(page);
+  const title = card.locator('#g-title');
   const ofA = OF_HOOKS;
+  const none = 'Nothing sticks out of this surface.';
   await expect(status(page)).toHaveText(ofA);
   await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+  const frames = (): Promise<unknown> => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const onBody = (): Promise<boolean> => page.evaluate(() => document.activeElement === document.body);
+  /** A click at a point of the canvas, everything it asks of the worker answered, and the card ready. */
+  const clickAt = async ([x, y]: readonly [number, number]): Promise<void> => {
+    await page.mouse.click(x, y);
+    await workerIdle(page);
+    await frames();
+    await oldMountReady(page);
+  };
+  // The red says which surface is chosen: the surfaces' group is out of sight, and the bar is one row high.
+  await listHidden(page, 'the card as it comes');
+  expect((await card.locator('.g-bar').boundingBox())!.height, 'the bar at 1280 × 800').toBe(65);
+  const faced = await canvas.getAttribute('data-camera-from');
+  const red = await redSpan(page);
+
+  // A click on the red itself changes nothing: what is red is already chosen.
   await go(page).focus();
-  // The first of the part under the heading, at the canvas's centre: the slab's top.
-  await markOnPart(page);
+  const before = await shown(page);
+  expect(before).toMatchObject({ status: ofA, marks: '0', checked: 'g-old-mount-row-0' });
+  await pressRed(page);
+  await frames();
+  expect(await shown(page)).toEqual(before);
+  await expect(go(page)).toBeEnabled();
+  // Nothing was written, so the card put the focus nowhere: it is on the page, as after a click beside the part.
+  expect(await onBody(), 'after a click on the red the focus is on the page').toBe(true);
+  await listHidden(page, 'after a click on the red');
+
+  // A click on another surface: the first of the part under the heading that is not red, at the canvas's centre, is
+  // the slab's top. Nothing sticks out of it: the red goes and the sentence says why.
+  await go(page).focus();
+  const onTop = await markOnPart(page);
   await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
   await expect(chip(page, 'picked')).toHaveText('● The surface you picked');
   await expect(chip(page, 0)).toHaveAttribute('aria-checked', 'false');
-  await expect(status(page)).toHaveText('Nothing sticks out of this surface.');
+  await expect(status(page)).toHaveText(none);
   await expect(go(page)).toBeDisabled();
   await expect(canvas).toHaveAttribute('data-removal-triangles', '0');
   // The card is the same card: it still asks, and "Keep them" goes on beside a "Remove them" that waits.
-  await expect(card.locator('#g-title')).toHaveText(ASKS_TITLE);
+  await expect(title).toHaveText(ASKS_TITLE);
   await expect(keep(page)).toBeEnabled();
-  // The primary was disabled under the focus: it went to the chip checked then, not to nothing.
-  expect(await page.evaluate(() => document.activeElement?.closest('[data-testid="g-old-mount-list"]') !== null && document.activeElement?.getAttribute('role') === 'radio')).toBe(true);
+  // The view has not turned away: the hooks' wall is where it was.
+  await frames();
+  await expect(canvas).toHaveAttribute('data-camera-from', faced ?? '');
+  // The primary was disabled with the focus on nothing: it went to the card's title, not to a chip, which would draw
+  // the surfaces' group.
+  await expect(title).toBeFocused();
+  await listHidden(page, 'after a click on the part');
 
-  // Surface A again previews again: the red is back, and so is the sentence. The picked chip stays, and can be chosen again.
-  await chip(page, 0).click();
+  // One click on the hooks' wall brings the red back: the wall between the hooks, down the column through the middle
+  // of where the red was.
+  const column = Math.round((red.left + red.right) / 2);
+  let wall: [number, number] | null = null;
+  for (let y = Math.ceil(red.top) + 4; y < red.bottom && !wall; y += 10) {
+    await clickAt([column, y]);
+    if ((await status(page).textContent()) === ofA) wall = [column, y];
+  }
+  expect(wall, 'a click on the hooks’ wall').not.toBeNull();
+  const onWall = wall as [number, number];
+  await expect(chip(page, 0)).toHaveText('● Surface A');
+  await expect(chip(page, 0)).toHaveAttribute('aria-checked', 'true');
+  await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+  expect((await redSpan(page)).count).toBeGreaterThan(30);
+  await frames();
+  await expect(canvas).toHaveAttribute('data-camera-from', faced ?? '');
+  await listHidden(page, 'the red back on the hooks’ wall');
+
+  // A click beside the part, a miss: nothing is written, and the focus the click took is on the page. The next click
+  // that hits puts it on the title again, with nothing drawn.
+  const view = (await canvas.boundingBox())!;
+  const head = (await card.locator('.g-head').boundingBox())!;
+  const marks = await card.getAttribute('data-marks');
+  const seen = await worker.seen();
+  await page.mouse.click(view.x + view.width - 12, head.y + head.height + 24);
+  await expect.poll(worker.seen, { message: 'the ray of the click beside the part has answered' }).toBe(seen + 1);
+  await workerIdle(page);
+  await frames();
+  await expect(card).toHaveAttribute('data-marks', marks ?? '');
+  await expect(status(page)).toHaveText(ofA);
+  expect(await onBody(), 'after a miss the focus is on the page').toBe(true);
+  await listHidden(page, 'after a miss');
+  await markOnPart(page);
+  await expect(status(page)).toHaveText(none);
+  await expect(title).toBeFocused();
+  await listHidden(page, 'after the next hit');
+
+  // A key pressed between a click on the part and its answer draws nothing: a modifier, and a key that moves the focus
+  // pressed on the page, outside the card. The worker's answers are held for it.
+  for (const [key, said] of [['Shift', ofA], ['ArrowDown', none]] as const) {
+    await worker.hold();
+    // The hooks' wall, then (the red back) the first of the part that is not red.
+    if (said === ofA) await page.mouse.click(...onWall);
+    else await page.mouse.click(...onTop);
+    await expect.poll(worker.answers, { message: `${key}: the ray's answer is held` }).toBe(1);
+    await page.keyboard.press(key);
+    // The key was pressed with the focus on the page, not in the card.
+    expect(await onBody(), `${key}: pressed on the page`).toBe(true);
+    await worker.release();
+    await workerIdle(page);
+    await frames();
+    await oldMountReady(page);
+    await expect(title, key).toBeFocused();
+    await listHidden(page, `${key} between a click and its answer`);
+    await expect(status(page), key).toHaveText(said);
+  }
+
+  // A modifier pressed on a button of the card is no step by keyboard either. "Remove them" has the focus and Shift is
+  // pressed; then a press that comes with no key and no pointer (a screen reader's own) chooses the surface nothing
+  // sticks out of, which disables the button under the focus: the focus goes to the title, and nothing is drawn.
+  await clickAt(onWall);
+  await expect(status(page)).toHaveText(ofA);
+  await clickAt(onTop);
+  await expect(status(page)).toHaveText(none);
+  await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
+  await clickAt(onWall);
+  await expect(status(page)).toHaveText(ofA);
+  await expect(go(page)).toBeEnabled();
+  await go(page).focus();
+  await page.keyboard.press('Shift');
+  await page.keyboard.press('Control+c');
+  await page.evaluate(() => (document.querySelector('[data-testid="g-old-mount-row-picked"]') as HTMLElement).click());
+  await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
+  await oldMountReady(page);
+  await expect(go(page)).toBeDisabled();
+  await expect(title).toBeFocused();
+  await listHidden(page, 'Shift and a shortcut on Remove them');
+
+  // Keys, then a pointer: the picked surface chosen by Enter on its chip, which is drawn for the keyboard; a click on
+  // the part then leaves the focus on the title and nothing drawn.
+  await choose(page, 'picked');
+  await expect(chip(page, 'picked')).toBeFocused();
+  await listDrawn(page, 'Enter on a chip');
+  await clickAt(onWall);
+  await expect(status(page)).toHaveText(ofA);
+  await expect(title).toBeFocused();
+  await listHidden(page, 'a click on the part after keys');
+
+  // By keyboard the surfaces are all there. Surface A again previews again: the red is back, and so is the sentence.
+  // The picked chip stays, and can be chosen again.
+  await choose(page, 'picked');
+  await expect(status(page)).toHaveText(none);
+  await choose(page, 0);
   await expect(status(page)).toHaveText(ofA);
   await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
   await expect(go(page)).toBeEnabled();
   await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'false');
-  await chip(page, 'picked').click();
-  await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
-  await expect(status(page)).toHaveText('Nothing sticks out of this surface.');
-  await expect(card.locator('#g-title')).toHaveText(ASKS_TITLE);
+  await choose(page, 'picked');
+  await expect(status(page)).toHaveText(none);
+  await expect(title).toHaveText(ASKS_TITLE);
   await expect(keep(page)).toBeVisible();
 
   // An orbit is the user's own view: the checked chip pressed again changes only the status line, not the camera.
-  const box = (await canvas.boundingBox())!;
   const from = await canvas.getAttribute('data-camera-from');
-  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.55);
+  await page.mouse.move(view.x + view.width * 0.3, view.y + view.height * 0.55);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.65, { steps: 6 });
+  await page.mouse.move(view.x + view.width * 0.45, view.y + view.height * 0.65, { steps: 6 });
   await page.mouse.up();
   await expect(canvas).not.toHaveAttribute('data-camera-from', from ?? '');
   const orbited = await canvas.getAttribute('data-camera-from');
-  await chip(page, 'picked').click();
-  await oldMountReady(page);
-  await expect(status(page)).toHaveText('Nothing sticks out of this surface.');
+  await choose(page, 'picked');
+  await expect(status(page)).toHaveText(none);
   // Two frames on, the camera is where the drag left it.
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await frames();
   await expect(canvas).toHaveAttribute('data-camera-from', orbited ?? '');
+  // And Surface A again, whose preview takes something off: the view faced that surface already, so it is not framed
+  // again, and the orbit stays.
+  await choose(page, 0);
+  await expect(status(page)).toHaveText(ofA);
+  await frames();
+  await expect(canvas).toHaveAttribute('data-camera-from', orbited ?? '');
+
+  // The way back to the card as it came, whatever was clicked: Back is the file, and "Keep this part" there brings the
+  // card again with the find red.
+  await choose(page, 'picked');
+  await page.getByTestId('g-back').click();
+  await expect(screen(page)).toHaveAttribute('data-screen', 'drop');
+  await page.getByTestId('g-keep').click();
+  await askedCard(page);
+  await expect(title).toHaveText(ASKS_TITLE);
+  await expect(checked(page)).toHaveText('● Surface A');
+  await expect(status(page)).toHaveText(ofA);
+  await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
+  await listHidden(page, 'the card again');
 });
 
-/** The rows five chips take in the card's bar, by the width of the screen, as measured (DESIGN §9.9 states them). */
-const CHIP_ROWS: Record<number, number> = { 390: 2, 360: 3 };
+test('connectors on a raised pad: a click on a connector changes nothing, a click on the pad under them moves the red to the pad', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await dropped(page, { name: 'pad.stl', bytes: binaryStl(await withHooksOnPad()) }, 'seat');
+  await openOldMount(page);
+  const canvas = canvasOf(page);
+  const ofPad = 'This removes 2 pieces that stick out up to 10 mm.';
+  const ofWall = 'This removes 1 piece that sticks out 13 mm.';
+  const frames = (): Promise<unknown> => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // Two surfaces: the pad's top, with the two connectors on it, and the wall under the pad.
+  await expect(list(page).getByRole('radio')).toHaveCount(2);
+  // The pad's top chosen: the red is the two connectors. Where they are drawn is read here, for the clicks below.
+  await choose(page, 0);
+  await expect(status(page)).toHaveText(ofPad);
+  await frames();
+  const hooks = await redSpan(page);
+  const onPad = await canvas.getAttribute('data-camera-from');
+  const hooksRed = await canvas.getAttribute('data-removal-triangles');
+  // The wall under the pad chosen: the pad and the connectors are red, one piece. Both surfaces face the same way, so
+  // the view stands as it did.
+  await choose(page, 1);
+  await expect(status(page)).toHaveText(ofWall);
+  await frames();
+  await expect(canvas).toHaveAttribute('data-camera-from', onPad ?? '');
+  const all = await redSpan(page);
+  expect(all.count).toBeGreaterThan(hooks.count);
+  const before = await shown(page);
+  expect(before).toMatchObject({ status: ofWall, checked: 'g-old-mount-row-1' });
 
-test('on a phone the red is in sight when the card comes: one chip, four chips, five chips, the part between the heading and the bar @phone', async ({ page }, info) => {
+  // A click on a connector, which is red: nothing changes.
+  const seen = await worker.seen();
+  await page.mouse.click(...hooks.at);
+  await expect.poll(worker.seen, { message: 'the ray of the click on a connector has answered' }).toBeGreaterThan(seen);
+  await workerIdle(page);
+  await frames();
+  expect(await shown(page)).toEqual(before);
+
+  // A click on the pad's top, between the two connectors: red too, and another surface with something standing on it.
+  // It is chosen: the red is the connectors alone, and the view faces the pad.
+  await page.mouse.click(Math.round((hooks.left + hooks.right) / 2), Math.round((hooks.top + hooks.bottom) / 2));
+  await expect(chip(page, 0)).toHaveAttribute('aria-checked', 'true');
+  await oldMountReady(page);
+  await expect(status(page)).toHaveText(ofPad);
+  await expect(canvas).toHaveAttribute('data-removal-triangles', hooksRed ?? '');
+  await expect(marking(page)).toHaveAttribute('data-marks', String(Number(before.marks) + 1));
+  await frames();
+  await expect(canvas).toHaveAttribute('data-camera-from', onPad ?? '');
+  const after = await redSpan(page);
+  expect(Math.abs(after.count - hooks.count)).toBeLessThanOrEqual(hooks.count * 0.05);
+  await listHidden(page, 'after the click on the pad');
+});
+
+test('the surfaces drawn for the keyboard, and a mouse press on Keep them: the button is where the press lands', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await dropped(page, { name: 'pegs.stl', bytes: binaryStl(await withThirdPartyPegs()) }, 'asked');
+  await expect(list(page).getByRole('radio')).toHaveCount(4);
+  await listHidden(page, 'the card as it comes');
+  const hidden = (await keep(page).boundingBox())!;
+  // The focus on a chip, as Tab leaves it: the four chips are drawn, and the bar is taller for them.
+  await chip(page, 2).focus();
+  await listDrawn(page, 'the focus on a chip');
+  const drawn = (await keep(page).boundingBox())!;
+  expect(Math.abs(drawn.y - hidden.y), 'Keep them where it was').toBeLessThanOrEqual(0.5);
+  // A press 3 px under the button's top edge. The press takes the focus from the chip, so the chips go out of sight
+  // under it and the bar shrinks; the button has not moved, and the press is its press: the seat card.
+  await page.mouse.click(drawn.x + drawn.width / 2, drawn.y + 3);
+  await seated(page);
+  await expect(screen(page)).toHaveAttribute('data-screen', 'seat');
+  await expect(marking(page)).toHaveCount(0);
+});
+
+/** The card's bar on a phone with the surfaces out of sight, as measured (DESIGN §9.9 states it): the status line's row and the buttons' row. */
+const PHONE_BAR = 88.5;
+/** The same bar when the status line's sentence takes two lines. */
+const PHONE_BAR_TWO = 108;
+
+test('on a phone the red is in sight when the card comes and no list takes its room: one surface, four, five, the part between the heading and the bar @phone', async ({ page }, info) => {
   test.setTimeout(180_000);
   // The desktop project runs it at the phone's sizes with a mouse: it has no touch to tap with.
   const touch = info.project.name === 'phone';
@@ -398,6 +682,7 @@ test('on a phone the red is in sight when the card comes: one chip, four chips, 
       };
       await expect.poll(async () => (await edge('data-must-see-top')) >= foot - 2, { message: `${at}, ${what}: the part under the heading's foot (${foot}); its top is at ${await edge('data-must-see-top')}`, timeout: 10_000 }).toBe(true);
       await expect.poll(async () => (await edge('data-must-see-bottom')) <= top + 2, { message: `${at}, ${what}: the part above the bar's top (${top}); its bottom is at ${await edge('data-must-see-bottom')}`, timeout: 10_000 }).toBe(true);
+      info.annotations.push({ type: 'the frame', description: `${at}, ${what}: the part framed from ${(await edge('data-must-see-top')).toFixed(1)} to ${(await edge('data-must-see-bottom')).toFixed(1)} between ${foot} and ${top}` });
       // The two hooks are two things: the part's top is above its foot by more than a sliver.
       expect((await edge('data-must-see-bottom')) - (await edge('data-must-see-top')), `${at}, ${what}: the framed part's height`).toBeGreaterThanOrEqual(20);
       // And the red itself, as drawn: its pixels lie between the heading's foot and the bar's top.
@@ -409,53 +694,103 @@ test('on a phone the red is in sight when the card comes: one chip, four chips, 
       // The heading: its Beta mark and the key ("Comes off") share one line.
       const [beta, key] = [await boxOf(card.locator('.g-head .g-beta')), await boxOf(card.locator('.g-head .g-key'))];
       expect(Math.abs(beta.y + beta.height / 2 - (key.y + key.height / 2)), `${at}, ${what}: the Beta mark and the key on one line`).toBeLessThanOrEqual(6);
-      // Each chip and both answers a full tap high; the two answers and Back on the bar's last row, under the chips.
-      for (const target of [...(await chips.all()), keep(page), go(page)]) expect((await boxOf(target)).height, `${at}, ${what}`).toBeGreaterThanOrEqual(44);
-      const [k, g, last] = [await boxOf(keep(page)), await boxOf(go(page)), await boxOf(chips.last())];
+      // The surfaces are out of sight, however many there are: the bar is the status line's row and the buttons' row.
+      await listHidden(page, `${at}, ${what}`);
+      expect(Math.abs(bar.height - PHONE_BAR), `${at}, ${what}: the bar's height (${bar.height})`).toBeLessThanOrEqual(0.5);
+      // Back and both answers a full tap high, on the bar's last row, "Keep them" to the left.
+      const [b, k, g] = [await boxOf(card.locator('.g-back')), await boxOf(keep(page)), await boxOf(go(page))];
       expect(Math.abs(k.y - g.y), `${at}, ${what}: the two answers on one row`).toBeLessThanOrEqual(1);
       expect(k.x + k.width, `${at}, ${what}: Keep them to the left`).toBeLessThanOrEqual(g.x);
-      expect(k.y, `${at}, ${what}: the answers under the chips`).toBeGreaterThanOrEqual(last.y + last.height);
-      // Back is on the answers' row, and each of the three is one line high.
-      const b = await boxOf(card.locator('.g-back'));
       expect(Math.abs(b.y - k.y), `${at}, ${what}: Back on the answers' row`).toBeLessThanOrEqual(1);
-      for (const [name, it] of [['Back', b], ['Keep them', k], ['Remove them', g]] as const) expect(it.height, `${at}, ${what}: ${name} on one line`).toBeLessThan(50);
+      // Each of the three is one line high.
+      for (const [name, it] of [['Back', b], ['Keep them', k], ['Remove them', g]] as const) {
+        expect(it.height, `${at}, ${what}: ${name} a full tap high`).toBeGreaterThanOrEqual(44);
+        expect(it.height, `${at}, ${what}: ${name} on one line`).toBeLessThan(50);
+      }
+    };
+    /** The bar with the surfaces out of sight is as high as its sentence's lines make it; answers the lines (one or two). */
+    const barBySentence = async (what: string): Promise<number> => {
+      const lines = await status(page).evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+      const height = (await boxOf(card.locator('.g-bar'))).height;
+      info.annotations.push({ type: 'the bar by its sentence', description: `${what}: ${lines} line(s), bar ${height} px` });
+      expect([1, 2], `${what}: the sentence's lines`).toContain(lines);
+      expect(Math.abs(height - (lines === 2 ? PHONE_BAR_TWO : PHONE_BAR)), `${what}: the bar's height (${height}) with its sentence on ${lines} line(s)`).toBeLessThanOrEqual(0.5);
+      return lines;
+    };
+    /** A tap on the red itself changes nothing. */
+    const redStays = async (what: string): Promise<void> => {
+      const before = await shown(page);
+      await pressRed(page, touch);
+      expect(await shown(page), `${at}, ${what}: after a tap on the red`).toEqual(before);
+      await expect(go(page)).toBeEnabled();
+      await listHidden(page, `${at}, ${what}: after a tap on the red`);
     };
 
-    // One chip: a part with old hooks on one wall.
+    // One surface: a part with old hooks on one wall.
     await dropped(page, await hooked(), 'asked');
     await expect(chips).toHaveCount(1);
-    await inSight('one chip');
+    await inSight('one surface');
+    await redStays('one surface');
 
-    // The card comes by itself, after the wait, on the surface skadify found: the pegs' wall, the list's third of four.
+    // The card comes by itself, after the wait, on the surface skadify found: the pegs' wall, the third of its four.
     await dropped(page, pegs, 'asked');
     await expect(card.locator('#g-title')).toHaveText(ASKS_TITLE);
     await expect(chips).toHaveCount(4);
     await expect(chip(page, 2)).toHaveAttribute('aria-checked', 'true');
     await expect(status(page)).toHaveText(ofC);
-    await inSight('four chips');
+    await inSight('four surfaces');
+    await redStays('four surfaces');
 
-    // A fifth chip: from the list's first, a surface tapped on the part; then the pegs' wall again.
-    await tap(chip(page, 0));
-    await expect(chip(page, 0)).toHaveAttribute('aria-checked', 'true');
-    await oldMountReady(page);
+    // A fifth: a surface tapped on the part, the first down the screen's middle that is not red. No chip shows for
+    // it; the red goes, and the view stays.
+    const faced = await canvas.getAttribute('data-camera-from');
     const [x, y] = await markOnPart(page, touch);
     await expect(chips).toHaveCount(5);
     await expect(chip(page, 'picked')).toHaveAttribute('aria-checked', 'true');
+    await expect(canvas).toHaveAttribute('data-removal-triangles', '0');
+    await expect(canvas).toHaveAttribute('data-camera-from', faced ?? '');
+    await listHidden(page, `${at}: after a tap on the part`);
     // The tapped point lay in the free band.
     const [head, bar] = [await boxOf(card.locator('.g-head')), await boxOf(card.locator('.g-bar'))];
+    // The bar is still the two rows, by the lines its sentence takes: one here.
+    expect(await barBySentence(`${at}: after a tap on the part`), `${at}: the lines of the sentence after a tap on the part`).toBe(1);
     expect(x).toBeGreaterThan(0);
     expect(y).toBeGreaterThan(head.y + head.height);
     expect(y).toBeLessThan(bar.y);
-    await tap(chip(page, 2));
-    await expect(chip(page, 2)).toHaveAttribute('aria-checked', 'true');
+
+    // A surface whose cut is refused, chosen with no key and no pointer (a screen reader's own press on its chip): the
+    // refusal takes two lines at these widths, the bar is a line higher for it, and still no chip shows.
+    await page.evaluate(() => (document.querySelector('[data-testid="g-old-mount-row-0"]') as HTMLElement).click());
+    await expect(chip(page, 0)).toHaveAttribute('aria-checked', 'true');
+    await oldMountReady(page);
+    await expect(status(page)).toHaveText('Cutting here would go through the part itself. Pick the flat surface the connectors stand on.');
+    await expect(canvas).toHaveAttribute('data-camera-from', faced ?? '');
+    await listHidden(page, `${at}: a refused surface`);
+    expect(await barBySentence(`${at}: a refused surface`), `${at}: the lines of the refusal`).toBe(2);
+
+    // The pegs' wall again, as a keyboard chooses it: the focus on its chip, and Enter. With the focus in the group the
+    // five chips are drawn: each a full tap high and on screen, the status line a line of its own above them, Back and
+    // the answers under them, the bar's foot on screen, and the page does not scroll.
+    await choose(page, 2);
     await expect(status(page)).toHaveText(ofC);
-    // The five chips' rows, counted as their distinct tops: two at 390 wide, three at 360.
-    const tops = new Set<number>();
-    for (const target of await chips.all()) tops.add(Math.round((await boxOf(target)).y));
-    expect(tops.size, `${at}: the chips' rows`).toBe(CHIP_ROWS[size.width]);
-    // The status line is a line of its own above the chips.
-    expect((await boxOf(status(page))).y + (await boxOf(status(page))).height, `${at}: the status line above the chips`).toBeLessThanOrEqual((await boxOf(chips.first())).y + 0.5);
-    await inSight('five chips');
+    await listDrawn(page, `${at}: five chips, the focus in the group`);
+    const drawn = await boxOf(card.locator('.g-bar'));
+    expect(drawn.height, `${at}: the bar with five chips drawn`).toBeGreaterThan(PHONE_BAR + 44);
+    expect(drawn.y + drawn.height, `${at}: the bar's foot, five chips drawn`).toBeLessThanOrEqual(size.height);
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]), `${at}: five chips drawn`).toEqual([size.width, size.height]);
+    const [line, first] = [await boxOf(status(page)), await boxOf(chips.first())];
+    expect(line.y + line.height, `${at}: the status line above the chips`).toBeLessThanOrEqual(first.y + 0.5);
+    let foot = 0;
+    for (const target of await chips.all()) foot = Math.max(foot, (await boxOf(target)).y + (await boxOf(target)).height);
+    for (const [name, target] of [['Back', card.locator('.g-back')], ['Keep them', keep(page)], ['Remove them', go(page)]] as const) {
+      const box = await boxOf(target);
+      expect(box.y, `${at}: ${name} under the chips`).toBeGreaterThanOrEqual(foot);
+      expect(box.height, `${at}: ${name} a full tap high, the chips drawn`).toBeGreaterThanOrEqual(44);
+    }
+    // Tab on, to "Keep them": the chips are out of sight again, and the card is as it came.
+    await page.keyboard.press('Tab');
+    await expect(keep(page)).toBeFocused();
+    await inSight('five surfaces');
     // It still asks: the same card all along.
     await expect(card.locator('#g-title')).toHaveText(ASKS_TITLE);
 
@@ -511,7 +846,7 @@ test('a double click on Remove them removes them once and stops nothing', async 
   // second press, 400 ms after the first, finds no "Remove them" under it and cuts nothing: one cut, the seat card,
   // and the button's card still offers the three pieces that are left.
   await dropped(page, await lip(), 'asked');
-  await chip(page, 0).click();
+  await choose(page, 0);
   await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 2.6 mm.');
   await expect(go(page)).toBeEnabled();
   const second = (await go(page).boundingBox())!;
@@ -704,7 +1039,7 @@ test('a part with old hooks: one card after the wait, the old connectors already
   expect(await scans(page)).toBe(1);
 
   // The two answers, side by side in the bar's right-hand slot: "Keep them" to the left of "Remove them", on one row,
-  // and not among the chips.
+  // and not among the surfaces, which are out of sight.
   await expect(keep(page)).toHaveText('Keep them');
   await expect(keep(page)).toBeEnabled();
   await expect(go(page)).toHaveText('Remove them');
@@ -712,10 +1047,10 @@ test('a part with old hooks: one card after the wait, the old connectors already
   expect(await card.locator('.g-bar-right > .g-pair > *').evaluateAll((all) => all.map((el) => el.getAttribute('data-testid')))).toEqual(['g-found-keep', 'g-old-mount-go']);
   await expect(page.getByTestId('g-old-mount-list').getByTestId('g-found-keep')).toHaveCount(0);
   await expect(card.locator('.g-bar-mid').getByTestId('g-found-keep')).toHaveCount(0);
-  const [k, g, list] = [(await keep(page).boundingBox())!, (await go(page).boundingBox())!, (await page.getByTestId('g-old-mount-list').boundingBox())!];
+  const [k, g] = [(await keep(page).boundingBox())!, (await go(page).boundingBox())!];
   expect(Math.abs(k.y - g.y), 'the two answers on one row').toBeLessThanOrEqual(1);
   expect(k.x + k.width, 'Keep them to the left of Remove them').toBeLessThanOrEqual(g.x);
-  expect(k.x, 'Keep them to the right of the list').toBeGreaterThanOrEqual(list.x + list.width);
+  await listHidden(page, 'the card that asks');
   await expect(page.getByTestId('g-back')).toBeVisible();
 
   // "Remove them": the cleaned part is scanned in its turn, and its card is the seat card, on the side the connectors
@@ -1089,14 +1424,13 @@ test('Keep them: the seat card at once; its button opens the card without the qu
   expect(k.x + k.width, 'Keep them to the left').toBeLessThanOrEqual(g.x);
   expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([size.width, size.height]);
   if (phone) {
-    // Back, "Keep them" and "Remove them" on one row, the bar's last: each a full tap high, on one line, under the
-    // chips, with nothing of the bar below them but its foot, which is the screen's.
-    const chips = await boxOf(page.getByTestId('g-old-mount-list'));
+    // Back, "Keep them" and "Remove them" on one row, the bar's last: each a full tap high, on one line, with nothing
+    // of the bar below them but its foot, which is the screen's. The surfaces are out of sight.
+    await listHidden(page, 'the card that asks, on a phone');
     for (const [name, box] of [['Back', b], ['Keep them', k], ['Remove them', g]] as const) {
       expect(box.height, name).toBeGreaterThanOrEqual(44);
       expect(box.height, `${name}: on one line`).toBeLessThan(50);
       expect(Math.abs(box.y - k.y), `${name}: the row`).toBeLessThanOrEqual(3);
-      expect(box.y, `${name}: under the chips`).toBeGreaterThanOrEqual(chips.y + chips.height);
     }
     expect(b.x + b.width, 'Back to the left of Keep them').toBeLessThanOrEqual(k.x);
     expect(Math.abs(bar.y + bar.height - size.height), 'the bar’s foot is the screen’s').toBeLessThanOrEqual(1);
@@ -1251,7 +1585,8 @@ test('removed, and connectors are left: the seat card follows with the removed l
   // The found surface is the back wall, the list's second; the lip is its first.
   await expect(checked(page)).toHaveText('● Surface B');
   await expect(status(page)).toHaveText('This removes 3 pieces that stick out up to 10.6 mm.');
-  await tap(chip(page, 0));
+  // The lip chosen, as a keyboard chooses it: the state this journey starts from, not its subject.
+  await choose(page, 0);
   await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 2.6 mm.');
   await expect(go(page)).toBeEnabled();
   const before = (await seen()).length;
@@ -1386,21 +1721,23 @@ test('the card that asks by keyboard alone', async ({ page }) => {
   };
   await dropped(page, await lip(), 'asked');
   const card = marking(page);
-  // The card took the focus when it came, on its title; the red is on the back wall, the list's second.
+  // The card took the focus when it came, on its title; the red is on the back wall, the second of its surfaces,
+  // which are out of sight.
   await expect(card.locator('#g-title')).toBeFocused();
   await expect(checked(page)).toHaveText('● Surface B');
-  // Tab reaches the chips at the checked one; the arrows move among them, and Space moves the red.
+  await listHidden(page, 'the card as it comes');
+  // Tab reaches the surfaces at the checked one, and they are drawn; an arrow moves among them and moves the red.
   await tabTo('g-old-mount-row-1');
+  await listDrawn(page, 'Tab to the checked surface');
   await page.keyboard.press('ArrowLeft');
   await expect(chip(page, 0)).toBeFocused();
-  await expect(checked(page)).toHaveText('● Surface B');
-  await page.keyboard.press('Space');
   await expect(checked(page)).toHaveText('● Surface A');
   await expect(status(page)).toHaveText('This removes 2 pieces that stick out up to 2.6 mm.');
   await expect(canvasOf(page)).not.toHaveAttribute('data-removal-triangles', '0');
-  // Then the two answers, in their order: "Keep them", "Remove them".
+  // Then the two answers, in their order: "Keep them", "Remove them". The surfaces go out of sight behind the focus.
   await page.keyboard.press('Tab');
   expect(await focusOf(page)).toBe('g-found-keep');
+  await listHidden(page, 'the focus on Keep them');
   await page.keyboard.press('Tab');
   expect(await focusOf(page)).toBe('g-old-mount-go');
   await page.keyboard.press('Shift+Tab');
@@ -2029,6 +2366,9 @@ test('Remove them cancelled inside the cut: the new worker cuts at the found bac
   await oldMountReady(page);
   await expect(marking(page).locator('#g-title')).toHaveText(ASKS_TITLE);
   await expect(chip(page, 'picked')).toHaveText('● The surface skadify found');
+  // Cancel was pressed by a key: the focus it leaves goes to the checked surface, which is drawn for it.
+  await expect(chip(page, 'picked')).toBeFocused();
+  await listDrawn(page, 'after Cancel by Enter');
   await expect(status(page)).toHaveText(OF_PLATE);
   await expect(canvas).toHaveAttribute('data-removal-triangles', '420');
   await expect(go(page)).toBeEnabled();

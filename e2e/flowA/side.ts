@@ -84,22 +84,25 @@ export async function pass(a: FlowA): Promise<void> {
       await expect(page.getByTestId('g-found-keep')).toHaveCount(0);
       await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText(ofB);
-      // Surface A and back to B by the arrow keys and Space.
+      // Surface A and back to B by the arrow keys, which select the surface they land on; Space selects it again.
       await surfaceB.focus();
       await page.keyboard.press('ArrowLeft');
       await expect(surfaceA).toBeFocused();
-      await page.keyboard.press('Space');
       await expect(surfaceA).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText('This removes 2 pieces that stick out up to 2.6 mm.');
       await page.keyboard.press('ArrowRight');
       await expect(surfaceB).toBeFocused();
+      await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
+      await expect(status).toHaveText(ofB);
       await page.keyboard.press('Space');
       await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText(ofB);
-      // A click on the part marks the surface under it; then Surface B again.
+      // A click on the part marks the surface under it; then Surface B again, by its chip and Enter.
       await markOnPart(page);
       await expect(surfaceB).toHaveAttribute('aria-checked', 'false');
-      await surfaceB.click();
+      await surfaceB.focus();
+      await page.keyboard.press('Enter');
+      await expect(surfaceB).toHaveAttribute('aria-checked', 'true');
       await expect(status).toHaveText(ofB);
       await expect(canvas).not.toHaveAttribute('data-removal-triangles', '0');
       // Remove them: the part is replaced and analysed again, and the seat card says what skadify did.
@@ -114,7 +117,8 @@ export async function pass(a: FlowA): Promise<void> {
       await seated(page);
       // The card and "Remove them" again, then the seat card's Looks good!: Use asks again for the new part.
       await openOldMount(page);
-      await surfaceB.click();
+      await surfaceB.focus();
+      await page.keyboard.press('Enter');
       await oldMountReady(page);
       await expect(status).toHaveText(ofB);
       await page.getByTestId('g-old-mount-go').click();

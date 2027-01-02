@@ -29,6 +29,7 @@ import {
   slab,
   solidOf,
   translated,
+  withHooksOnPad,
   withOldHooks,
   withOldHooksLip,
   withOldHooksRough,
@@ -463,6 +464,29 @@ describe('build/removeMount: cutAt (§8.3)', () => {
     expect([Math.min(...xs), Math.max(...xs)]).toEqual([-50, 50]);
     expect(Math.abs((await volumeOf(result.mesh)) - SLAB_VOLUME)).toBeLessThan(0.001 * SLAB_VOLUME);
     expect(result.depth).toBeCloseTo(10.6, 5);
+  });
+
+  it('connectors on a raised pad: the wall and the pad’s top are both listed, the cut at the wall takes the pad with them, the cut at the pad’s top the connectors alone', async () => {
+    const model = await stlModel(withHooksOnPad());
+    expect(await solidOf(model.mesh)).toMatchObject({ status: 'NoError', components: 1 });
+    expect(boundsOf(model.mesh)).toEqual({ min: [-50, -23, -30], max: [50, 10, 30] });
+    const listed = await surfaces(model.mesh, all(model.mesh), NO_PACE);
+    // The pad's top first (less of the part lies beyond it), then the wall under it.
+    expect(listed.map((row) => [row.plane.n, Math.round(row.plane.d * 1000) / 1000, Math.round(row.area * 10) / 10, Math.round(row.depth * 1000) / 1000])).toEqual([
+      [[0, -1, 0], 13, 1089.6, 10],
+      [[0, -1, 0], 10, 4800, 13],
+    ]);
+    // The wall under the pad: accepted, one piece (the pad with both pegs), and the plain slab is left.
+    const atWall = done(await cut(model, BACK));
+    expect(atWall.pieces).toBe(1);
+    expect((await solidOf(atWall.removed)).volume).toBeCloseTo(40 * 30 * 3 + 2 * 4.6 * 12 * 10, 1);
+    expect(Math.abs((await volumeOf(atWall.mesh)) - SLAB_VOLUME)).toBeLessThan(0.001 * SLAB_VOLUME);
+    // The pad's top: the two pegs come off and the pad stays.
+    const atPad = done(await cut(model, { n: [0, -1, 0], d: 13 }));
+    expect(atPad.pieces).toBe(2);
+    expect((await solidOf(atPad.removed)).volume).toBeCloseTo(2 * 4.6 * 12 * 10, 1);
+    // A point on the pad's top stands more than the cut's margin past the wall: it is inside what the wall's cut shows.
+    expect(13 - BACK.d).toBeGreaterThan(BEHIND_DIST);
   });
 
   it('10. bodies that are not cut are not touched', async () => {

@@ -18,6 +18,7 @@ import { CHECKING_AFTER_MS, foundMountOf, foundState, leadOf } from '../../src/a
 import { asksFirst, guidedScreen, setGuidedFlags } from '../../src/app/guided';
 import { oldMountOf } from '../../src/app/oldMount';
 import { createStore, initialState, type AppState, type BackState, type RemovalState } from '../../src/app/store';
+import { BEHIND_DIST, WALL_DIST } from '../../src/geom/tolerances';
 import type { BackCandidate, MarkedSurface, ModelData, MountContext, Plane, Vec3 } from '../../src/geom/types';
 import { HARD_CANCEL_MS, RpcClient, type CallOptions, type ReplayCall, type WorkerLike } from '../../src/rpc/client';
 import { AppError, type AppErrorJSON, type ErrorCode, type FoundExisting, type FoundMount, type FoundRecess, type GeomOps, type OpArgs, type OpName, type OpResult, type RemovalBlock, type RemovalPreview, type Req, type Res } from '../../src/rpc/protocol';
@@ -521,6 +522,124 @@ describe('app/oldMount: a click on the part', () => {
     client.last('analyze.surfaceAt').resolve(A);
     await flush();
     expect(removal()).toMatchObject({ selected: 0, plane: A.plane, marks: 2, working: 'preview' });
+  });
+});
+
+describe('app/oldMount: a click on the red', () => {
+  // What is shown to come off stands past the card's plane (A: n·p = 10, outward -y): a point with y below -10.
+  const past = (mm: number): typeof HIT => ({ tri: 7, pointM: [3, -10 - mm, 5], groupId: null });
+  /** A click whose ray answers `hit`: the surface is then asked for, and nothing else has happened yet. */
+  async function pressed({ client, card }: Pick<Opened, 'client' | 'card'>, hit: typeof HIT): Promise<void> {
+    card.markAt(ORIGIN, DIR);
+    await flush();
+    client.last('pick.ray').resolve(hit);
+    await flush();
+  }
+
+  it('the margin is the cut’s own: what stands more than BEHIND_DIST past the plane comes off', () => {
+    expect(BEHIND_DIST).toBe(0.2);
+    expect(BEHIND_DIST).toBeGreaterThan(WALL_DIST);
+  });
+
+  for (const [what, answer] of [
+    ['a spot that is not flat', null],
+    ['a surface the list does not have (a connector’s own face)', { plane: { n: [0, -1, 0], d: 20.6 }, area: 40, depth: 0 }],
+    ['the listed surface already chosen', { plane: { n: [0, -1, 0], d: 10.04 }, area: 6000, depth: 10.6 }],
+  ] as const) {
+    it(`${what}: nothing is written at any moment; the same press behind a chip chosen meanwhile is dropped, and the chip’s preview is sent`, async () => {
+      const s = await opened();
+      const { store, client, card } = s;
+      const before = store.get().removal;
+      const previews = client.count('build.removal');
+      await pressed(s, past(1));
+      // The ray has hit: the surface is asked for, and the card is the same object, not counted and not working.
+      expect(client.last('analyze.surfaceAt').args).toEqual({ tri: 7 });
+      expect(store.get().removal).toBe(before);
+      client.last('analyze.surfaceAt').resolve(answer);
+      await flush();
+      expect(store.get().removal).toBe(before);
+      expect(before).toMatchObject({ selected: 0, plane: A.plane, preview: { pieces: 4 }, marks: 0, working: null, notFlat: false, picked: null });
+      expect(client.count('build.removal')).toBe(previews);
+
+      // The same press behind a ray still out, a chip chosen meanwhile: the click is no longer the latest action and
+      // its ray's answer is dropped; chip B's preview, which waited, is sent.
+      card.markAt(ORIGIN, DIR);
+      await flush();
+      card.select(1);
+      client.last('pick.ray').resolve(past(1));
+      await flush();
+      expect(client.last('build.removal').args).toEqual({ plane: B.plane });
+      client.last('build.removal').resolve(previewOf(B.plane, 2));
+      await flush();
+      expect(s.removal()).toMatchObject({ selected: 1, preview: { pieces: 2 }, working: null, marks: 0 });
+    });
+  }
+
+  it('after a click on the red that changed nothing the card takes the next action as ever', async () => {
+    const s = await opened();
+    const { client, card, removal } = s;
+    await pressed(s, past(1));
+    const untouched = s.store.get().removal;
+    client.last('analyze.surfaceAt').resolve(null);
+    await flush();
+    expect(s.store.get().removal).toBe(untouched);
+    // The card takes the next action as ever: chip C.
+    card.select(2);
+    await flush();
+    expect(client.last('build.removal').args).toEqual({ plane: C.plane });
+    client.last('build.removal').resolve(previewOf(C.plane, 1));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 2, preview: { pieces: 1 }, working: null, marks: 0 });
+  });
+
+  it('another listed surface under the red (a raised pad the connectors stand on): nothing until its surface is known, then it is chosen, counted and previewed', async () => {
+    const s = await opened();
+    const { store, client, removal } = s;
+    const before = store.get().removal;
+    const previews = client.count('build.removal');
+    await pressed(s, past(8));
+    expect(store.get().removal).toBe(before);
+    expect(client.count('build.removal')).toBe(previews);
+    // The pad's top, on Surface B's plane by the list's own rule for repeats.
+    client.last('analyze.surfaceAt').resolve({ plane: { n: [0, -1, 0], d: 18.03 }, area: 900, depth: 2.6 });
+    await flush();
+    expect(removal()).toMatchObject({ selected: 1, plane: B.plane, picked: null, preview: null, notFlat: false, failed: null, working: 'preview', marks: 1 });
+    expect(client.count('build.removal')).toBe(previews + 1);
+    expect(client.last('build.removal').args).toEqual({ plane: B.plane });
+    client.last('build.removal').resolve(previewOf(B.plane, 2));
+    await flush();
+    expect(removal()).toMatchObject({ selected: 1, preview: { pieces: 2 }, working: null, marks: 1 });
+  });
+
+  it('not on the red: a hit within the cut’s margin of the plane, and any hit while nothing is shown to come off, is counted and works before its surface is known', async () => {
+    // Half the margin past the plane: the wall itself, or something too low to come off.
+    const near = await opened();
+    await pressed(near, past(BEHIND_DIST / 2));
+    expect(near.removal()).toMatchObject({ marks: 1, working: 'preview', selected: 0 });
+    near.client.last('analyze.surfaceAt').resolve(null);
+    await flush();
+    expect(near.removal()).toMatchObject({ selected: null, plane: null, notFlat: true, marks: 1, working: null });
+
+    // Just past the margin it is the red.
+    const just = await opened();
+    const same = just.store.get().removal;
+    await pressed(just, past(BEHIND_DIST * 1.5));
+    expect(just.store.get().removal).toBe(same);
+
+    // A refused preview shows no red: the same point 1 mm past the plane is a click as any other.
+    const refused = await opened(undefined, previewOf(A.plane, 0, 'too-much'));
+    await pressed(refused, past(1));
+    expect(refused.removal()).toMatchObject({ marks: 1, working: 'preview' });
+    refused.client.last('analyze.surfaceAt').resolve({ plane: { n: [0, -1, 0], d: 20.6 }, area: 40, depth: 0 });
+    await flush();
+    expect(refused.removal()).toMatchObject({ selected: 'picked', plane: { d: 20.6 }, marks: 1, working: 'preview' });
+
+    // No preview at all (the selection cleared by a spot that was not flat): the same.
+    const none = await opened();
+    await marked(none, null);
+    expect(none.removal()).toMatchObject({ preview: null, plane: null, marks: 1 });
+    await pressed(none, past(1));
+    expect(none.removal()).toMatchObject({ marks: 2, working: 'preview' });
   });
 });
 
@@ -1178,7 +1297,7 @@ describe('ui/steps/OldMount: the wait for the scan, and the card that asks (§8.
     expect(html).not.toMatch(/data-found|g-found-card|g-found-go|g-found-show/);
     expect(/<h2[^>]*id="g-title"[^>]*>([^<]*)<\/h2>/.exec(html)?.[1]).toBe('Remove the old connectors first?');
     expect(/<p class="g-help">([^<]*)<\/p>/.exec(html)?.[1]).toBe(`The side that goes on the board is easier to find without them. ${oldMountHelp('Click')}`);
-    expect(/<p class="g-help">([^<]*)<\/p>/.exec(html)?.[1]).toBe('The side that goes on the board is easier to find without them. Click the flat surface they stand on, or pick one from the list.');
+    expect(/<p class="g-help">([^<]*)<\/p>/.exec(html)?.[1]).toBe('The side that goes on the board is easier to find without them. Click the flat surface they stand on.');
     // The Beta mark, once: in the heading's part that minimizing folds away, after the help.
     expect(BOARD_BETA).toBe('Beta');
     expect(html.match(/<span class="g-beta">Beta<\/span>/g)).toHaveLength(1);
@@ -2197,8 +2316,10 @@ describe('app/oldMount: the card’s words', () => {
   const text = (over: Partial<RemovalState>, verb: 'Click' | 'Tap' = 'Click'): string => statusText(state(over), verb);
 
   it('says each state to the letter (§8.2)', () => {
-    expect(oldMountHelp('Click')).toBe('Click the flat surface they stand on, or pick one from the list.');
-    expect(oldMountHelp('Tap')).toBe('Tap the flat surface they stand on, or pick one from the list.');
+    expect(oldMountHelp('Click')).toBe('Click the flat surface they stand on.');
+    expect(oldMountHelp('Tap')).toBe('Tap the flat surface they stand on.');
+    // The help names no list: the red on the part says which surface is chosen (owner, 2027-01-01).
+    for (const verb of ['Click', 'Tap'] as const) expect(oldMountHelp(verb)).not.toMatch(/list/);
     expect(text({ surfaces: null, selected: null, plane: null, working: 'list' })).toBe('Looking for surfaces…');
     expect(text({ working: 'preview' })).toBe('Working out what comes off…');
     expect(text({ preview: previewOf(A.plane), working: 'remove' })).toBe('Removing…');

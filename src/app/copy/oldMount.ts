@@ -10,13 +10,15 @@ import type { PointerVerb } from './pointer';
 export { FOUND_KEEP, OLD_MOUNT_GO, OLD_MOUNT_LINK } from './oldMountNames';
 
 export const OLD_MOUNT_TITLE = 'Which surface has the old connectors?';
-export const oldMountHelp = (verb: PointerVerb): string => `${verb} the flat surface they stand on, or pick one from the list.`;
+export const oldMountHelp = (verb: PointerVerb): string => `${verb} the flat surface they stand on.`;
 export const OLD_MOUNT_KEY = 'Comes off';
+/** The name of the keyboard's group of surfaces: heard, and seen by nobody (the chips are drawn only while focused). */
 export const OLD_MOUNT_LIST = 'Surfaces with something sticking out';
-/** The chips of the listed surfaces: "Surface A" to "Surface D". */
+/** The chips of the listed surfaces in the keyboard's group: "Surface A" to "Surface D". */
 export const surfaceName = (index: number): string => `Surface ${'ABCD'[index] ?? index + 1}`;
+/** The keyboard's group again: the extra chip of a surface clicked on the part that the list does not have. */
 export const OLD_MOUNT_PICKED = 'The surface you picked';
-/** The extra chip when the card opens on a surface skadify found that the list does not have. */
+/** The extra chip, in the keyboard's group, when the card opens on a surface skadify found that the list does not have. */
 export const OLD_MOUNT_FOUND = 'The surface skadify found';
 
 const millimetres = new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false });
