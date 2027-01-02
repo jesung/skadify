@@ -20,6 +20,10 @@ export interface ParseResult {
   nanDropped: number;
   /** What the reader left out or cut in a way that may be wrong, at most one of a kind. STL and 3MF return none. */
   notes?: ImportNote[];
+  /** PLY: an element that was not read has rows and may hold faces. Read only of a file that gave no triangle. */
+  unread?: boolean;
+  /** 3MF, of a file that gave no triangle: an object with triangles is placed by no build item. */
+  unplaced?: boolean;
 }
 
 /** `bodyOfTri` is a Uint16Array. */

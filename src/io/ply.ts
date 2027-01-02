@@ -1,5 +1,6 @@
 // PLY, ASCII and binary of either byte order (DESIGN §6.1): the `vertex` element's x, y, z, the
-// `face` element's index list, and the `tristrips` element's, as strips. A face of four or more
+// `face` element's index list, and the `tristrips` element's, as strips. In a file with neither,
+// `triangle`, `faces` and `polygon` are read as `face` is. A face of four or more
 // corners is fanned as it is read and cut once the vertices are known (io/polygon.ts). Every other
 // element and property is skipped by its declared size; what gives no triangle or keeps a fan that
 // may be wrong is returned as notes (io/notes.ts). Positions are the vertices in file order,
@@ -72,6 +73,8 @@ const MAX_POWER = 66;
 /** Over the relative error of such a read: under 2⁻⁵² a digit past the fifteenth and a scaling step, 2⁻⁴⁷ in all. */
 const SLACK = 2 ** -44;
 const INDEX_LISTS: readonly string[] = ['vertex_indices', 'vertex_index'];
+/** Read as `face` is, in a file with no `face` and no `tristrips` element. */
+const FACE_NAMES: readonly string[] = ['triangle', 'faces', 'polygon'];
 /** In a strip's list of a signed type, the index that ends a run. */
 const RESTART = -1;
 
@@ -148,6 +151,8 @@ export async function parsePly(
   // `face` may come before `vertex`: the largest index is checked against the final count.
   let maxIndex = -1;
   let maxIndexAt = 0;
+  const named = !elements.some((e) => e.name === 'face' || e.name === 'tristrips');
+  let unread = false;
 
   for (const element of elements) {
     const { properties, count } = element;
@@ -155,7 +160,10 @@ export async function parsePly(
     const strips = element.name === 'tristrips';
     // Rows with no property hold no data: such an element has no line to speak of.
     if (element.name === 'edge' && count > 0 && properties.length > 0) edges = true;
-    const indexList = element.name === 'face' || strips ? indexListOf(element) : -1;
+    const other = FACE_NAMES.includes(element.name);
+    const indexList = element.name === 'face' || strips ? indexListOf(element) : other && named ? indexListOf(element, false) : -1;
+    // Rows nobody read that may hold faces: one of the names (whatever it holds), or any element with a list.
+    if (indexList === -1 && count > 0 && !xyz && element.name !== 'edge' && (other || properties.some((q) => q.countKind !== -1))) unread = true;
     const rowSize = ascii ? null : fixedRowSize(properties);
 
     if (rowSize !== null) {
@@ -298,7 +306,7 @@ export async function parsePly(
   if (short > 0) notes.push({ kind: 'short-faces', count: short });
   if (fans > 0) notes.push({ kind: 'fans', count: fans });
   if (edges) notes.push({ kind: 'lines', lines: true, points: false });
-  return { mesh: { positions, indices: kept }, bodies: [body], declaredUnit: null, scaleToMm: 1, nanDropped: triangles - body.triCount, notes };
+  return { mesh: { positions, indices: kept }, bodies: [body], declaredUnit: null, scaleToMm: 1, nanDropped: triangles - body.triCount, notes, unread };
 }
 
 /**
@@ -388,11 +396,12 @@ function coordinatesOf(element: Element): number[] {
   });
 }
 
-/** The property of `face` or `tristrips` that lists its vertices: a list of integers. */
-function indexListOf(element: Element): number {
+/** The property of `face` or `tristrips` that lists its vertices: a list of integers. Without `must`, -1 where there is none. */
+function indexListOf(element: Element, must = true): number {
   const p = element.properties.findIndex((property) => INDEX_LISTS.includes(property.name) && property.countKind !== -1);
-  if (p === -1 || (element.properties[p]?.kind ?? FLOAT32) >= FLOAT32) throw parseFailed({ line: element.line });
-  return p;
+  if (p !== -1 && (element.properties[p]?.kind ?? FLOAT32) < FLOAT32) return p;
+  if (must) throw parseFailed({ line: element.line });
+  return -1;
 }
 
 /** The size of a binary row with no list; null when it has one. */

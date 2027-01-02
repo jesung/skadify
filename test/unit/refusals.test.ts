@@ -240,12 +240,6 @@ const rows: Row[] = [
     ...damaged,
     now: Q1(`“${FANCY}”`),
   },
-  {
-    label: 'G12 a sparse index accessor',
-    bytes: glbOf(mesh, { accessors: [POSITIONS, { ...corners(36), sparse: { count: 1, indices: { bufferView: 1, componentType: UINT }, values: { bufferView: 1 } } }] }),
-    name: 's.glb',
-    ...damaged,
-  },
   { label: 'G13 a JSON chunk over 64 MB', bytes: jsonChunkOf(64_000_004), name: 'j.glb', ...large, detail: { jsonBytes: 64_000_004, limit: 64_000_000 }, now: T3('64.1') },
   { label: 'G14 a GLB over the triangle limit', bytes: glbOf(mesh), name: 's.glb', limits: { ...LIMITS, maxTriangles: 11 }, ...large, detail: { limit: 11 }, now: T1('11') },
   {
@@ -373,12 +367,78 @@ describe('io/refusals', () => {
       expect(await said(enc(strips), 's.ply')).toEqual(E1);
     });
 
-    // Stated of the words (DESIGN §13, L6b2b): the reader knows only the elements and primitives it reads.
-    it('calls a PLY a point cloud when its faces are in an element the reader does not read', async () => {
+    // Where the file was called a point cloud (DESIGN §13, L6b2b): in a file with no `face` and no `tristrips` the three names are read.
+    it('opens a PLY whose faces are in an element named triangle, faces or polygon', async () => {
       for (const element of ['triangle', 'faces', 'polygon']) {
         const elsewhere = `${PLY_HEAD}element ${element} 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n`;
-        expect(await said(enc(elsewhere), 't.ply')).toEqual(E1);
+        const model = await loadModel(enc(elsewhere), 't.ply', tick);
+        expect([...model.mesh.indices]).toEqual([0, 1, 2]);
+        expect(model.notes).toEqual([]);
+        // Beside an `edge` element the file was told "only lines": it opens, and the lines are said.
+        const lines = `${PLY_HEAD}element edge 1\nproperty int vertex1\nproperty int vertex2\nelement ${element} 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n0 1\n3 0 1 2\n`;
+        const withLines = await loadModel(enc(lines), 't.ply', tick);
+        expect([...withLines.mesh.indices]).toEqual([0, 1, 2]);
+        expect(withLines.notes).toEqual(['This file also has lines, which have no surface. They were left out.']);
       }
+    });
+
+    describe('a PLY with rows the reader did not read', () => {
+      const P4 = '0 0 0\n1 0 0\n1 1 0\n0 1 0\n';
+      const LIST = 'property list uchar int vertex_indices\n';
+      const el = (name: string, n: number, props = LIST): string => `element ${name} ${n}\n${props}`;
+      const file = (head: string, rows: string, points = P4): Uint8Array => enc(`${PLY_HEAD.replace('vertex 3', 'vertex 4')}${head}end_header\n${points}${rows}`);
+      const EDGE = 'element edge 1\nproperty int vertex1\nproperty int vertex2\n';
+
+      it.each([
+        ['an element named triangles, with a list', el('triangles', 1), '3 0 1 2\n'],
+        ['a tet with a list', el('tet', 1), '4 0 1 2 3\n'],
+        ['a range_grid with a list', el('range_grid', 1), '1 0\n'],
+        ['a material with a list (a true point cloud)', el('material', 1, 'property list uchar uchar name\n'), '2 65 66\n'],
+        ['a triangle of scalars', el('triangle', 1, 'property int v1\nproperty int v2\nproperty int v3\n'), '0 1 2\n'],
+        ['a triangle with a list of floats', el('triangle', 1, 'property list uchar float vertex_indices\n'), '3 0 1 2\n'],
+        ['a polygon with a list named vertices', el('polygon', 1, 'property list uchar int vertices\n'), '3 0 1 2\n'],
+        ['a face of 0 rows beside a polygon', el('face', 0) + el('polygon', 1), '3 0 1 2\n'],
+        ['tristrips of 0 rows beside a polygon', el('tristrips', 0) + el('polygon', 1), '3 0 2 3\n'],
+      ])('is not called a point cloud, and gets the plain words: %s', async (_, head, rows) => {
+        const error = await refusal(file(head, rows), 'u.ply');
+        expect(error.code).toBe('empty-model');
+        expect(error.detail ?? {}).toEqual({});
+        expect(error.message).toBe('The file contains no triangles.');
+        expect(shown(error)).toEqual(EM);
+      });
+
+      it.each([
+        ['vertices alone', '', ''],
+        ['a camera of scalars', 'element camera 1\nproperty float view_px\n', '1\n'],
+        ['a tet of 0 rows', el('tet', 0), ''],
+        ['a polygon of 0 rows', el('polygon', 0), ''],
+      ])('is still called a point cloud: %s', async (_, head, rows) => {
+        expect(await said(file(head, rows), 'u.ply')).toEqual(E1);
+      });
+
+      it('counts one of the names whatever it holds, also rows with no property, where another name does not', async () => {
+        const error = await refusal(file('element triangle 5\n', ''), 'u.ply');
+        expect([error.code, error.detail ?? {}]).toEqual(['empty-model', {}]);
+        expect(shown(error)).toEqual(EM);
+        expect(await said(file('element blob 5\n', ''), 'u.ply')).toEqual(E1);
+      });
+
+      it('keeps every other sentence beside such rows: lines, a bad corner, a short face', async () => {
+        expect(await said(file(EDGE + el('tet', 1), '0 1\n4 0 1 2 3\n'), 'u.ply')).toEqual(E2('lines'));
+        expect(await said(file(el('face', 1) + el('tet', 1), '3 0 1 2\n4 0 1 2 3\n', `nan 0 0\n${P4.slice(6)}`), 'u.ply')).toEqual(E4);
+        expect(await said(file(el('face', 1) + el('tet', 1), '2 0 1\n4 0 1 2 3\n'), 'u.ply')).toEqual(E3);
+      });
+
+      it('refuses a file with one of the names read for what that element holds', async () => {
+        for (const name of ['triangle', 'faces', 'polygon']) {
+          // A row of two corners only; a triangle at a bad corner; an index over the vertex count.
+          expect(await said(file(el(name, 1), '2 0 1\n'), 'u.ply')).toEqual(E3);
+          expect(await said(file(el(name, 1), '3 0 1 2\n', `nan 0 0\n${P4.slice(6)}`), 'u.ply')).toEqual(E4);
+          const error = await refusal(file(el(name, 1), '3 0 1 9\n'), 'u.ply');
+          expect([error.code, error.detail]).toEqual(['parse-failed', { line: 14 }]);
+          expect(shown(error)).toEqual(PF);
+        }
+      });
     });
 
     it('calls a GLB a point cloud when its points are beside triangles that give no body', async () => {
@@ -438,31 +498,77 @@ describe('io/refusals', () => {
       expect((await loadModel(file([1]), 'n.glb', tick)).mesh.indices.length / 3).toBe(1);
     });
 
-    it('says a corner with no valid position of a 3MF whose sound object is placed by no build item', async () => {
+    describe('a 3MF whose placed triangles all have a bad corner', () => {
       const object = (id: number, vertices: string[], triangles: string[]): string =>
         `<object id="${id}" type="model"><mesh><vertices>${vertices.map((v) => `<vertex ${v}/>`).join('')}</vertices>` +
         `<triangles>${triangles.map((t) => `<triangle ${t}/>`).join('')}</triangles></mesh></object>`;
-      const bad = object(1, ['x="nan" y="0" z="0"', 'x="10" y="0" z="0"', 'x="0" y="10" z="0"'], ['v1="0" v2="1" v3="2"']);
-      const sound = object(
-        2,
-        ['x="0" y="0" z="0"', 'x="10" y="0" z="0"', 'x="0" y="10" z="0"', 'x="0" y="0" z="10"'],
-        ['v1="0" v2="2" v3="1"', 'v1="0" v2="1" v3="3"', 'v1="1" v2="2" v3="3"', 'v1="0" v2="3" v3="2"'],
-      );
-      const placing = (id: number): Uint8Array =>
-        zipSync({
-          ...unzipSync(new Uint8Array(readFileSync(new URL('../fixtures/static/tiny.3mf', import.meta.url)))),
-          '3D/3dmodel.model': strToU8(
-            '<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">' +
-              `<resources>${bad}${sound}</resources><build><item objectid="${id}"/></build></model>`,
-          ),
+      const bad = (id: number): string => object(id, ['x="nan" y="0" z="0"', 'x="10" y="0" z="0"', 'x="0" y="10" z="0"'], ['v1="0" v2="1" v3="2"']);
+      const sound = (id: number): string =>
+        object(
+          id,
+          ['x="0" y="0" z="0"', 'x="10" y="0" z="0"', 'x="0" y="10" z="0"', 'x="0" y="0" z="10"'],
+          ['v1="0" v2="2" v3="1"', 'v1="0" v2="1" v3="3"', 'v1="1" v2="2" v3="3"', 'v1="0" v2="3" v3="2"'],
+        );
+      const group = (id: number, of: string[]): string => `<object id="${id}" type="model"><components>${of.map((o) => `<component ${o}/>`).join('')}</components></object>`;
+      const none = (id: number): string => `<object id="${id}" type="model"><mesh><vertices></vertices><triangles></triangles></mesh></object>`;
+      const CORE = 'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"';
+      const model = (resources: string, items: string): string =>
+        `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" ${CORE} xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">` +
+        `<resources>${resources}</resources><build>${items}</build></model>`;
+      const tiny = unzipSync(new Uint8Array(readFileSync(new URL('../fixtures/static/tiny.3mf', import.meta.url))));
+      const file = (resources: string, item: number): Uint8Array => zipSync({ ...tiny, '3D/3dmodel.model': strToU8(model(resources, `<item objectid="${item}"/>`)) });
+      /** The refusal with the words the file had before any cause was said: no `say`, the two plain lines. */
+      const plain = async (bytes: Uint8Array): Promise<void> => {
+        const error = await refusal(bytes, 'a.3mf');
+        expect(error.code).toBe('empty-model');
+        expect(error.detail ?? {}).toEqual({});
+        expect(error.message).toBe('The file contains no triangles.');
+        expect(shown(error)).toEqual(EM);
+      };
+      const badCorner = async (bytes: Uint8Array): Promise<void> => {
+        const error = await refusal(bytes, 'a.3mf');
+        expect(error.code).toBe('empty-model');
+        expect(error.detail).toEqual({ say: E4[1] });
+        expect(shown(error)).toEqual(E4);
+      };
+
+      it('gets the plain words when a sound object is placed by no build item, and opens with that object placed', async () => {
+        await plain(file(bad(1) + sound(2), 1));
+        // The same resources with the other object placed open, with the mesh they had.
+        const opened = await loadModel(file(bad(1) + sound(2), 2), 'a.3mf', tick);
+        expect([...opened.mesh.indices]).toEqual([0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]);
+        expect([...opened.mesh.positions]).toEqual([0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10]);
+        expect(opened.bodies).toMatchObject([{ triStart: 0, triCount: 4 }]);
+        expect(opened.notes).toEqual([]);
+      });
+
+      it('gets the plain words whatever the unplaced object holds: bad corners of its own, or under a group that is not placed', async () => {
+        await plain(file(bad(1) + bad(2), 1));
+        await plain(file(bad(1) + sound(2) + group(3, ['objectid="2"']), 1));
+      });
+
+      it('gets the plain words for an unplaced object in a second part that a placed item names', async () => {
+        // The item places the bad object of the second part; the sound object beside it there is placed by nothing.
+        const bytes = zipSync({
+          ...tiny,
+          '3D/3dmodel.model': strToU8(model('', '<item objectid="1" p:path="/3D/other.model"/>')),
+          '3D/other.model': strToU8(model(bad(1) + sound(2), '')),
         });
-      // The 3MF reader counts over the objects the build places, and returns no word of the others.
-      const error = await refusal(placing(1), 'a.3mf');
-      expect(error.code).toBe('empty-model');
-      expect(error.detail).toEqual({ say: E4[1] });
-      expect(shown(error)).toEqual(E4);
-      // The same resources with the other object placed open.
-      expect((await loadModel(placing(2), 'a.3mf', tick)).mesh.indices.length / 3).toBe(4);
+        await plain(bytes);
+      });
+
+      it('still says a corner with no valid position when no other object holds a triangle', async () => {
+        await badCorner(file(bad(1), 1));
+        await badCorner(file(bad(1) + none(2), 1));
+        // Reached through a group that is placed: the object is placed.
+        await badCorner(file(bad(1) + group(3, ['objectid="1"']), 3));
+      });
+
+      it('opens a group of the bad and the sound object as it did, the bad triangle left out and said', async () => {
+        const opened = await loadModel(file(bad(1) + sound(2) + group(3, ['objectid="1"', 'objectid="2"']), 3), 'a.3mf', tick);
+        expect([...opened.mesh.indices]).toEqual([3, 5, 4, 3, 4, 6, 4, 5, 6, 3, 6, 5]);
+        expect(opened.notes).toEqual(['A triangle with a corner that has no valid position was left out.']);
+      });
     });
 
     it('says lines and points of a GLB with both, and a point cloud of points alone', async () => {

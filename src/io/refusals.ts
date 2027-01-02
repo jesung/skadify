@@ -16,14 +16,18 @@ const WITHOUT_FEATURES = 'Export it again without those features, or as STL or 3
  * The refusal of a file that gave no triangle, when its cause is known: the first that holds of a
  * corner with no valid position, faces too short, lines, points alone, and (GLB) extensions not
  * read. Null when none is known, and for a GLB with objects in a scene that was not read: what the
- * scene read holds is then not what the file holds, and none of these is true of the file.
+ * scene read holds is then not what the file holds, and none of these is true of the file. So too
+ * of a 3MF with triangles in an object no build item places (`unplaced`), whose bad corners are not
+ * the file's; and a PLY with rows that were not read and may hold faces (`unread`) is not called a
+ * point cloud.
  */
-export function noSurface(format: Sniffed, { mesh, nanDropped, notes = [] }: ParseResult): AppError | null {
+export function noSurface(format: Sniffed, { mesh, nanDropped, notes = [], unread: skipped, unplaced }: ParseResult): AppError | null {
   const empty = (message: string, say: string): AppError => new AppError('empty-model', message, { detail: { say } });
   const note = <K extends ImportNote['kind']>(kind: K): Extract<ImportNote, { kind: K }> | undefined =>
     notes.find((n): n is Extract<ImportNote, { kind: K }> => n.kind === kind);
   if (note('scenes')) return null;
   if (nanDropped > 0) {
+    if (unplaced) return null;
     return empty('Every triangle in this file has a corner with no valid position, so none could be read.', 'Export it again from the program that made it.');
   }
   if ((note('short-faces')?.count ?? 0) > 0) {
@@ -39,7 +43,7 @@ export function noSurface(format: Sniffed, { mesh, nanDropped, notes = [] }: Par
       'Export the model as a mesh or a solid, not as a wireframe or a sketch.',
     );
   }
-  if (lines?.points || (format === 'ply' && mesh.positions.length > 0)) {
+  if (lines?.points || (format === 'ply' && mesh.positions.length > 0 && !skipped)) {
     return empty(
       'This file is a point cloud: it has points but no surface.',
       'skadify needs a surface. Turn the points into a mesh in the program that made the file (often called “point cloud to mesh” or surface reconstruction), then export it again.',

@@ -11,6 +11,8 @@
   fit, for instance in an older Chrome on a large machine. Where the browser reports the most it can (24 GB or more),
   or nothing at all (Firefox, Safari), skadify asks instead: it says about how much memory the file may need and that
   the browser may close the tab without a message if the device has less, and opens the file if you choose to.
+- **Your part**: a PLY with no face or tristrips element that keeps its faces under the name triangle, faces or
+  polygon now opens, and so does a GLB whose triangle list is stored sparsely.
 - **Your part**: an OBJ or PLY face with four or more corners and an inward corner (an L, an arrowhead) is now cut
   into triangles that stay inside the face. Before, every such face was cut from its first corner, which could lay a
   triangle across the notch. A face that is cut right from its first corner is read exactly as before. Two corners in

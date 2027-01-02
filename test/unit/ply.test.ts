@@ -774,6 +774,113 @@ end_header
     });
   });
 
+  describe('faces under another name: triangle, faces, polygon', () => {
+    const NAMES = ['triangle', 'faces', 'polygon'];
+    const EACH = NAMES.flatMap((name) => FORMATS.map((format) => [name, format] as const));
+    const list = (name: string, rows: number[][], listName = 'vertex_indices'): PlyElement => ({ name, properties: [{ name: listName, count: 'uchar', item: 'int' }], rows: rows.map((row) => [row]) });
+    /** The result but for `unread`, which is of use only in a file that gave no triangle (io/refusals.ts). */
+    const readOf = async (bytes: Uint8Array): Promise<object> => {
+      const { unread: _, ...rest } = await read(bytes);
+      return rest;
+    };
+    const named = (elements: PlyElement[], name: string): PlyElement[] => elements.map((element) => (element.name === 'face' ? { ...element, name } : element));
+
+    it.each(EACH)('reads the cube of quads as the face cube does, before or after vertex, whatever the list is called: %s, %s', async (name, format) => {
+      const asFace = await readOf(plyFile(format, cubeElements()));
+      for (const options of [{}, { faceFirst: true }, { extras: true, leading: true }, { listName: 'vertex_index', index: 'uint' }]) {
+        const bytes = plyFile(format, named(cubeElements(options), name));
+        await expectCube(bytes);
+        expect(await readOf(bytes)).toEqual(asFace);
+      }
+      expect((await read(plyFile(format, named(cubeElements(), name)))).unread).toBe(false);
+    });
+
+    it.each(EACH)('counts a short row and a doubtful fan in the notes, as of face: %s, %s', async (name, format) => {
+      const rows = [[], [0], [0, 1], [0, 1, 2], [0, 1, 2, 3], [3, 2, 1, 0, 2]];
+      const result = await read(plyFile(format, [SQUARE_VERTICES, list(name, rows)]));
+      expect(result).toEqual(await read(squareFile(format, rows)));
+      expect(result.notes).toEqual([{ kind: 'short-faces', count: 3 }, { kind: 'fans', count: 1 }]);
+    });
+
+    it.each(EACH)('rejects an index outside the vertices, and holds the triangle limit: %s, %s', async (name, format) => {
+      await expect(read(plyFile(format, [SQUARE_VERTICES, list(name, [[0, 1, 2], [0, 1, 4]])]))).rejects.toMatchObject(parseFailure);
+      await expect(read(plyFile(format, [list(name, [[0, 1, 4]]), SQUARE_VERTICES]))).rejects.toMatchObject(parseFailure);
+      const file = plyFile(format, [SQUARE_VERTICES, list(name, [[0, 1, 2, 3], [0, 1, 2]])]);
+      expect((await read(file, 3)).mesh.indices.length).toBe(9);
+      const refused = await read(file, 2).then(() => null, (e: unknown) => e as AppError);
+      expect(refused?.code).toBe('too-large');
+      expect(refused?.detail).toEqual({ limit: 2, say: 'Export it with less detail.' });
+    });
+
+    it.each(FORMATS)('refuses over the memory estimate as for face: %s', async (format) => {
+      const file = plyFile(format, [SQUARE_VERTICES, list('polygon', [[0, 1, 2, 3]])]);
+      const rule = (vertices: number): MemoryRule => ({ bytes: Math.ceil((estimateBytes(file.length, 2, vertices) * 110) / 100) });
+      expect((await read(file, undefined, rule(4))).mesh.indices.length).toBe(6);
+      await expect(read(file, undefined, rule(3))).rejects.toMatchObject({ code: 'too-large' });
+    });
+
+    it.each(FORMATS)('reads two of the names in one file, both, in file order: %s', async (format) => {
+      const both = await read(plyFile(format, [SQUARE_VERTICES, list('triangle', [[0, 1, 2]]), list('polygon', [[0, 1, 2, 3]])]));
+      expect([...both.mesh.indices]).toEqual([0, 1, 2, 0, 1, 2, 0, 2, 3]);
+      // Pinned (R1: TODO.md, "Fix the readers"): a surface kept twice is read twice. Nothing is guessed about which is the surface.
+      const doubled = await read(plyFile(format, [SQUARE_VERTICES, list('polygon', [[0, 1, 2, 3]]), list('triangle', [[0, 1, 2], [0, 2, 3]])]));
+      expect([...doubled.mesh.indices]).toEqual([0, 1, 2, 0, 2, 3, 0, 1, 2, 0, 2, 3]);
+      expect(doubled.notes).toEqual([]);
+      expect(doubled.bodies).toEqual([{ name: 'Body 1', triStart: 0, triCount: 4, solid: false, included: true }]);
+    });
+
+    // No file that opened before is read differently: with `face` or `tristrips` in the file the names are passed over.
+    it.each(EACH)('passes the name over in a file with a face element, whatever its rows: %s, %s', async (name, format) => {
+      const alone = await readOf(squareFile(format, [[0, 1, 2]]));
+      for (const row of [[0, 2, 3], [0, 1, 9], [0, 1], [0, 1, 2, 3]]) {
+        for (const elements of [[SQUARE_VERTICES, list('face', [[0, 1, 2]]), list(name, [row])], [list(name, [row]), SQUARE_VERTICES, list('face', [[0, 1, 2]])]]) {
+          expect(await readOf(plyFile(format, elements))).toEqual(alone);
+        }
+      }
+      // Scalars only, or a list by another name or of floats: passed over beside a face too, and no failure.
+      const scalars: PlyElement = { name, properties: ['v1', 'v2', 'v3'].map((v) => ({ name: v, type: 'int' })), rows: [[0, 1, 9]] };
+      const floats: PlyElement = { name, properties: [{ name: 'vertex_indices', count: 'uchar', item: 'float' }], rows: [[[0, 1, 9]]] };
+      for (const extra of [scalars, floats, list(name, [[0, 1, 9]], 'vertices')]) {
+        expect(await readOf(plyFile(format, [SQUARE_VERTICES, list('face', [[0, 1, 2]]), extra]))).toEqual(alone);
+      }
+    });
+
+    it.each(EACH)('passes the name over in a file with a tristrips element: %s, %s', async (name, format) => {
+      const alone = await readOf(stripFile(format, [[0, 1, 2]]));
+      for (const row of [[0, 2, 3], [0, 1, 9], [0, 1]]) expect(await readOf(plyFile(format, [SQUARE_VERTICES, stripElement([[0, 1, 2]]), list(name, [row])]))).toEqual(alone);
+      // An element of no rows is an element: the name is passed over, and the file gives no triangle.
+      for (const empty of [list('face', []), stripElement([])]) {
+        const result = await read(plyFile(format, [SQUARE_VERTICES, empty, list(name, [[0, 1, 2]])]));
+        expect([result.mesh.indices.length, result.notes, result.unread]).toEqual([0, [], true]);
+      }
+    });
+
+    it.each(EACH)('passes the name over without an integer list named for the vertices, and says rows were not read: %s, %s', async (name, format) => {
+      const scalars: PlyElement = { name, properties: ['v1', 'v2', 'v3'].map((v) => ({ name: v, type: 'int' })), rows: [[0, 1, 2]] };
+      const floats: PlyElement = { name, properties: [{ name: 'vertex_indices', count: 'uchar', item: 'float' }], rows: [[[0, 1, 2]]] };
+      for (const element of [scalars, floats, list(name, [[0, 1, 2]], 'vertices')]) {
+        const result = await read(plyFile(format, [SQUARE_VERTICES, element]));
+        expect([result.mesh.indices.length, result.notes, result.unread]).toEqual([0, [], true]);
+      }
+    });
+
+    it.each(FORMATS)('says rows were not read of any other element with a list and rows, and of none without: %s', async (format) => {
+      const unread = async (...elements: PlyElement[]): Promise<boolean | undefined> => (await read(plyFile(format, [SQUARE_VERTICES, ...elements]))).unread;
+      const edge: PlyElement = { name: 'edge', properties: [{ name: 'vertex1', type: 'int' }, { name: 'vertex2', type: 'int' }], rows: [[0, 1]] };
+      const camera: PlyElement = { name: 'camera', properties: [{ name: 'focal', type: 'float' }], rows: [[35]] };
+      expect(await unread(list('tet', [[0, 1, 2, 3]]))).toBe(true);
+      expect(await unread(list('material', [[65, 66]], 'name'))).toBe(true);
+      expect(await unread(edge, list('tet', [[0, 1, 2, 3]]))).toBe(true);
+      expect(await unread()).toBe(false);
+      expect(await unread(camera)).toBe(false);
+      expect(await unread(edge)).toBe(false);
+      expect(await unread(list('tet', []))).toBe(false);
+      expect(await unread(list('edge', [[0, 1]]))).toBe(false);
+      // A list among the vertex's own properties is not an element that was not read.
+      expect((await read(plyFile(format, cubeElements({ extras: true }).slice(0, 1)))).unread).toBe(false);
+    });
+  });
+
   describe('header bounds', () => {
     const ok = `${vertexHeader('ascii', 0)}end_header\n`;
     it('reads the smallest header', async () => {

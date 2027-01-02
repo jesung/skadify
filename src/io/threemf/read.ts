@@ -677,12 +677,29 @@ async function bake(docs: ModelDoc[], maxTriangles: number, pace: Pace): Promise
     if (triCount > 0) bodies.push(newBody(docs[items.parts[r] ?? 0]?.objects.get(object)?.name || `Object ${object}`, triStart, triCount));
   }
   const indices = out.indexCount === out.indices.length ? out.indices : out.indices.slice(0, out.indexCount);
+  // Only of a file that gave no triangle: whether an object the build does not reach holds one.
+  let unplaced = false;
+  if (out.indexCount === 0 && out.nanDropped > 0) {
+    for (let part = 0; part < docs.length && !unplaced; part++) {
+      for (const [id, object] of docs[part]?.objects ?? []) {
+        if (++work >= PACE_EVERY) {
+          work = 0;
+          await pace();
+        }
+        if (object.mesh && object.mesh.triangles.length > 0 && !sizes[part]?.has(id)) {
+          unplaced = true;
+          break;
+        }
+      }
+    }
+  }
   return {
     mesh: meshWithBodies(out.positions, indices, bodies),
     bodies,
     declaredUnit: unit,
     scaleToMm,
     nanDropped: out.nanDropped,
+    unplaced,
   };
 }
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { NO_PACE } from '../../src/geom/pace';
 import { LIMITS } from '../../src/io/limits';
 import { loadModel } from '../../src/io/load';
-import { binaryStl, binOnPlate, boundsOf, garbage, glbOf, objFile, plyElements, plyFile, slab, type PlyElement } from '../fixtures/gen';
+import { binaryStl, binOnPlate, boundsOf, garbage, glbFile, glbOf, objFile, plyElements, plyFile, slab, type PlyElement } from '../fixtures/gen';
 
 const tick = async (): Promise<void> => {};
 const fixture = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(`../fixtures/static/${name}`, import.meta.url)));
@@ -51,6 +51,54 @@ describe('io/load', () => {
     expect(model.bodies).toMatchObject([{ name: 'Body 1', triStart: 0, triCount: mesh.indices.length / 3, included: true }]);
     expect(model.bbox).toEqual(boundsOf(mesh));
     expect(model.unit).toEqual({ declared: null, applied: 'mm', scaleToMm: 1, suggestion: null });
+  });
+
+  it.each(['triangle', 'faces', 'polygon'])('loads a PLY whose faces are in an element named %s, as the same file with face', async (name) => {
+    const elements = plyElements(slabMesh);
+    const asFace = await loadModel(plyFile('binary_little_endian', elements), 'slab.ply', tick);
+    const model = await loadModel(plyFile('binary_little_endian', elements.map((element) => (element.name === 'face' ? { ...element, name } : element))), 'slab.ply', tick);
+    expect(model.mesh).toEqual(asFace.mesh);
+    expect(model.bodies).toEqual(asFace.bodies);
+    expect(model.bodies).toMatchObject([{ name: 'Body 1', triStart: 0, triCount: 12, included: true }]);
+    expect(model.bbox).toEqual({ min: [-50, -10, -30], max: [50, 10, 30] });
+    expect(model.notes).toEqual([]);
+  });
+
+  it('loads a GLB whose index accessor is sparse, as the same file with a plain one', async () => {
+    const plain = await loadModel(glbOf(slabMesh), 'slab.glb', tick);
+    // glbOf: bufferView 0 holds the positions, 1 the 36 uint indices. The first two indices are entries over the list itself.
+    const [first = 0, second = 0] = slabMesh.indices;
+    const entries = new Uint8Array(16);
+    new DataView(entries.buffer).setUint32(4, 1, true);
+    new DataView(entries.buffer).setUint32(8, first, true);
+    new DataView(entries.buffer).setUint32(12, second, true);
+    const bin = new Uint8Array(240 + 16);
+    // The chunk of the plain file, from its end: positions in glTF's frame, then the indices.
+    const plainFile = glbOf(slabMesh);
+    bin.set(plainFile.subarray(plainFile.length - 240));
+    const wrong = slabMesh.indices.slice();
+    wrong.set([second, first]);
+    bin.set(new Uint8Array(wrong.buffer), 96);
+    bin.set(entries, 240);
+    const json = {
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 8, type: 'VEC3' },
+        { bufferView: 1, componentType: 5125, count: 36, type: 'SCALAR', sparse: { count: 2, indices: { bufferView: 2, componentType: 5125 }, values: { bufferView: 3 } } },
+      ],
+      bufferViews: [{ buffer: 0, byteLength: 96 }, { buffer: 0, byteOffset: 96, byteLength: 144 }, { buffer: 0, byteOffset: 240, byteLength: 8 }, { buffer: 0, byteOffset: 248, byteLength: 8 }],
+      buffers: [{ byteLength: 256 }],
+    };
+    const model = await loadModel(glbFile(json, bin), 'slab.glb', tick);
+    expect(first).not.toBe(second);
+    expect(model.mesh).toEqual(plain.mesh);
+    expect(model.bodies).toEqual(plain.bodies);
+    expect(model.mesh.indices.length / 3).toBe(12);
+    expect(model.notes).toEqual([]);
   });
 
   it('loads a PLY whose lines end in a lone CR', async () => {

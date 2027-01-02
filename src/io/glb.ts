@@ -1,14 +1,14 @@
 // Binary glTF 2.0 (DESIGN §6.1): the JSON chunk and the BIN chunk, the triangles of every mesh the
 // scene's nodes reach, each node's world transform baked in, then the model frame of §5 (Z up,
 // mm). One body per mesh-bearing node, holding every copy `EXT_mesh_gpu_instancing` gives it.
-// Sparse accessors are read in place. Triangles and vertices are counted, every copy included, and
-// the load's memory estimated (io/memory.ts) before any output array exists. Only the file's own
-// BIN chunk is read: a buffer with a `uri` is refused, never fetched. Materials, skins, morph
-// targets and animations are not applied. What is left out or not applied is returned as notes
-// (io/notes.ts): points and lines, strips and fans too short for a triangle, another scene with
-// objects, a rig, shape keys that are switched on, animation of a body and extensions not read.
-// Every look the notes take at the JSON is soft: a value that is not as expected counts as absent
-// and nothing is refused for it.
+// Sparse accessors are read in place, a sparse index list read out once. Triangles and vertices
+// are counted, every copy included, and the load's memory estimated (io/memory.ts) before any
+// output array exists. Only the file's own BIN chunk is read: a buffer with a `uri` is refused,
+// never fetched. Materials, skins, morph targets and animations are not applied. What is left
+// out or not applied is returned as notes (io/notes.ts): points and lines, strips and fans too
+// short for a triangle, another scene with objects, a rig, shape keys that are switched on,
+// animation of a body and extensions not read. Every look the notes take at the JSON is soft: a
+// value that is not as expected counts as absent and nothing is refused for it.
 import { det3, fromBasis, multiply, transformPoints } from '../geom/mat4';
 import { PACE_EVERY, type Pace } from '../geom/pace';
 import type { Body, Mat4, Vec3 } from '../geom/types';
@@ -329,12 +329,11 @@ class Gltf {
   /**
    * The accessor's range, checked against the BIN chunk. `draco` is whether the primitive carries
    * the Draco extension: its accessors then have no bufferView, the data being in the extension.
-   * `sparse` is whether a sparse accessor is read here; with it the accessor may have no bufferView.
+   * A sparse accessor may have no bufferView.
    */
-  view(index: unknown, type: string, componentTypes: readonly number[], draco: boolean, sparse: boolean): View {
+  view(index: unknown, type: string, componentTypes: readonly number[], draco: boolean): View {
     const accessor = objectOf(this.accessors[integerOf(index, this.accessors.length)]);
     if (accessor['bufferView'] === undefined && (draco || accessor['sparse'] === undefined)) throw draco ? compressedWith('Draco') : parseFailed();
-    if (accessor['sparse'] !== undefined && !sparse) throw parseFailed();
     const componentType = accessor['componentType'];
     if (accessor['type'] !== type || typeof componentType !== 'number' || !componentTypes.includes(componentType)) throw parseFailed();
     // A null is not an absent property: only undefined takes a default.
@@ -401,10 +400,10 @@ class Gltf {
       const accessor = integerOf(attributes['POSITION'], this.accessors.length);
       let position = this.positionViews.get(accessor);
       if (!position) {
-        position = this.view(accessor, 'VEC3', POSITION_TYPES, draco, true);
+        position = this.view(accessor, 'VEC3', POSITION_TYPES, draco);
         this.positionViews.set(accessor, position);
       }
-      const indices = primitive['indices'] === undefined ? null : this.view(primitive['indices'], 'SCALAR', INDEX_TYPES, draco, false);
+      const indices = primitive['indices'] === undefined ? null : this.view(primitive['indices'], 'SCALAR', INDEX_TYPES, draco);
       const corners = indices ? indices.count : position.count;
       if (mode === TRIANGLES && corners % 3 !== 0) throw parseFailed();
       const triangles = mode === TRIANGLES ? corners / 3 : Math.max(0, corners - 2);
@@ -511,10 +510,10 @@ function copiesOf(node: Json, gltf: Gltf): Copies | null {
   const copies: Copies = { count: -1, translation: null, rotation: null, scale: null };
   for (const [name, accessor] of Object.entries(attributes)) {
     let count: number;
-    if (name === 'TRANSLATION') count = (copies.translation = gltf.view(accessor, 'VEC3', FLOAT_ONLY, false, true)).count;
-    else if (name === 'SCALE') count = (copies.scale = gltf.view(accessor, 'VEC3', FLOAT_ONLY, false, true)).count;
+    if (name === 'TRANSLATION') count = (copies.translation = gltf.view(accessor, 'VEC3', FLOAT_ONLY, false)).count;
+    else if (name === 'SCALE') count = (copies.scale = gltf.view(accessor, 'VEC3', FLOAT_ONLY, false)).count;
     else if (name === 'ROTATION') {
-      const rotation = gltf.view(accessor, 'VEC4', ROTATION_TYPES, false, true);
+      const rotation = gltf.view(accessor, 'VEC4', ROTATION_TYPES, false);
       if (rotation.componentType !== FLOAT && !rotation.normalized) throw parseFailed();
       copies.rotation = rotation;
       count = rotation.count;
@@ -713,6 +712,25 @@ async function readScene(
   const scratch = new Float64Array(3 * PACE_EVERY);
   const [translation, rotation, scale] = [new Float64Array(3), new Float64Array(4), new Float64Array(3)];
   let [vertex, corner] = [0, 0];
+  // A primitive's sparse index list is read out once, forward (a strip, a fan and a mirrored list do not read
+  // forward), and kept for its other nodes and copies. By primitive: two that share the accessor are each read out.
+  const readOuts = new Map<View, Uint32Array>();
+  const readOut = async (view: View): Promise<Uint32Array> => {
+    let out = readOuts.get(view);
+    if (out) return out;
+    out = new Uint32Array(view.count);
+    // An index is read as the integer it is, whatever `normalized` says: the list read from the file is.
+    const fill = elementsOf(data, { ...view, normalized: false }, 1);
+    for (let done = 0; done < view.count; ) {
+      await pace();
+      const n = Math.min(PACE_EVERY, view.count - done);
+      fill(done, n, scratch);
+      out.set(scratch.subarray(0, n), done);
+      done += n;
+    }
+    readOuts.set(view, out);
+    return out;
+  };
   for (const { name, toModel: atNode, plan, copies } of instances) {
     const count = copies ? copies.count : 1;
     const body = newBody(name, corner / 3, count * plan.triangles);
@@ -754,10 +772,11 @@ async function readScene(
         const base = bases[primitive.slot];
         if (position === undefined || base === undefined) throw parseFailed();
         const read = view ? componentReader(data, view.componentType, false) : null;
+        const list = view?.sparse ? await readOut(view) : null;
         const vertexAt = (k: number): number => {
           if (!view || !read) return base + k;
-          const v = read(view.offset + k * view.stride);
-          if (v >= position.count) throw parseFailed({ offset: view.offset + k * view.stride });
+          const v = list ? (list[k] ?? 0) : read(view.offset + k * view.stride);
+          if (v >= position.count) throw parseFailed(list ? {} : { offset: view.offset + k * view.stride });
           return base + v;
         };
         for (let t = 0; t < primitive.triangles; t++) {

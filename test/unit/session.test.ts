@@ -23,6 +23,7 @@ import {
   bufferProblems,
   cup,
   garbage,
+  glbOf,
   gridCube,
   gussetShelf,
   holed,
@@ -253,6 +254,34 @@ describe('workers/session', () => {
   it('rejects a file whose every triangle is degenerate with empty-model', async () => {
     const mesh = { positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 0, 1, 1, 2, 2, 2, 0, 2) };
     await expect(load(binaryStl(mesh), 'flat.stl')).rejects.toMatchObject({ code: 'empty-model', detail: { degenerate: 3 } });
+  });
+
+  it('rejects a GLB whose sparse index list is all zeros with empty-model, its triangles of no area', async () => {
+    // Indices with no bufferView and no entry: six zeros, two triangles at one vertex.
+    const sparse = { count: 0, indices: { bufferView: 1, componentType: 5125 }, values: { bufferView: 1 } };
+    const file = glbOf(await slab(), { accessors: [{ bufferView: 0, componentType: 5126, count: 8, type: 'VEC3' }, { componentType: 5125, count: 6, type: 'SCALAR', sparse }] });
+    await expect(load(file, 'zeros.glb')).rejects.toMatchObject({ code: 'empty-model', detail: { degenerate: 2 } });
+  });
+
+  it('opens a PLY cube kept twice, under polygon and under triangle: single and said where the triangles repeat, doubled and unsaid where they do not', async () => {
+    // Pinned (R1: TODO.md, "Fix the readers"). Vertex 4x + 2y + z is at 10·(x, y, z); each quad CCW seen from outside.
+    const vertex = { name: 'vertex', properties: ['x', 'y', 'z'].map((name) => ({ name, type: 'float' })), rows: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [(i >> 2) * 10, ((i >> 1) & 1) * 10, (i & 1) * 10]) };
+    const quads = [[4, 6, 7, 5], [0, 1, 3, 2], [2, 3, 7, 6], [0, 4, 5, 1], [1, 5, 7, 3], [0, 2, 6, 4]];
+    const list = (name: string, rows: number[][]) => ({ name, properties: [{ name: 'vertex_indices', count: 'uchar', item: 'int' }], rows: rows.map((row) => [row]) });
+    const twice = (cut: (quad: number[]) => number[][]) => load(plyFile('ascii', [vertex, list('polygon', quads), list('triangle', quads.flatMap(cut))]), 'twice.ply');
+    // The triangles the fan gives: each repeats one of the first element's.
+    const fan = await twice(([a, b, c, d]) => [[a, b, c], [a, c, d]] as number[][]);
+    expect(fan.mesh.indices.length).toBe(36);
+    expect(fan.volume).toBeCloseTo(1000, 6);
+    expect(fan.report).toMatchObject({ duplicate: 12, degenerate: 0 });
+    expect(fan.notes).toEqual(['12 triangles with no area, or repeated, were left out.']);
+    // The other diagonal: nothing repeats, so the surface is there twice and nothing is said.
+    const other = await twice(([a, b, c, d]) => [[a, b, d], [b, c, d]] as number[][]);
+    expect(other.mesh.indices.length).toBe(72);
+    expect(other.volume).toBeCloseTo(2000, 6);
+    expect(other.report).toMatchObject({ duplicate: 0, degenerate: 0, nonManifoldEdges: 12 });
+    expect(other.notes).toEqual([]);
+    expect(other.bodies).toMatchObject([{ triCount: 24, solid: true }]);
   });
 
   it('reads an OBJ cube with a group and a material per face as one solid body', async () => {

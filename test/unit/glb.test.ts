@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { describeError, toErrorJSON } from '../../src/app/errors';
 import { fromBasis, multiply, scale, translate } from '../../src/geom/mat4';
 import type { TriMesh, Vec3 } from '../../src/geom/types';
 import { MAX_BODIES, type ParseResult } from '../../src/io/common';
@@ -808,12 +809,238 @@ describe('io/glb', () => {
       expect((await fails(draco.file(), 'compressed-glb')).message).toBe(compressedWith('Draco'));
     });
 
-    it('refuses a sparse index accessor', async () => {
-      for (const bufferView of [1, undefined]) {
-        const doc = boxDoc();
-        doc.json.accessors[1] = { ...doc.json.accessors[1], bufferView, sparse: { count: 1, indices: { bufferView: 1, componentType: USHORT }, values: { bufferView: 1 } } };
-        await fails(doc.file(), 'parse-failed');
-      }
+    describe('a sparse index accessor', () => {
+      /**
+       * An index accessor that gives `list`, sparse: over a bufferView of the list with every second value wrong and
+       * an entry for each of those, or (`base` false) over none, with an entry for every value that is not 0.
+       */
+      const sparseIndices = (doc: Doc, list: ArrayLike<number>, componentType = USHORT, base = true, extra: Json = {}): number => {
+        const values = Array.from(list);
+        const entries = values.flatMap((v, i): [number, number[]][] => ((base ? i % 2 === 1 : v !== 0) ? [[i, [v]]] : []));
+        const wrong = values.map((v, i) => (i % 2 === 1 ? (v === 0 ? 1 : 0) : v));
+        const sparse = doc.sparse(entries, USHORT, componentType);
+        return doc.accessor({ ...(base ? { bufferView: doc.view(typed(wrong, componentType)) } : {}), componentType, count: values.length, type: 'SCALAR', sparse, ...extra });
+      };
+      /** The box on one node, its index accessor sparse. */
+      const sparseBox = (componentType = USHORT, base = true, extra: Json = {}, node: Json = {}): Doc => {
+        const doc = new Doc();
+        doc.node({ mesh: doc.mesh([{ attributes: { POSITION: doc.positions(box().positions) }, indices: sparseIndices(doc, box().indices, componentType, base, extra) }]), ...node });
+        return doc;
+      };
+      /** A document of one or more primitives over QUAD, each with `indices` made by `make`: plain, then sparse both ways. */
+      const threeWays = (build: (doc: Doc, indices: (list: number[]) => number) => void): Doc[] =>
+        [null, true, false].map((base) => {
+          const doc = new Doc();
+          build(doc, (list) => (base === null ? doc.indices(list) : sparseIndices(doc, list, USHORT, base)));
+          return doc;
+        });
+      const sameAsPlain = async (docs: Doc[]): Promise<ParseResult> => {
+        const [plain, ...sparse] = await Promise.all(docs.map((doc) => read(doc.file())));
+        expect(sparse).toHaveLength(2);
+        for (const result of sparse) expect(result).toEqual(plain);
+        expectValid(plain as ParseResult);
+        return plain as ParseResult;
+      };
+
+      it.each([
+        ['uint8', UBYTE],
+        ['uint16', USHORT],
+        ['uint32', UINT],
+      ])('reads the box as the box, over a bufferView and over none: %s', async (_, componentType) => {
+        const plain = await read(boxDoc({}, componentType).file());
+        expect(corners(plain.mesh)).toEqual(corners(toModel(box())));
+        for (const base of [true, false]) {
+          const result = await read(sparseBox(componentType, base).file());
+          expect(result).toEqual(plain);
+          expect(result.notes).toEqual([]);
+          expectValid(result);
+        }
+      });
+
+      it('reads an index as the integer it is, whatever `normalized` says, sparse or not', async () => {
+        const plain = await read(boxDoc().file());
+        const normalized = boxDoc();
+        normalized.json.accessors[1] = { ...normalized.json.accessors[1], normalized: true };
+        expect(await read(normalized.file())).toEqual(plain);
+        for (const componentType of [UBYTE, USHORT]) {
+          for (const base of [true, false]) expect((await read(sparseBox(componentType, base, { normalized: true }).file())).mesh).toEqual(plain.mesh);
+        }
+      });
+
+      it('reads a strip, a fan and a list under a mirroring node as the plain file', async () => {
+        const strip = await sameAsPlain(threeWays((doc, indices) => doc.node({ mesh: doc.mesh([{ attributes: { POSITION: doc.positions(QUAD) }, mode: 5, indices: indices([0, 1, 2, 3]) }]) })));
+        expect([...strip.mesh.indices]).toEqual([0, 1, 2, 1, 3, 2]);
+        const fan = await sameAsPlain(threeWays((doc, indices) => doc.node({ mesh: doc.mesh([{ attributes: { POSITION: doc.positions(QUAD) }, mode: 6, indices: indices([0, 1, 3, 2]) }]) })));
+        expect([...fan.mesh.indices]).toEqual([1, 3, 0, 3, 2, 0]);
+        const mirrored = await sameAsPlain(
+          threeWays((doc, indices) => doc.node({ mesh: doc.mesh([{ attributes: { POSITION: doc.positions(QUAD) }, indices: indices(QUAD_INDICES) }]), scale: [-1, 1, 1] })),
+        );
+        expect([...mirrored.mesh.indices]).toEqual([0, 2, 1, 2, 3, 1]);
+      });
+
+      it('reads the list the same for two nodes and for instancing copies that share the mesh', async () => {
+        const result = await sameAsPlain(
+          threeWays((doc, indices) => {
+            const mesh = doc.mesh([{ attributes: { POSITION: doc.positions(QUAD) }, indices: indices(QUAD_INDICES) }]);
+            doc.node({ mesh });
+            doc.node({ mesh, translation: [0, 0, 5], scale: [-1, 1, 1] });
+            doc.node({ mesh, ...instanced({ TRANSLATION: doc.attribute([0, 0, 10, 0, 0, 15, 0, 0, 20], 'VEC3') }) });
+          }),
+        );
+        expect(result.bodies.map((b) => b.triCount)).toEqual([2, 2, 6]);
+        const at = (base: number, list: number[]): number[] => list.map((v) => v + base);
+        expect([...result.mesh.indices]).toEqual([...QUAD_INDICES, ...at(4, [0, 2, 1, 2, 3, 1]), ...at(8, QUAD_INDICES), ...at(12, QUAD_INDICES), ...at(16, QUAD_INDICES)]);
+      });
+
+      it('reads one sparse index accessor shared by two primitives, of one mesh and of two', async () => {
+        const docs = threeWays((doc, indices) => {
+          const shared = indices(QUAD_INDICES);
+          const [near, far] = [doc.positions(QUAD), doc.positions(QUAD.map((value, i) => (i % 3 === 2 ? 3 : value)))];
+          doc.node({ mesh: doc.mesh([{ attributes: { POSITION: near }, indices: shared }, { attributes: { POSITION: far }, indices: shared }]) });
+          doc.node({ mesh: doc.mesh([{ attributes: { POSITION: far }, indices: shared, mode: 5 }]), translation: [0, 0, 5] });
+        });
+        const result = await sameAsPlain(docs);
+        // Read out by primitive, not by accessor (DESIGN §6.1): one step of the pace for each of the three.
+        const paceCalls = async (doc: Doc | undefined): Promise<number> => {
+          let paced = 0;
+          await parseGlb((doc as Doc).file(), LIMITS.maxTriangles, async () => {
+            paced++;
+          });
+          return paced;
+        };
+        const plain = await paceCalls(docs[0]);
+        for (const sparse of docs.slice(1)) expect((await paceCalls(sparse)) - plain).toBe(3);
+        expect(result.bodies.map((b) => b.triCount)).toEqual([4, 4]);
+        expect([...result.mesh.indices]).toEqual([...QUAD_INDICES, ...QUAD_INDICES.map((v) => v + 4), 8, 9, 10, 9, 10, 10, 10, 10, 9, 10, 11, 9]);
+      });
+
+      it('refuses entry indices that do not rise, one at the count, and a value at the POSITION count', async () => {
+        const entries = (change: (doc: Doc) => void): Uint8Array => {
+          const doc = sparseBox(USHORT, false);
+          change(doc);
+          return doc.file();
+        };
+        const binStart = (file: Uint8Array): number => 20 + new DataView(file.buffer).getUint32(12, true) + 8;
+        // bufferView 1 holds the entry indices, two bytes each; 2 their values.
+        const setU16 = (doc: Doc, view: number, k: number, value: number): void => {
+          const { byteOffset } = doc.json.bufferViews[view] as { byteOffset: number };
+          new DataView(doc.bin().buffer).setUint16(byteOffset + 2 * k, value, true);
+        };
+        const offsetOf = (file: Uint8Array, doc: Doc, k: number): number => binStart(file) + (doc.json.bufferViews[1] as { byteOffset: number }).byteOffset + 2 * k;
+        const shape = sparseBox(USHORT, false);
+        const count = (shape.json.accessors[1] as { sparse: { count: number } }).sparse.count;
+        const repeated = entries((doc) => setU16(doc, 1, 3, new DataView(doc.bin().buffer).getUint16((doc.json.bufferViews[1] as { byteOffset: number }).byteOffset + 4, true)));
+        expect((await fails(repeated, 'parse-failed')).detail).toEqual({ offset: offsetOf(repeated, shape, 3) });
+        const atCount = entries((doc) => setU16(doc, 1, count - 1, 36));
+        expect((await fails(atCount, 'parse-failed')).detail).toEqual({ offset: offsetOf(atCount, shape, count - 1) });
+        // A value that is no vertex is refused where it is used, with no place in the file to name.
+        const over = entries((doc) => setU16(doc, 2, 5, 8));
+        expect((await fails(over, 'parse-failed')).detail).toEqual({});
+        expect((await read(entries((doc) => setU16(doc, 2, 5, 7)))).mesh.indices.length).toBe(36);
+      });
+
+      it('refuses over the triangle limit and over the memory rule before any list is read out', async () => {
+        // Entry indices that do not rise: read out, the file is parse-failed.
+        const doc = sparseBox(USHORT, false);
+        const { byteOffset } = doc.json.bufferViews[1] as { byteOffset: number };
+        new DataView(doc.bin().buffer).setUint16(byteOffset + 2, 0, true);
+        const file = doc.file();
+        await fails(file, 'parse-failed', 12, ruleFor(file.length, 12, 8));
+        expect((await fails(file, 'too-large', 11)).detail).toEqual({ limit: 11, say: LESS_DETAIL });
+        const rule = ruleFor(file.length, 12, 7);
+        expect((await fails(file, 'too-large', 12, rule)).detail).toMatchObject({ memory: estimateBytes(file.length, 12, 8), limit: limitOf(rule), triangles: 12, vertices: 8 });
+      });
+
+      it('awaits the pace through the read-out, and passes on what it throws', async () => {
+        // 3 × 4,096 corners, all of one triangle: the read-out takes three more steps than the plain list.
+        const list = Array.from({ length: 3 * 4096 }, (_, i) => i % 3);
+        const [plain, sparse] = [false, true].map((isSparse) => {
+          const doc = new Doc();
+          doc.node({ mesh: doc.mesh([{ attributes: { POSITION: doc.positions(QUAD) }, indices: isSparse ? sparseIndices(doc, list, USHORT, false) : doc.indices(list) }]) });
+          return doc.file();
+        }) as [Uint8Array, Uint8Array];
+        const paceCalls = async (bytes: Uint8Array): Promise<number> => {
+          let paced = 0;
+          await parseGlb(bytes, LIMITS.maxTriangles, async () => {
+            paced++;
+          });
+          return paced;
+        };
+        const calls = await paceCalls(sparse);
+        expect(calls - (await paceCalls(plain))).toBe(3);
+        expect((await read(sparse)).mesh).toEqual((await read(plain)).mesh);
+        const cancelled = new AppError('cancelled', 'Cancelled.');
+        for (let at = 1; at <= calls; at++) {
+          let paced = 0;
+          await expect(
+            parseGlb(sparse, LIMITS.maxTriangles, async () => {
+              if (++paced === at) throw cancelled;
+            }),
+          ).rejects.toBe(cancelled);
+        }
+      });
+
+      // What moved with the read besides the files that open (DESIGN §13, READERS): each was parse-failed.
+      describe('with no triangle to give', () => {
+        const EMPTY = ['This file has no usable triangles: it has none, or each one has no area, is too thin or repeats another.', 'Export the model again and check that it contains geometry.'];
+        const SHORT_FACES = ['Every face or strip in this file has fewer than 3 corners, so the file has no surface.', 'Export the model again and check that it contains geometry.'];
+        const told = async (bytes: Uint8Array): Promise<[code: string, ...shown: string[]]> => {
+          const error = await loadModel(bytes, 'x.glb', tick).then(
+            () => undefined,
+            (e: unknown) => e,
+          );
+          expect(error).toBeInstanceOf(AppError);
+          const { message, action } = describeError(toErrorJSON(error));
+          return [(error as AppError).code, message, action];
+        };
+        const only = (primitive: (doc: Doc) => Json, node: (doc: Doc) => Json = () => ({})): Doc => {
+          const doc = new Doc();
+          doc.node({ mesh: doc.mesh([primitive(doc)]), ...node(doc) });
+          return doc;
+        };
+
+        it.each([
+          ['a strip of two corners', 5, [0, 1]],
+          ['a fan of one corner', 6, [1]],
+        ])('counts %s as a short face, and says so of a file with nothing else', async (_, mode, list) => {
+          for (const base of [true, false]) {
+            const doc = only((d) => ({ attributes: { POSITION: d.positions(QUAD) }, mode, indices: sparseIndices(d, list, USHORT, base) }));
+            const result = await read(doc.file());
+            expect(result.mesh.indices.length).toBe(0);
+            expect(result.notes).toEqual([{ kind: 'short-faces', count: 1 }]);
+            expect(await told(doc.file())).toEqual(['empty-model', ...SHORT_FACES]);
+          }
+        });
+
+        it('gives nothing for a sparse index accessor of count 0, and the plain words', async () => {
+          for (const mode of [4, 5, 6]) {
+            const doc = only((d) => ({ attributes: { POSITION: d.positions(QUAD) }, mode, indices: d.accessor({ componentType: USHORT, count: 0, type: 'SCALAR', sparse: d.sparse([], USHORT, USHORT) }) }));
+            const result = await read(doc.file());
+            expect([result.mesh.indices.length, result.notes]).toEqual([0, []]);
+            expect(await told(doc.file())).toEqual(['empty-model', ...EMPTY]);
+          }
+        });
+
+        it('reads a sparse list of zeros as triangles of no area, which repair leaves none of', async () => {
+          const doc = only((d) => ({ attributes: { POSITION: d.positions(QUAD) }, indices: d.accessor({ componentType: USHORT, count: 6, type: 'SCALAR', sparse: d.sparse([], USHORT, USHORT) }) }));
+          expect([...(await read(doc.file())).mesh.indices]).toEqual([0, 0, 0, 0, 0, 0]);
+          // The reader gave triangles, so the load goes on; what refuses it is outside the reader (workers/session.ts).
+          expect((await loadModel(doc.file(), 'z.glb', tick)).mesh.indices.length).toBe(6);
+        });
+
+        it('passes the primitive on a node with no copy, which gives no body', async () => {
+          const doc = only(
+            (d) => ({ attributes: { POSITION: d.positions(QUAD) }, indices: sparseIndices(d, QUAD_INDICES) }),
+            (d) => instanced({ TRANSLATION: d.accessor({ bufferView: 0, componentType: FLOAT, count: 0, type: 'VEC3' }) }),
+          );
+          doc.json['extensionsUsed'] = [INSTANCING];
+          expect((await read(doc.file())).bodies).toEqual([]);
+          expect(await told(doc.file())).toEqual(['empty-model', ...EMPTY]);
+          // Beside the box on another node, the file opens as the box.
+          doc.node({ mesh: doc.meshOf(box()) });
+          expect(corners((await read(doc.file())).mesh)).toEqual(corners(toModel(box())));
+        });
+      });
     });
 
     it('reads a sparse accessor of a document made for the purpose, where HEAD refused both', async () => {
@@ -1054,7 +1281,6 @@ describe('io/glb', () => {
     const primitive = (change: Json) => (doc: Doc) => doc.json.meshes[0]?.primitives.splice(0, 1, { ...doc.json.meshes[0]?.primitives[0], ...change });
 
     it.each([
-      ['a sparse index accessor', accessor(1, { sparse: { count: 1, indices: { bufferView: 1, componentType: USHORT }, values: { bufferView: 1 } } })],
       ['a POSITION accessor without a bufferView', accessor(0, { bufferView: undefined })],
       ['an index accessor without a bufferView', accessor(1, { bufferView: undefined })],
       ['a POSITION accessor out of range', primitive({ attributes: { POSITION: 2 } })],
