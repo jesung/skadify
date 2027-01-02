@@ -19,15 +19,15 @@ describe('readBoardT', () => {
     expect(readBoardT('4mm')).toEqual({ mm: 4 });
     expect(readBoardT(' 4,5 MM ')).toEqual({ mm: 4.5 });
     expect(readBoardT('3')).toEqual({ mm: BOARD_T.min });
-    expect(readBoardT('6.00')).toEqual({ mm: BOARD_T.max });
+    expect(readBoardT('8.00')).toEqual({ mm: BOARD_T.max });
   });
 
   it('refuses what is not a number', () => {
     for (const text of ['x', '-4', '1e1', '', 'mm', '4 cm', '4 mm mm', 'thick', '4..5']) expect(readBoardT(text), text).toEqual({ refused: 'number' });
   });
 
-  it('refuses a number outside 3 to 6 mm, of any length: never read as the nearest end', () => {
-    for (const text of ['45', '2.99', '6.01', '0', '9', `1${'0'.repeat(400)}`, '9'.repeat(309), `0.${'0'.repeat(400)}1`, '2.999', '6.001']) {
+  it('refuses a number outside 3 to 8 mm, of any length: never read as the nearest end', () => {
+    for (const text of ['45', '2.99', '8.01', '0', '9', `1${'0'.repeat(400)}`, '9'.repeat(309), `0.${'0'.repeat(400)}1`, '2.999', '8.001']) {
       expect(readBoardT(text), text.slice(0, 20)).toEqual({ refused: 'range' });
     }
   });
@@ -37,7 +37,7 @@ describe('readBoardT', () => {
   });
 
   it('judges the digits typed, not the number they round to: more digits than a number holds are still refused', () => {
-    for (const text of ['2.99999999999999999999', '6.00000000000000000001', `6.${'0'.repeat(400)}1`, '2.9900000000000000001']) {
+    for (const text of ['2.99999999999999999999', '8.00000000000000000001', `8.${'0'.repeat(400)}1`, '2.9900000000000000001']) {
       expect(readBoardT(text), text.slice(0, 24)).toEqual({ refused: 'range' });
     }
     for (const text of ['4.8300000000000000001', '4.8299999999999999999', '5.0000000000000000001', '5.99999999999999999999', '3.00000000000000000001', '4,8300000000000000001 mm']) {
@@ -112,7 +112,7 @@ describe('applyBoardThickness', () => {
     controller.restoreFit();
     let calls = 0;
     store.subscribe(() => calls++);
-    for (const v of [45, 2.99, 6.01, 4.834, NaN, Infinity, -Infinity]) applyBoardThickness(controller, v);
+    for (const v of [45, 2.99, 8.01, 4.834, NaN, Infinity, -Infinity]) applyBoardThickness(controller, v);
     expect(stored()).toBe(record);
     expect(store.get().boardT).toBe(4);
     expect(calls).toBe(0);

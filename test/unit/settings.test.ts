@@ -185,12 +185,12 @@ describe('settings schema', () => {
     }
   });
 
-  it('keeps a thickness of 3 to 6 mm to 0.01 mm, never 5; anything else is dropped on read and on write, never moved into range', () => {
-    for (const thickness of [3, 6, 4, 4.83, 5.01, 4.99]) {
+  it('keeps a thickness of 3 to 8 mm to 0.01 mm, never 5; anything else is dropped on read and on write, never moved into range', () => {
+    for (const thickness of [3, 6, 4, 4.83, 5.01, 4.99, 8, 7.25]) {
       expect(parseSettings(JSON.stringify({ thickness, changed: DAY })).settings, String(thickness)).toEqual({ thickness });
       expect(JSON.parse(serializeSettings({ thickness }, DAY)), String(thickness)).toEqual({ thickness, changed: DAY });
     }
-    for (const thickness of [5, 2.9, 6.1, 4.834, '4', Number.NaN, Infinity, -4, null, [4], { mm: 4 }, true]) {
+    for (const thickness of [5, 2.9, 8.1, 4.834, '4', Number.NaN, Infinity, -4, null, [4], { mm: 4 }, true]) {
       // The rest of the record stands, as with a bad Spacing.
       expect(parseSettings(JSON.stringify({ board: 'skadis', thickness, changed: DAY })).settings, String(thickness)).toEqual({ board: 'skadis' });
       expect(JSON.parse(serializeSettings({ board: 'skadis', thickness } as never, DAY)), String(thickness)).toEqual({ board: 'skadis', changed: DAY });
@@ -202,15 +202,15 @@ describe('settings schema', () => {
     expect(sanitizeSettings({ thickness: Infinity })).toEqual({});
   });
 
-  it('the thickness range written here is the registry’s: 3, 6 and the standard 5 (this module imports nothing)', () => {
-    expect([BOARD_T.min, BOARD_T.max, BOARD_T.default]).toEqual([3, 6, 5]);
+  it('the thickness range written here is the registry’s: 3, 8 and the standard 5 (this module imports nothing)', () => {
+    expect([BOARD_T.min, BOARD_T.max, BOARD_T.default]).toEqual([3, 8, 5]);
     expect(sanitizeSettings({ thickness: BOARD_T.min })).toEqual({ thickness: BOARD_T.min });
     expect(sanitizeSettings({ thickness: BOARD_T.max })).toEqual({ thickness: BOARD_T.max });
     expect(sanitizeSettings({ thickness: BOARD_T.default })).toEqual({});
     expect(sanitizeSettings({ thickness: BOARD_T.min - 0.01 })).toEqual({});
     expect(sanitizeSettings({ thickness: BOARD_T.max + 0.01 })).toEqual({});
     // Every value the control can apply is one the codec keeps, but the standard.
-    for (let i = 300; i <= 600; i++) expect(sanitizeSettings({ thickness: i / 100 }), String(i)).toEqual(i === 500 ? {} : { thickness: i / 100 });
+    for (let i = 300; i <= 800; i++) expect(sanitizeSettings({ thickness: i / 100 }), String(i)).toEqual(i === 500 ? {} : { thickness: i / 100 });
   });
 
   it('drops unknown keys and bad values on write', () => {

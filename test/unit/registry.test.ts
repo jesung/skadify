@@ -35,7 +35,7 @@ describe('systems/registry (§7.1)', () => {
     expect(clamped).toEqual([]);
     expect(effectiveParams(SKADIS, HOOK, { boardT: 4.8, unknown: 3 }).params).toMatchObject({ boardT: 4.8 });
     expect(effectiveParams(SKADIS, HOOK, { boardT: 4.8, unknown: 3 }).params).not.toHaveProperty('unknown');
-    expect(effectiveParams(SKADIS, HOOK, { boardT: 9 })).toMatchObject({ params: { boardT: 6 }, clamped: ['boardT'] });
+    expect(effectiveParams(SKADIS, HOOK, { boardT: 9 })).toMatchObject({ params: { boardT: 8 }, clamped: ['boardT'] });
     // slotH 14.5 leaves usable 11.46: neckH + drop = 11.3 > 11.06, so drop clamps to 4.76.
     const tight = effectiveParams(SKADIS, HOOK, { slotH: 14.5 });
     expect(tight.clamped).toEqual(['drop']);

@@ -2182,7 +2182,7 @@ describe('app/controller: a chosen card left undrawn (L4b-lite check 2)', () => 
     const place = store.get().place;
     await controller.setBoardThickness(5);
     // Out of range, finer than 0.01 mm, not a number: never clamped or snapped into a value, so nothing happens.
-    const invalid = [45, 2.99, 6.01, 4.834, NaN, Infinity, -Infinity];
+    const invalid = [45, 2.99, 8.01, 4.834, NaN, Infinity, -Infinity];
     for (const v of invalid) await controller.setBoardThickness(v);
     await flush();
     expect(client.calls).toHaveLength(3);

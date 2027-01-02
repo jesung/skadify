@@ -35,18 +35,17 @@
 - **Your part**: when skadify cannot open a PLY or GLB, it now says why where it knows: a point cloud, a file of only
   lines, a GLB that keeps its geometry in another file or is compressed with Draco or meshopt, a .gltf file, more
   triangles or parts than it reads, or glTF features it does not read, by name.
-- **Board thickness** (SKÅDIS): for a board that is not the usual 5 mm, set its thickness, from 3 to 6 mm, under
+- **Board thickness** (SKÅDIS): for a board that is not the usual 5 mm, set its thickness, from 3 to 8 mm, under
   "Hooks too tight or loose" on the download card, below Spacing. The hooks are built to reach that far behind the
   board, and the fit test downloaded there is built for it too. The value you type or slide to is used only when you
   press "Use 4 mm" (or Enter), exactly as typed, to 0.01 mm; a value that cannot be used (not a number, outside 3 to
-  6 mm, more than two decimals) is not changed for you: the line under the box says why. Leaving 5 mm asks first, in a
-  pop-up: measure your board, and only 5 mm hooks have been printed and tried. The hooks card, the download card, Fit
-  and the fit test then say "Not the standard board: built for a board 4 mm thick." It is remembered on this device
-  with your other choices (named "board thickness", listed on the Privacy page, gone with Forget) and is in use, and
-  said, on your next visit; Reset goes back to 5 mm. On your next visit it asks once whether your board is still that
-  thick. “Don’t ask me again on this device” turns that question off until you change the thickness or press Forget.
-  The fit test on the fit-test page is still for a 5 mm board.
-  Checked by geometry only; no hook has been printed for a board that is not 5 mm.
+  8 mm, more than two decimals) is not changed for you: the line under the box says why. Leaving 5 mm asks first, in a
+  pop-up: measure your board. The hooks card, the download card, Fit and the fit test then say "Not the standard board:
+  built for a board 4 mm thick." It is remembered on this device with your other choices (named "board thickness",
+  listed on the Privacy page, gone with Forget) and is in use, and said, on your next visit; Reset goes back to 5 mm. On
+  your next visit it asks once whether your board is still that thick. “Don’t ask me again on this device” turns that
+  question off until you change the thickness or press Forget. The fit test on the fit-test page is still for a 5 mm
+  board.
 - **Fit**: on a SKADIS board the three fit choices now read Loose, Normal, Snug, in the order of the hook width
   beside them (4.5, 4.6 and 4.65 mm), as the Hook width slider already ran. Slot boards keep Snug, Normal, Loose, the
   order of their Slot fit percent.

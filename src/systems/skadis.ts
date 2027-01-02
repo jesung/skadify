@@ -24,7 +24,7 @@ const p = (
 export const SKADIS_PARAMS: ParamDef[] = [
   p('slotW', 'Slot width', 5.0, 4.8, 5.3, 0.05, 'b', 'Two generators; boards measured 5.2 (c, one person)', 'fit'),
   p('slotH', 'Slot height', 15.0, 14.5, 15.5, 0.05, 'b', 'Two generators', 'fit'),
-  p('boardT', 'Board thickness', 5.0, 3.0, 6.0, 0.05, 'c', '4.82 unpainted, 5.23 painted, one designer (SC 2); measure your board', 'main'),
+  p('boardT', 'Board thickness', 5.0, 3.0, 8.0, 0.05, 'c', '4.82 unpainted, 5.23 painted, one designer (SC 2); measure your board', 'main'),
   p('clearW', 'Side clearance', 0.2, 0.05, 0.4, 0.01, 'c', "Owner's lettered fit-test print 2026-12-17 (Bambu Lab X2D, on the bed): 4.6 cleared without rubbing, 4.7 and 4.8 cleared with effort and scraped; owner: \"Use 4.6 and retest\" (decision 30). The coupon print of 2026-12-16 found 4.6 comfortable, 4.8 scraping. 0.15 (4.7) from 2026-12-16 to 2026-12-17; 0.20 before that", 'fit', true),
   p('clearT', 'Lip clearance', 0.3, 0.1, 1.0, 0.05, 'c', 'Weak evidence', 'fit'),
   p('rearSpace', 'Room behind the board', 6.0, 3, 30, 0.5, 'd', 'Unknown; the standoff from the wall is unpublished (SK 1.2)', 'advanced'),

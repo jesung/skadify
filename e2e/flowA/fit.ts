@@ -145,7 +145,7 @@ export async function pass(a: FlowA): Promise<void> {
         await thickness.press('Enter');
         await expect(thickness).toHaveValue('thick');
         await thickness.fill('45');
-        await expect(refused).toHaveText('45 is outside 3 to 6 mm, so it cannot be used. The thickness is still 5 mm.');
+        await expect(refused).toHaveText('45 is outside 3 to 8 mm, so it cannot be used. The thickness is still 5 mm.');
         await expect(use).toHaveCount(0);
         await thickness.press('Enter');
         await expect(thickness).toHaveValue('45');
@@ -169,7 +169,6 @@ export async function pass(a: FlowA): Promise<void> {
         await expect(ask.locator('p')).toHaveText([
           'A SKÅDIS board is 5 mm thick. You set 4 mm.',
           'Measure your board first: hooks built for the wrong thickness may not go in, or may hang loose.',
-          'Only 5 mm hooks have been printed and tried. Other thicknesses were checked on a computer model, at sample sizes from 3 to 6 mm.',
         ]);
         await expect(ask.getByTestId('board-t-ask-use')).toHaveText('Build for a 4 mm board');
         await expect(ask.getByTestId('board-t-ask-keep')).toHaveText('Keep the standard 5 mm');

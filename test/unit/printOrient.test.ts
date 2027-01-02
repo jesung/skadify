@@ -178,7 +178,7 @@ describe('build/printOrient (§6.12)', () => {
   });
 
   it('Skadis: the tab ends inside the board and the lip starts behind it, at every boardT, so a line down from a lip misses a tab', () => {
-    for (const boardT of [3, 4.8, 5, 5.25, 6]) {
+    for (const boardT of [3, 4.8, 5, 5.25, 6, 8]) {
       const { params } = effectiveParams(SKADIS, HOOK, { boardT, clearT: 0.1 });
       const tabBack = Math.max(...tabProfile(params).map(([y]) => y));
       const lipFront = seat(params).G;

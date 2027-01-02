@@ -62,7 +62,7 @@
 // A board's fit may carry Fit's Spacing (owner decision 19): percent, SPACING_RANGE, never 0 (0 is stored as absent).
 // The user sets it; nothing here or anywhere sets it for them.
 //
-// `thickness` is its own item beside `fit` (only Skadis has one): 3 to 6 mm, to 0.01 mm, never 5 (the standard board
+// `thickness` is its own item beside `fit` (only Skadis has one): 3 to 8 mm, to 0.01 mm, never 5 (the standard board
 // is stored as absent). A value that is anything else is dropped on read and on write, never moved into range.
 // `thicknessAsk` stands only beside a `thickness`: without one it is dropped on read and on write.
 //
@@ -187,9 +187,9 @@ export function sanitizeSettings(v: unknown): Settings {
     }
     if (Object.keys(fit).length > 0) out.fit = fit;
   }
-  // 3, 6 and 5 are `BOARD_T`'s min, max and default (app/boardThickness.ts; a unit test keeps them equal).
+  // 3, 8 and 5 are `BOARD_T`'s min, max and default (app/boardThickness.ts; a unit test keeps them equal).
   const t = v.thickness;
-  if (typeof t === 'number' && t >= 3 && t <= 6 && t !== 5 && Math.round(t * 100) / 100 === t) out.thickness = t;
+  if (typeof t === 'number' && t >= 3 && t <= 8 && t !== 5 && Math.round(t * 100) / 100 === t) out.thickness = t;
   if (out.thickness && v.thicknessAsk === 'off') out.thicknessAsk = 'off';
   if (isUse(v.use)) out.use = v.use;
   if (v.tips === 'off') out.tips = 'off';

@@ -1,7 +1,7 @@
 // Virtual fit tests for the Skadis hook (DESIGN §11.2): manifold pieces with their goldens, swept install paths at
 // boardT 4.8, 5.0 and 5.25, the raised seat, retention, every range corner constrained and still installing, and a
 // wall rearSpace behind the board swept at each board × printMargin 0 / 0.1 / 0.2 / 0.4 × slot width 4.8 / 5.0 / 5.3,
-// and the thickness a user can set (L4c1): built for its own board at 3.0 to 6.0, single pieces and the plates.
+// and the thickness a user can set (L4c1): built for its own board at 3.0 to 8.0, single pieces and the plates.
 import type { Manifold } from 'manifold-3d';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { manifold } from '../../../src/geom/manifoldBridge';
@@ -232,11 +232,10 @@ describe('Skadis hook, virtual fit (§7.2.1, §11.2)', () => {
     );
   }, 60_000);
 
-  // L4c1: the thickness the user can set, 3.0 to 6.0, each hook built for its own board (the app sends the value the
+  // L4c1: the thickness the user can set, 3.0 to 8.0, each hook built for its own board (the app sends the value the
   // user measured), with the same wall behind. BOARDS above covers 4.8 to 5.25. L4c2: a typed value is built exactly,
-  // so values off the slider's 0.05 step are here too, and every 0.25 mm of the range: the pop-up's "sample sizes from
-  // 3 to 6 mm" are these.
-  const SET = [...Array.from({ length: 13 }, (_, i) => 3 + i * 0.25), 4.82, 4.83, 5.23];
+  // so values off the slider's 0.05 step are here too, and every 0.25 mm of the range.
+  const SET = [...Array.from({ length: 21 }, (_, i) => 3 + i * 0.25), 4.82, 4.83, 5.23, 6.01, 7.83, 7.99];
 
   it.each(SET)('built for a %s mm board the user set, a wall rearSpace behind: manifold, installs clean, seats, holds', (boardT) => {
     const { params: q, clamped } = effectiveParams(SKADIS, HOOK, { boardT });
@@ -256,6 +255,35 @@ describe('Skadis hook, virtual fit (§7.2.1, §11.2)', () => {
           const raised = posed(solid, { dy: 0, dz: 0.02, tiltDeg: 0, pivot: [0, 0] });
           expect(interference(raised, plate)).toBeLessThan(CLEAN);
           raised.delete();
+        }
+        const pulled = posed(hook, { dy: -1, dz: 0, tiltDeg: 0, pivot: [0, 0] });
+        expect(interference(pulled, plate)).toBeGreaterThan(RETAINED);
+        pulled.delete();
+      }),
+    );
+  }, 60_000);
+
+  // The "printed sideways with supports" button (owner decision 85) builds SUPPORT_MARGIN narrower at whatever
+  // thickness is set; NARROWED above is on the 4.8 to 5.25 boards only.
+  it.each([3, 6, 8])('built for a set %s mm board and SUPPORT_MARGIN narrower, the wall behind: manifold, installs clean, seats at 0.02 and at its own lower seat, holds', (boardT) => {
+    const { params, clamped } = effectiveParams(SKADIS, HOOK, { boardT });
+    expect(clamped).toEqual([]);
+    const q: Params = { ...params, printMargin: SUPPORT_MARGIN };
+    const own = seat({ ...q, clearW: (q.clearW ?? NaN) + SUPPORT_MARGIN / 2 }).zSeat - seat(q).zSeat;
+    expect(own).toBeLessThan(0);
+    withWall(q, (plate) =>
+      withPieces(q, (hook, tab) => {
+        expect(hook.status()).toBe('NoError');
+        expect(tab.status()).toBe('NoError');
+        expect(hook.boundingBox().max[0] - hook.boundingBox().min[0]).toBeCloseTo(4.6 - SUPPORT_MARGIN, 9);
+        const result = sweep([hook, tab], plate, HOOK.install(q), 20);
+        expect(result.worst, JSON.stringify(result)).toBeLessThan(CLEAN);
+        for (const dz of [0.02, own + 0.02]) {
+          for (const solid of [hook, tab]) {
+            const raised = posed(solid, { dy: 0, dz, tiltDeg: 0, pivot: [0, 0] });
+            expect(interference(raised, plate), `dz ${dz}`).toBeLessThan(CLEAN);
+            raised.delete();
+          }
         }
         const pulled = posed(hook, { dy: -1, dz: 0, tiltDeg: 0, pivot: [0, 0] });
         expect(interference(pulled, plate)).toBeGreaterThan(RETAINED);
@@ -388,7 +416,10 @@ describe('Skadis hooks in several rows, virtual fit (§6.8 step 3)', () => {
 
   /** The swept install is clean, seated + 0.02 clean, every hook held 1 mm out. */
   const plateFits = ({ sites, tabs = [], boardT, fitXy }: (typeof CASES)[number]): void => {
-    const q = paramsOf({ boardT, fitXy });
+    // Built as set: a boardT the range moved would pass under another thickness's title.
+    const { params: q, clamped } = effectiveParams(SKADIS, HOOK, { boardT, fitXy });
+    expect(clamped).toEqual([]);
+    expect(q.boardT).toBe(boardT);
     const board = rowBoard(q, [...sites, ...tabs]);
     const hooks = hooksAt(q, sites);
     const tabPieces = tabsAt(q, tabs);
@@ -416,7 +447,7 @@ describe('Skadis hooks in several rows, virtual fit (§6.8 step 3)', () => {
   it.each(CASES)('$name at boardT $boardT, fit $fitXy: the swept install is clean, seated + 0.02 clean, every hook held 1 mm out', plateFits, 60_000);
 
   // L4c1: the ends of the thickness a user can set, each plate built for its own board.
-  const SET_ENDS = PLATES.flatMap((plate) => [3.0, 6.0].map((boardT) => ({ ...plate, boardT, fitXy: 0 })));
+  const SET_ENDS = PLATES.flatMap((plate) => [3.0, 6.0, 8.0].map((boardT) => ({ ...plate, boardT, fitXy: 0 })));
   it.each(SET_ENDS)('$name at a set boardT $boardT: the swept install is clean, seated + 0.02 clean, every hook held 1 mm out', plateFits, 60_000);
 
   // Row pitch (§6.8 step 3, maxRowSpan). Measured with this harness (0.05 steps): a lifted hook passes its slot from

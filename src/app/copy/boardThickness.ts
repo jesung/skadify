@@ -43,14 +43,15 @@ export const BOARD_T_ASK_TITLE = 'Outside the SKÅDIS standard';
 export const boardTAskLines = (v: number): readonly string[] => [
   `A SKÅDIS board is ${mm(BOARD_T.default)} thick. You set ${mm(v)}.`,
   'Measure your board first: hooks built for the wrong thickness may not go in, or may hang loose.',
-  `Only ${mm(BOARD_T.default)} hooks have been printed and tried. Other thicknesses were checked on a computer model, at sample sizes from ${RANGE}.`,
 ];
-export const boardTAskUse = (v: number): string => `Build for a ${mm(v)} board`;
+/** "a 4 mm board", "an 8 mm board": 8 is the one value from 3 to 8 said with a vowel first. A higher maximum needs more (11, 18). */
+const aBoard = (v: number): string => `${mm(v).startsWith('8') ? 'an' : 'a'} ${mm(v)} board`;
+export const boardTAskUse = (v: number): string => `Build for ${aBoard(v)}`;
 export const BOARD_T_ASK_KEEP = `Keep the standard ${mm(BOARD_T.default)}`;
 
 // The pop-up of a return visit with a remembered thickness (L4c2b; owner, 2026-12-24: "Use it, ask again").
-export const boardTAgainTitle = (v: number): string => `Still a ${mm(v)} board?`;
-/** Its first line, then the typed pop-up's second and third. */
+export const boardTAgainTitle = (v: number): string => `Still ${aBoard(v)}?`;
+/** Its first line, then the typed pop-up's second. */
 export const boardTAgainLines = (v: number): readonly string[] => [
   `Last time you set a board ${mm(v)} thick, and it is in use again. A SKÅDIS board is ${mm(BOARD_T.default)} thick.`,
   ...boardTAskLines(v).slice(1),

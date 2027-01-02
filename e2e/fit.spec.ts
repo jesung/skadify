@@ -743,7 +743,6 @@ async function toHooksCard(page: Page, board: 'skadis' | 'opengrid' = 'skadis'):
 const AGAIN_LINES_4 = [
   'Last time you set a board 4 mm thick, and it is in use again. A SKÅDIS board is 5 mm thick.',
   'Measure your board first: hooks built for the wrong thickness may not go in, or may hang loose.',
-  'Only 5 mm hooks have been printed and tried. Other thicknesses were checked on a computer model, at sample sizes from 3 to 6 mm.',
 ];
 const title = (page: Page): Locator => page.locator('#g-title');
 
@@ -765,14 +764,14 @@ test('board thickness: the slider and the box are drafts; only Use or Enter appl
   const at = await range.boundingBox();
   if (!at) throw new Error('no slider');
   const y = at.y + at.height / 2;
-  await page.mouse.move(at.x + (at.width * 2) / 3, y);
+  await page.mouse.move(at.x + (at.width * 2) / 5, y);
   await page.mouse.down();
-  // The value follows the pointer: a third of the track to the left in small steps, thinner at each, never thicker
+  // The value follows the pointer: a fifth of the track to the left in small steps, thinner at each, never thicker
   // (the Use button and Reset come under the row, so the track keeps its place and length under the pointer).
   let last = Number(await range.inputValue());
-  expect(Math.abs(last - 5), 'the press is at 5 mm').toBeLessThanOrEqual(0.1);
+  expect(Math.abs(last - 5), 'the press is at 5 mm').toBeLessThanOrEqual(0.2);
   for (let i = 1; i <= 20; i++) {
-    await page.mouse.move(at.x + at.width * (2 / 3 - i / 60), y);
+    await page.mouse.move(at.x + at.width * (2 / 5 - i / 100), y);
     await expect(box, `the box follows the slider at step ${i}`).toHaveValue(await range.inputValue());
     const now = Number(await range.inputValue());
     expect(now, `step ${i} of the drag`).toBeLessThanOrEqual(last);
@@ -784,8 +783,8 @@ test('board thickness: the slider and the box are drafts; only Use or Enter appl
   await page.waitForTimeout(600);
   expect(await range.boundingBox(), 'the slider did not move or change length').toEqual(at);
   const dragged = Number(await box.inputValue());
-  // A third of a 3 mm track from 5: 4 mm, give or take the thumb's own width.
-  expect(Math.abs(dragged - 4)).toBeLessThanOrEqual(0.15);
+  // A fifth of a 5 mm track from 5: 4 mm, give or take the thumb's own width.
+  expect(Math.abs(dragged - 4)).toBeLessThanOrEqual(0.25);
   await expect(use).toHaveText(`Use ${dragged} mm`);
   await expect(draft).toHaveText(`${dragged} mm is not in use yet. Press Use ${dragged} mm.`);
   await expect(ask).toHaveCount(0);
@@ -820,6 +819,14 @@ test('board thickness: the slider and the box are drafts; only Use or Enter appl
   await expect(box).toHaveValue('4.75');
   await expect(line).toHaveCount(0);
   expect(await runs(), 'a declined thickness asks for no layout').toBe(0);
+
+  // The range ends at 8 mm: 8 can be used, 8.01 is refused.
+  await expect(range).toHaveAttribute('max', '8');
+  await box.fill('8');
+  await expect(use).toHaveText('Use 8 mm');
+  await box.fill('8.01');
+  await expect(page.getByTestId('board-t-refused')).toHaveText('8.01 is outside 3 to 8 mm, so it cannot be used. The thickness is still 5 mm.');
+  await expect(use).toHaveCount(0);
 
   // A typed 4 left unapplied, and the fit test opened: no pop-up of the thickness, the test is for the standard board
   // and says nothing of a thickness, and back in the drawer the box shows what is in use.
@@ -1268,6 +1275,50 @@ test('a typed thickness applied is in the record after a reload while rememberin
   expect((await stored(page)).raw[SETTINGS_KEY]).toBe(REMEMBER_OFF);
 });
 
+test('the thickest board, 8 mm: asked, applied, stored, in use after a reload and asked about again', async ({ page }) => {
+  test.setTimeout(180_000);
+  const ask = page.getByTestId('board-t-ask');
+  const again = page.getByTestId('board-t-again');
+  await openGuided(page);
+  await toFit(page);
+  await page.getByTestId('board-t-open').click();
+  await page.getByTestId('board-t-box').fill('8');
+  await page.getByTestId('board-t-use').click();
+  await expect(ask.locator('p')).toHaveText([
+    'A SKÅDIS board is 5 mm thick. You set 8 mm.',
+    'Measure your board first: hooks built for the wrong thickness may not go in, or may hang loose.',
+  ]);
+  await expect(ask.getByTestId('board-t-ask-use')).toHaveText('Build for an 8 mm board');
+  await ask.getByTestId('board-t-ask-use').click();
+  await expect(ask).toHaveCount(0);
+  await relaid(page);
+  await inDrawer(page, 'fit');
+  await expect(page.getByTestId('fit-board-t')).toHaveText('Not the standard board: built for a board 8 mm thick, set below.');
+  await expect(page.getByTestId('board-t-range')).toHaveAttribute('aria-valuetext', '8 mm, thicker than usual');
+  expect((await stored(page)).settings).toMatchObject({ board: 'skadis', thickness: 8 });
+  await page.getByTestId('fit-primary').click();
+  await built(page);
+  await expect(page.getByTestId('g-board-t')).toHaveText('Not the standard board: built for a board 8 mm thick.');
+
+  // The next visit: 8 mm is still stored and in use, and the hooks card asks about it.
+  await page.reload();
+  await engineReady(page);
+  expect((await stored(page)).settings).toMatchObject({ board: 'skadis', thickness: 8 });
+  await toHooksCard(page);
+  await expect(again).toBeVisible();
+  await expect(again.getByTestId('board-t-again-title')).toHaveText('Still an 8 mm board?');
+  await expect(again).toHaveAccessibleName('Still an 8 mm board?');
+  await expect(again.locator('p')).toHaveText([
+    'Last time you set a board 8 mm thick, and it is in use again. A SKÅDIS board is 5 mm thick.',
+    'Measure your board first: hooks built for the wrong thickness may not go in, or may hang loose.',
+  ]);
+  await expect(again.locator('button')).toHaveText(['Keep 8 mm', 'Use the standard 5 mm', 'Don’t ask me again on this device']);
+  await again.getByTestId('board-t-again-keep').click();
+  await expect(again).toHaveCount(0);
+  await expect(page.getByTestId('g-hooks').getByTestId('g-board-t')).toHaveText('Not the standard board: built for a board 8 mm thick.');
+  expect((await stored(page)).settings).toMatchObject({ board: 'skadis', thickness: 8 });
+});
+
 test('board thickness on a phone: a refusal without Enter, the pop-up inside the screen, 44 px targets @phone', async ({ page }, info) => {
   test.setTimeout(120_000);
   const phone = info.project.name === 'phone';
@@ -1279,7 +1330,7 @@ test('board thickness on a phone: a refusal without Enter, the pop-up inside the
   await page.getByTestId('board-t-open').click();
   // A phone's decimal keypad has no Enter: the refusal shows as the value is typed.
   await box.fill('45');
-  await expect(page.getByTestId('board-t-refused')).toHaveText('45 is outside 3 to 6 mm, so it cannot be used. The thickness is still 5 mm.');
+  await expect(page.getByTestId('board-t-refused')).toHaveText('45 is outside 3 to 8 mm, so it cannot be used. The thickness is still 5 mm.');
   await expect(page.getByTestId('board-t-refused')).toBeVisible();
   await expect(use).toHaveCount(0);
   await expect(page.getByTestId('fit-board-t')).toHaveCount(0);

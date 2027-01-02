@@ -250,6 +250,27 @@ describe('build/coupon: the Skadis hook set (§7.7)', () => {
     }
   }, 60_000);
 
+  // The thickness a user can set, at its ends: the pieces built for that board, each on its own board.
+  it.each([3, 8])('each plate built for a set %s mm board, on that board: manifold, the install path is clean, seated + 0.02 clean, pulled 1 mm out held', (boardT) => {
+    const arena = new Arena();
+    try {
+      couponSolids(m, arena, { ...REQ, params: { boardT } }).forEach(({ name, solid }, i) => {
+        const q: Params = { ...((PLATES[i] ?? paramsAt(0)) as Params), boardT };
+        expect(solid.status(), name).toBe('NoError');
+        const sites: [number, number][] = i === WIDE ? [[-80, 0], [80, 0]] : [[0, 20], [0, -20]];
+        const board = arena.add(skadisBoard(m, { boardT, slotW: q.slotW ?? NaN, slotH: q.slotH ?? NaN, half: i === WIDE ? 100 : 40, sites }));
+        const path = sweep([solid], board, HOOK.install(q), 20);
+        expect(path.worst, `${name} ${JSON.stringify(path)}`).toBeLessThan(CLEAN);
+        const raised = arena.add(posed(solid, { dy: 0, dz: 0.02, tiltDeg: 0, pivot: [0, 0] }));
+        expect(interference(raised, board), name).toBeLessThan(CLEAN);
+        const pulled = arena.add(posed(solid, { dy: -1, dz: 0, tiltDeg: 0, pivot: [0, 0] }));
+        expect(interference(pulled, board), name).toBeGreaterThan(RETAINED);
+      });
+    } finally {
+      arena.dispose();
+    }
+  }, 60_000);
+
   it('lies in print orientation: on the bed, 14 tall and the letter 0.6 on top with no overhang, standing on the plate side, the pad and the pieces’ profiles, 5 mm apart; H standing on its foot', async () => {
     const parts = await couponParts(m, REQ, NO_PACE);
     expect(parts).toHaveLength(8);
